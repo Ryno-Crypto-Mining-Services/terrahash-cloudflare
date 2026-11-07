@@ -1,0 +1,30 @@
+# Development plan
+
+Each phase depends on explicit ownership and approval. A completed local phase
+does not imply live integration or production readiness.
+
+1. **Local scaffold, Copilot, reviewed skills, and CI** — Owner: this repository.
+   Deliver the default-deny Worker, documented local checks, reviewed skill
+   bundle, Copilot guidance, and non-deploying checks. Validate with `npm run
+check` and review; no Cloudflare account is required. This repository
+   foundation is the only implemented phase.
+2. **Verify origin and identity contract** — Owners: this repository and the
+   backend owner, to be identified. Requires accessible canonical specs,
+   authentication/tenant assertion design, trust-boundary review, timeouts,
+   idempotency, and streaming expectations. No proxy work until contracts and
+   authorization are accepted and tested.
+3. **Validate discovery publication** — Owners: this repository and canonical
+   protocol owner, to be identified. Requires pinned protocol/schema revisions,
+   validated metadata, capability review, approved public fields, and contract
+   tests. No metadata is currently published.
+4. **Approve GitHub/Cloudflare setup and staging integration** — Owners:
+   repository maintainers and Elvis. Requires verified default branch, review
+   ownership, environment protection, plan availability, scoped API token,
+   configured Worker/account/URL, cost review, and explicit activation approval.
+   Runbook gates and local validators exist; no settings or resources were
+   changed and deployment has not been tested.
+5. **Beta/production hardening** — Owners: application/security/operations
+   owners to be identified. Requires threat model, accepted contracts, privacy
+   and retention review, observability and alerting decisions, load/failure
+   tests, incident and rollback exercises, and explicit operational approval.
+   No production-readiness claim is made.

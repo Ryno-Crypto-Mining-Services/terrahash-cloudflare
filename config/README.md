@@ -1,0 +1,10 @@
+# Configuration boundary
+
+Worker-specific configuration belongs in `apps/edge-gateway/wrangler.json`.
+Its staging/production names and account IDs are conspicuous placeholders;
+there are no active routes, domains, or service bindings.
+
+`environments.example.json` lists names only and is not consumed by Wrangler.
+Do not add account secrets or duplicate resource ownership here. Cloudflare
+account/zone infrastructure ownership and any existing IaC remain unverified;
+see `infra/README.md`.

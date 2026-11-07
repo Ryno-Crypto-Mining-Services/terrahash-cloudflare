@@ -1,0 +1,17 @@
+# Secrets handling
+
+- Local development currently needs no credentials. Keep any future local
+  secrets in ignored `.dev.vars`; never commit that file.
+- For a separately approved deployment, store only
+  `CLOUDFLARE_API_TOKEN` as a secret in each pre-created GitHub environment.
+  Limit it to the target account and required Worker deployment permissions.
+  Do not use the global API key.
+- Account IDs and Worker names belong in reviewed Wrangler environment
+  configuration, not token values. URLs belong in the environment variable
+  `CLOUDFLARE_WORKER_URL`.
+- Never echo tokens, dump the environment, place credentials in shell
+  arguments, or log request bodies/cookies/headers. Do not use CI logs to
+  transport secret values.
+- Rotate a token through Cloudflare's approved process if it is exposed; do not
+  paste it into a public issue or request. No token is configured or inspected
+  by this repository foundation.

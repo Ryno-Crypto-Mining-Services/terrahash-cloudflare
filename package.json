@@ -1,0 +1,32 @@
+{
+  "name": "terrahash-cloudflare",
+  "private": true,
+  "workspaces": [
+    "apps/edge-gateway"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @terrahash/edge-gateway",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint scripts",
+    "typecheck": "npm run typecheck -w @terrahash/edge-gateway",
+    "test": "npm run test -w @terrahash/edge-gateway",
+    "build": "npm run build -w @terrahash/edge-gateway",
+    "validate:config": "node scripts/validate-config.mjs",
+    "validate:workflows": "node scripts/validate-workflows.mjs",
+    "validate:copilot": "node scripts/validate-copilot.mjs",
+    "skills:check": "node scripts/validate-skills.mjs",
+    "skills:update:stage": "node scripts/stage-skills-update.mjs",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build && npm run validate:config && npm run validate:workflows && npm run validate:copilot && npm run skills:check"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.6.0",
+    "@eslint/js": "9.39.5",
+    "eslint": "9.39.5",
+    "prettier": "3.9.10",
+    "typescript": "5.9.3",
+    "vitest": "5.1.0",
+    "wrangler": "4.158.0",
+    "yaml": "2.9.0"
+  }
+}

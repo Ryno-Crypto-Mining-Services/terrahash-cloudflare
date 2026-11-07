@@ -1,0 +1,10 @@
+---
+applyTo: ".github/workflows/**"
+---
+
+Pin third-party Actions to verified full commit SHAs and retain a readable
+version comment. CI must remain credential-free and non-deploying. CD must be
+manual-only, fail closed by default, verify pre-created environment reviewer
+and branch protections before any Cloudflare credential is used, and deploy
+only the reviewed Worker configuration. Never use `pull_request_target` or
+interpolate untrusted event text into shell commands.

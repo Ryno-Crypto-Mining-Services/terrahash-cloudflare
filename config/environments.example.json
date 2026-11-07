@@ -1,0 +1,16 @@
+{
+  "environments": {
+    "local": {
+      "credentials_required": false,
+      "worker": "terrahash-edge-gateway-local"
+    },
+    "staging": {
+      "setup_required": true,
+      "worker": "setup-required-staging-terrahash-edge-gateway"
+    },
+    "production": {
+      "setup_required": true,
+      "worker": "setup-required-production-terrahash-edge-gateway"
+    }
+  }
+}
