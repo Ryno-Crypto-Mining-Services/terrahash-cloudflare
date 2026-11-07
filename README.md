@@ -1,2 +1,82 @@
 # terrahash-cloudflare
-Cloudflare services config and deployment files for supporting TerraHash Autopilot 
+
+Cloudflare edge application scaffold and inert deployment definitions for
+TerraHash Autopilot. This repository is an implementation foundation, not a
+production-ready edge platform.
+
+## Ownership and scope
+
+This repository owns the thin Cloudflare Worker boundary, approved static
+publication, Wrangler configuration, local testing, and Cloudflare-specific
+operations. Autopilot orchestration, MCP execution, canonical identity and
+contracts, and durable application state remain with their existing owners;
+those sibling repositories were not accessible during discovery. Host and
+cluster infrastructure remains outside this repository.
+
+The Worker currently implements only `GET /healthz` and a harmless
+`GET /demo.json` example. Unknown paths are denied. There is no backend proxy,
+authentication, tenant access, payments, discovery metadata, or outbound
+service integration.
+
+## Local quickstart
+
+Prerequisites: Node.js `22.23.4` and npm. No Cloudflare account or credentials
+are needed for local development.
+
+```sh
+npm ci
+npm run dev
+```
+
+The local Worker is available at Wrangler's printed local URL. Try
+`/healthz` and `/demo.json`; private or unconfigured routes return 404. To stop
+the server, press Ctrl-C.
+
+## Checks
+
+```sh
+npm run format:check
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run validate:config
+npm run validate:workflows
+npm run validate:copilot
+npm run skills:check
+npm run check
+```
+
+The test and build commands use local Workers tooling and do not deploy. The
+build is a Wrangler dry run; it does not validate Cloudflare account access or
+remote behavior.
+
+## Configuration and operations
+
+See [SPEC.md](SPEC.md), [docs/architecture.md](docs/architecture.md),
+[docs/service-catalog.md](docs/service-catalog.md), and the [runbooks](docs/runbooks/).
+Local `.dev.vars` files are ignored. Never place secrets in source, Wrangler
+configuration, examples, or logs.
+
+Deployment workflow definitions are present but fail closed until the
+repository variable `CLOUDFLARE_DEPLOYMENTS_ENABLED` is explicitly configured
+and staging/production environments are pre-created with reviewer and
+protected-branch gates. Merely referencing a GitHub environment does not
+configure those protections. No account or repository settings were changed.
+See [GitHub setup](docs/github-setup.md) and the [deployment runbook](docs/runbooks/deployment.md).
+
+## Copilot and vendored skills
+
+Start with [AGENTS.md](AGENTS.md), then load the relevant checked-in skills in
+`.agents/skills/`. Repository instructions, path-specific instructions, and
+reusable prompts live under `.github/`. Skill provenance and review limits are
+recorded in `third-party/skills.lock.json` and
+`third-party/skills-evaluation.md`. Client discovery varies; see
+[docs/agent-setup.md](docs/agent-setup.md).
+
+## Status
+
+The scaffold is local-only and operationally read-only. Sibling ownership,
+backend contracts, identity propagation, discovery publication, and live
+Cloudflare deployment prerequisites remain unverified or proposed; see
+`docs/discovery.md`.

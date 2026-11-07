@@ -1,0 +1,70 @@
+{
+  "source": "https://github.com/cloudflare/skills",
+  "source_commit_file": "third-party/cloudflare-skills.commit",
+  "retrieval_review_date": "2026-11-07",
+  "license": "Apache-2.0",
+  "license_source_path": "LICENSE",
+  "license_notice_path": "third-party/notices/cloudflare-skills-APACHE-2.0.txt",
+  "review_status": "selected skills reviewed and vendored; local safety edits are recorded per skill",
+  "skills": [
+    {
+      "name": "workers-best-practices",
+      "source_path": "skills/workers-best-practices",
+      "source_tree_sha": "302f7f55037fe9396dfcd961d8877d020391104c",
+      "installed_path": ".agents/skills/workers-best-practices",
+      "source_skill_blob_sha": "d150906f403b130b68e7e47b958c4e46fbd053f3",
+      "supporting_source_blob_shas": [
+        "7891958ac2bec0c78ac48f3e433388f65719fe32",
+        "a168a9559e1034c8a960fe36e6d93ab585b29d7b",
+        "68af36add31e223ea9ac41d8895de7370e80201e",
+        "7b641f966140622fcdef02a3f0ea247eddca0e74"
+      ],
+      "local_modifications": "Curated the source guidance and all required references to preserve default-deny routing, no-logging/no-outbound boundaries, and explicit approval for public feedback; resource examples are not activation instructions.",
+      "limitations": "Generic platform references are not accepted TerraHash architecture or authorization."
+    },
+    {
+      "name": "workers-development",
+      "source_path": "skills/workers-development",
+      "source_tree_sha": "67f8d95d40b832dc8c6f30ccc2d5de94b2b84936",
+      "installed_path": ".agents/skills/workers-development",
+      "source_skill_blob_sha": "0c748f7dc1947caf6fde5e1b6db833854594136e",
+      "supporting_source_blob_sha": "e339b879e1e6d31f94017a653ac5e76f4bd109dc",
+      "local_modifications": "Feedback instructions were adapted to require explicit approval before public issue submission; links remain local.",
+      "limitations": "Reference guidance only. Do not use production observability or local explorer APIs without task-specific approval."
+    },
+    {
+      "name": "cloudflare-app-bootstrap",
+      "source_path": "skills/cloudflare-app-bootstrap",
+      "source_tree_sha": "d4aa8e9b65f11fb57fc553530be846bc283c018c",
+      "installed_path": ".agents/skills/cloudflare-app-bootstrap",
+      "source_skill_blob_sha": "6700314e6d5855ccc9bab4735022bd492b82916a",
+      "supporting_source_blob_sha": "a4c708acc4fe7236ea9db4ba1e602b1384dbc4ba",
+      "local_modifications": "Feedback instructions were adapted to require explicit approval before public issue submission; some wording was reduced without changing its safety guidance.",
+      "limitations": "Reference only; provisioning/deployment instructions do not grant authorization."
+    },
+    {
+      "name": "wrangler",
+      "source_path": "skills/wrangler",
+      "source_tree_sha": "a008bb54eab6653272b18ee0f74ba656bb19ac8d",
+      "installed_path": ".agents/skills/wrangler",
+      "source_skill_blob_sha": "d5cef1c15fd2434202c33f071cf502b5d69b141d",
+      "supporting_source_blob_sha": "51386f30038cf8525c99cb72539c575dc7d42faf",
+      "local_modifications": "Feedback instructions were adapted to require explicit approval before public issue submission; skill instructions were transcribed from the reviewed source.",
+      "limitations": "Commands and configuration remain version-sensitive; retrieve current docs and obey repository approvals."
+    }
+  ],
+  "file_sha256": {
+    ".agents/skills/cloudflare-app-bootstrap/SKILL.md": "abdde42ee18394ed9e3fadd47375600b50876cd21245e7532b0e320f941d48c1",
+    ".agents/skills/cloudflare-app-bootstrap/references/skill-feedback.md": "881560df6888c8ad2e2e5b616a193c5020a219783a94ab194e05b57a704c143b",
+    ".agents/skills/workers-best-practices/SKILL.md": "5464d1993340365190ce43ec5c7ba2048bfbdc8810f282bccf41037542325c11",
+    ".agents/skills/workers-best-practices/references/configuration.md": "2136e3883d87dec38effa3a58bcefb73538de177ce4c892b6291d828ada986f5",
+    ".agents/skills/workers-best-practices/references/platform-apis.md": "9892d9441043b92bbe388f2df07bf612a029957498a7c8ed19eb9dad4a452a7e",
+    ".agents/skills/workers-best-practices/references/runtime-patterns.md": "de652fa1bee8df79614301ee5ffc1d9995f086233566e09f00af6b8923c07d10",
+    ".agents/skills/workers-best-practices/references/skill-feedback.md": "3aafdcf335dd43e354c8d192a965b6d0a29d229b3a49c995a34fd1d869ddac87",
+    ".agents/skills/workers-development/SKILL.md": "475e548a433e49d92bb01dd4ebc7d026e39aeb86eea71d0542c468184f9ffa9d",
+    ".agents/skills/workers-development/references/skill-feedback.md": "b6f3f84e6d412e41fdbe367e94f7b02482b6bf84b5dbe8afab76e5437482fc70",
+    ".agents/skills/wrangler/SKILL.md": "a39de5c69f50e88759736a6ec7ad07f402c15f7a58a3224bcf979dce42013b13",
+    ".agents/skills/wrangler/references/skill-feedback.md": "3de4f0697c10f56b47c9550d1b73b0b8e69154179e82367e70a04596d7ecd189",
+    "third-party/notices/cloudflare-skills-APACHE-2.0.txt": "2309c786c5f129bcc1fa2d4602c6001dc630937c9af5183008d07a85efee7c0a"
+  }
+}

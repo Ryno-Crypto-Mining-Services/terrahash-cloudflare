@@ -1,0 +1,5 @@
+{
+  "label": "TerraHash Cloudflare edge-gateway local demonstration",
+  "status": "example-only",
+  "private_routes_enabled": false
+}
