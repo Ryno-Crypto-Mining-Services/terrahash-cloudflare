@@ -104,6 +104,16 @@ if (
   );
 }
 
+const dependencyReview = workflows.get("dependency-review.yml");
+if (
+  dependencyReview?.value.jobs?.["dependency-review"]?.if !==
+  "vars.DEPENDENCY_REVIEW_ENABLED == 'true'"
+) {
+  throw new Error(
+    "Dependency Review must be gated on explicit repository feature support.",
+  );
+}
+
 console.log(
   `Validated YAML and safety invariants for ${files.length} workflow(s).`,
 );

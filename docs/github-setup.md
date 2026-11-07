@@ -8,8 +8,9 @@ settings. No repository settings were changed.
 - GitHub repository metadata reports `main` as default. Confirm before merging;
   the shallow local checkout did not include that branch.
 - Configure a ruleset/branch protection on `main`: require pull requests,
-  require the stable CI `validate`, Dependency Review, and Secret Scan jobs on
-  pull requests; dismiss stale approvals and require appropriate reviews.
+  require the stable CI `validate` and Secret Scan jobs on pull requests;
+  require Dependency Review only after enabling and validating the workflow's
+  repository variable; dismiss stale approvals and require appropriate reviews.
   CodeQL is limited to pushes on `main` and its schedule so it never executes
   fork PR code with `security-events: write`. Determine actual check-run names
   after workflows execute. These controls are recommendations, not confirmed
@@ -31,6 +32,10 @@ settings. No repository settings were changed.
 - GitHub Secret Scanning and push protection availability/enabled state were
   not verified. These repository/plan controls cannot be enabled by these
   files; do not claim they are active.
+- The Dependency Review workflow is skipped unless the repository variable
+  `DEPENDENCY_REVIEW_ENABLED` is exactly `true`. The action requires Dependency
+  Graph and supported GitHub Advanced Security features; enabling the variable
+  before confirming those capabilities causes the action to fail.
 
 ## Deployment environments (must be created manually)
 
