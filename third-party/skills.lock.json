@@ -1,6 +1,6 @@
 {
   "source": "https://github.com/cloudflare/skills",
-  "source_commit": "6eb6c781aa9b6438e0c7307bd102788a75fe1a6d",
+  "source_commit_file": "third-party/cloudflare-skills.commit",
   "retrieval_review_date": "2026-11-07",
   "license": "Apache-2.0",
   "license_source_path": "LICENSE",
@@ -65,6 +65,6 @@
     ".agents/skills/workers-development/references/skill-feedback.md": "b6f3f84e6d412e41fdbe367e94f7b02482b6bf84b5dbe8afab76e5437482fc70",
     ".agents/skills/wrangler/SKILL.md": "a39de5c69f50e88759736a6ec7ad07f402c15f7a58a3224bcf979dce42013b13",
     ".agents/skills/wrangler/references/skill-feedback.md": "3de4f0697c10f56b47c9550d1b73b0b8e69154179e82367e70a04596d7ecd189",
-    "third-party/notices/cloudflare-skills-APACHE-2.0.txt": "975ee922bf0971cf25b41c246dfca9eb4ecb15cfa189d62e2dfb83ec98cf0068"
+    "third-party/notices/cloudflare-skills-APACHE-2.0.txt": "2309c786c5f129bcc1fa2d4602c6001dc630937c9af5183008d07a85efee7c0a"
   }
 }

@@ -200,5 +200,5 @@ APPENDIX: How to apply the Apache License to your work.
    limitations under the License.
 
 This full license accompanies selected skills from
-https://github.com/cloudflare/skills at commit
-6eb6c781aa9b6438e0c7307bd102788a75fe1a6d.
+https://github.com/cloudflare/skills at the commit recorded in
+third-party/cloudflare-skills.commit.

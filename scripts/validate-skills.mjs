@@ -7,6 +7,16 @@ const root = resolve(new URL("..", import.meta.url).pathname);
 const lock = JSON.parse(
   await readFile(resolve(root, "third-party/skills.lock.json"), "utf8"),
 );
+const sourceCommitFile = "third-party/cloudflare-skills.commit";
+if (lock.source_commit_file !== sourceCommitFile) {
+  throw new Error("The upstream source commit must remain pinned.");
+}
+const sourceCommit = (
+  await readFile(resolve(root, sourceCommitFile), "utf8")
+).trim();
+if (!/^[0-9a-f]{40}$/i.test(sourceCommit)) {
+  throw new Error("The upstream source commit must be a full Git SHA.");
+}
 const files = new Map();
 
 async function collect(directory) {

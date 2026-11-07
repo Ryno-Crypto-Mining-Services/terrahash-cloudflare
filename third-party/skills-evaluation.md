@@ -2,7 +2,7 @@
 
 Review date: 2026-11-07. Source: official
 [`cloudflare/skills`](https://github.com/cloudflare/skills), `main` commit
-`6eb6c781aa9b6438e0c7307bd102788a75fe1a6d`. GitHub repository metadata and
+recorded in `third-party/cloudflare-skills.commit`. GitHub repository metadata and
 the upstream README were observed at review time: approximately 3,300 stars,
 343 forks, and a commit on 2026-11-06. These are repository-level signals, not
 per-skill quality or security ratings. Apache-2.0 is declared at the repository
