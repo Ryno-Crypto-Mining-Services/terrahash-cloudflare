@@ -1,0 +1,4 @@
+{
+  "local_modifications": "Repository preamble added after the H1 heading stating that this repository's AGENTS.md, SPEC.md, approved contracts, and default-deny policies take precedence, and that product recommendations are not authorization to provision, deploy, or change account state. Cross-skill relative links are rewritten to the pinned upstream location because the referenced sibling skills are not vendored here. references/skill-feedback.md is curated to require explicit approval for the exact public issue text before submission.",
+  "limitations": "Reference guidance only. Product recommendations are not TerraHash architecture, authorization, or approval to enable a Cloudflare product, and no account, DNS, tunnel, identity, or deployment action is authorized by this skill."
+}

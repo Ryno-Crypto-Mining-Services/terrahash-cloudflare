@@ -1,0 +1,4 @@
+{
+  "local_modifications": "Repository preamble added after the H1 heading stating that this repository's AGENTS.md, SPEC.md, approved contracts, and default-deny policies take precedence, and that Cloudflare One designs, Access policies, and Tunnel or Gateway configurations are not enabled here. Cross-skill relative links are rewritten to the pinned upstream location because the referenced sibling skill is not vendored here. references/skill-feedback.md is curated to require explicit approval for the exact public issue text before submission.",
+  "limitations": "Reference guidance only. Access, Tunnel, Gateway, and other network controls are not configured or enabled in this repository, and this skill is not authorization to change Cloudflare account, identity, DNS, or tunnel state."
+}

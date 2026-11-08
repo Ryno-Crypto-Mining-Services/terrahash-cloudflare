@@ -80,6 +80,10 @@ Load only the skill relevant to the task:
   `.agents/skills/workers-best-practices/SKILL.md`
 - Application bootstrap: `.agents/skills/cloudflare-app-bootstrap/SKILL.md`
 - Wrangler configuration/commands: `.agents/skills/wrangler/SKILL.md`
+- Cloudflare product selection and routing:
+  `.agents/skills/cloudflare/SKILL.md`
+- Cloudflare One, Access, Tunnel, and Gateway design:
+  `.agents/skills/cloudflare-one/SKILL.md`
 
 These are development-time references, not runtime Autopilot capabilities,
 published A2A skills, permissions, or authorization.
