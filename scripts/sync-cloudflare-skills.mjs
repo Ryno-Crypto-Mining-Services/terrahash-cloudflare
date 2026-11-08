@@ -19,6 +19,7 @@
 // it writes identical bytes and produces no diff.
 
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -73,16 +74,71 @@ function listFiles(directory) {
   return files.sort();
 }
 
+// The GitHub API allows 60 unauthenticated requests per hour, which a
+// nightly sync can exceed. Use the ambient GitHub credential when one is
+// available so the sync is not rate limited into failing.
+let cachedToken;
+function apiToken() {
+  if (cachedToken !== undefined) return cachedToken;
+  const fromEnvironment = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  if (fromEnvironment) {
+    cachedToken = fromEnvironment.trim();
+    return cachedToken;
+  }
+  try {
+    const result = execFileSync("gh", ["auth", "token"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    cachedToken = result.trim();
+  } catch {
+    cachedToken = "";
+  }
+  return cachedToken;
+}
+
 async function fetchJson(url) {
-  const response = await fetch(url, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      "User-Agent": "terrahash-cloudflare-sync",
-    },
+  const headers = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "terrahash-cloudflare-sync",
+  };
+  const token = apiToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response = await fetch(url, {
+    headers,
     signal: AbortSignal.timeout(60_000),
   });
-  if (!response.ok)
-    fail(`Upstream request failed (${response.status}): ${url}`);
+
+  // A rate limited request is worth one retry after the documented reset.
+  if (response.status === 403 || response.status === 429) {
+    const reset = Number(response.headers.get("x-ratelimit-reset"));
+    const remaining = response.headers.get("x-ratelimit-remaining");
+    if (remaining === "0" && reset) {
+      const waitSeconds = Math.max(0, reset - Math.floor(Date.now() / 1000));
+      if (waitSeconds > 0 && waitSeconds < 600) {
+        process.stderr.write(
+          `Rate limited by the GitHub API; retrying in ${waitSeconds}s.\n`,
+        );
+        await new Promise((resolve) => {
+          setTimeout(resolve, waitSeconds * 1000);
+        });
+        response = await fetch(url, {
+          headers,
+          signal: AbortSignal.timeout(60_000),
+        });
+      }
+    }
+  }
+  if (!response.ok) {
+    const rateLimited = response.status === 403 || response.status === 429;
+    fail(
+      `Upstream request failed (${response.status}): ${url}` +
+        (rateLimited
+          ? ". The GitHub API rate limit was reached; set GITHUB_TOKEN to raise it."
+          : ""),
+    );
+  }
   return response.json();
 }
 
