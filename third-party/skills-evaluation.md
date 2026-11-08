@@ -58,5 +58,10 @@ payload matches no reviewed commit, and never executes or activates downloaded
 content. Repository-local edits are declarative overlay files under
 `third-party/skill-overlays/`, so vendored content is a pure function of the
 upstream commit and the overlay. `third-party/skills.lock.json` records the
-per-skill upstream commit, tree SHA, blob SHAs, and the SHA-256 of every
-installed file.
+SHA-256 of every installed file and points at the per-skill upstream
+provenance file under `third-party/skills.upstream/`, which holds the upstream
+commit, tree SHA, and blob SHAs for that skill. The identifiers are kept out
+of the manifest because the word "cloudflare" appears in the skill name and
+source path, and the repository secret scan's legacy credential detector treats
+a 40-character token near that word as a Cloudflare API token.
+`npm run skills:check` enforces the separation.

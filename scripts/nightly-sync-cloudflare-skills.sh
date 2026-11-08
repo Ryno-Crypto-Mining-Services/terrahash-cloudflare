@@ -141,12 +141,16 @@ fi
 # The lock records which upstream commit the vendored content came from.
 UPSTREAM_COMMIT="$(
   node -e '
+    const fs = require("node:fs");
     const lock = require("./third-party/skills.lock.json");
     const commits = [
       ...new Set(
         lock.skills
-          .filter((skill) => skill.source_commit)
-          .map((skill) => skill.source_commit),
+          .map((skill) => skill.upstream_provenance_file)
+          .filter(Boolean)
+          .map((file) =>
+            JSON.parse(fs.readFileSync(file, "utf8")).source_commit,
+          ),
       ),
     ];
     process.stdout.write(commits.join(", "));

@@ -74,6 +74,13 @@ recorded in `third-party/skills.lock.json` and
 `third-party/skills-evaluation.md`. Client discovery varies; see
 [docs/agent-setup.md](docs/agent-setup.md).
 
+The `cloudflare` and `cloudflare-one` skills are synced from the locally
+installed skill library by `npm run skills:sync` and refreshed on a nightly
+schedule. The sync resolves the upstream commit by content match, fails closed
+when the payload cannot be verified, and never executes downloaded content or
+performs a Cloudflare account operation. See the
+[skill sync runbook](docs/runbooks/skill-sync.md).
+
 ## Status
 
 The scaffold is local-only and operationally read-only. Sibling ownership,
