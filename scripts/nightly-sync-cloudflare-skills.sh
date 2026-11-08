@@ -105,8 +105,23 @@ if [ -f "${LAUNCHER_SOURCE}" ] && ! cmp -s "${LAUNCHER_SOURCE}" "${LAUNCHER_DEPL
 fi
 
 if [ -z "$(git status --porcelain)" ]; then
-  # Nothing to sync: stay silent so a quiet night stays quiet.
-  log "no changes"
+  # Nothing to sync. Any commit already on the branch still has to reach the
+  # remote, so the checkout and origin/main stay identical after a run.
+  if [ "$(git rev-list --count "origin/${BRANCH}..HEAD")" -gt 0 ]; then
+    git push --quiet origin "HEAD:${BRANCH}"
+    SHA="$(git rev-parse HEAD)"
+    REMOTE_SHA="$(git ls-remote origin "refs/heads/${BRANCH}" | awk '{print $1}')"
+    if [ "${REMOTE_SHA}" != "${SHA}" ]; then
+      echo "ERROR: push did not land on origin/${BRANCH}." >&2
+      log "error: push verification failed"
+      exit 1
+    fi
+    log "pushed ${SHA} to origin/${BRANCH}"
+  else
+    # Nothing to sync and nothing to push: stay silent so a quiet night
+    # stays quiet.
+    log "no changes"
+  fi
   exit 0
 fi
 
