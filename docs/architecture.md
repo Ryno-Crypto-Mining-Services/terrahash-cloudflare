@@ -25,9 +25,12 @@ readiness. Monetization Gateway owns 402; see `docs/origin-proxy.md`.
 Approved Autopilot contract: strip spoofable identity headers, attach
 `X-Autopilot-Origin-Auth` shared secret, forward only `ORIGIN_PROXY_PATHS`
 (default `/v1/invocations`) when `ORIGIN_BASE_URL` is configured. Default
-config keeps `ORIGIN_BASE_URL` empty (proxy off). Remaining gates for later
-slices: live Monetization Gateway rules (S6), IdP JWT claims (WP-21), body
-limits/streaming policy, and public DNS. No arbitrary URL proxy.
+config keeps `ORIGIN_BASE_URL` empty (proxy off). S7 adds a `public-staging`
+Wrangler env sketch (`EDGE_PRINCIPAL_ID=public-edge`,
+`MONETIZATION_GATEWAY_MODE=allowlisted`) still with empty origin and
+`workers_dev=false` — see `docs/controlled-public-origin.md`. Remaining gates:
+IdP JWT claims (WP-21), streaming/idempotency SLOs, and founder DNS/MG beta.
+No arbitrary URL proxy.
 
 ## Discovery publication gate (not implemented)
 

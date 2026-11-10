@@ -39,9 +39,16 @@ path allowlist applies only when `ORIGIN_PROXY_PATHS` is omitted; an invalid
 explicit value disables proxy paths. Incoming proxy request bodies are limited
 to 1 MiB and receive `413` when they exceed that byte-counted limit.
 
+## S7 controlled public origin
+
+Public hostname enablement is **operator-driven** and fail-closed by default
+(`ORIGIN_BASE_URL` empty, `workers_dev=false`). For the staging checklist,
+rollback, and `public-edge` principal alignment see
+[`controlled-public-origin.md`](./controlled-public-origin.md).
+
 ## Explicit non-goals
 
-- Public DNS / `workers_dev` enablement
+- Automatic public DNS / `workers_dev` enablement from committed defaults
 - Implementing x402 challenge/settle inside the Worker
 - Claiming live MG settle without closed-beta credentials
 - Minting `PAYMENT-CONTEXT`
