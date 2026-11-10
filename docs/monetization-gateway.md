@@ -1,0 +1,97 @@
+# Monetization Gateway allowlisted paid path (S6)
+
+**Status:** Worker + config/docs ready. Live MG challenge/verify/settle is
+**blocked** on Cloudflare closed-beta access, an eligible zone, and a US
+receiving wallet. Do not treat offline Worker tests as live settle proof.
+
+## Ownership split
+
+| Component                       | Owns                                                                                                                                   | Does not own                      |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| Cloudflare Monetization Gateway | 402 challenge, buyer signature verify, facilitator settle, minting `PAYMENT-CONTEXT`                                                   | Autopilot policy / ledger         |
+| `edge-gateway` Worker           | Strip forged identity; attach origin auth; allowlisted forward; require `PAYMENT-CONTEXT` when `MONETIZATION_GATEWAY_MODE=allowlisted` | Being a facilitator; minting JWTs |
+| Autopilot `nexus-api`           | Origin auth; JWKS verify; entitlement debit; demo profitability invoke                                                                 | On-chain settlement               |
+
+## Priced resource shape (S6 choice)
+
+Protect **one** path only:
+
+| Field             | Value                                                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Method + path     | `POST /v1/invocations`                                                                                                                |
+| Agent             | `profitability-advisor` (enforced at Autopilot origin)                                                                                |
+| Pricing           | Fixed / `exact` (minimum $0.001 / 1,000 atomic units)                                                                                 |
+| Audience          | Exact public URL of the protected resource (must match Autopilot `AUTOPILOT_PAYMENT_AUDIENCE`)                                        |
+| Internet exposure | **Allowlisted hostname only** — use MG advanced conditions (IP, country, verified bots) so the rule is not open to the whole internet |
+
+Worker path allowlist remains `ORIGIN_PROXY_PATHS=/v1/invocations` (never an open proxy).
+
+## Worker configuration
+
+| Binding / var               | Default           | Role                                                                                           |
+| --------------------------- | ----------------- | ---------------------------------------------------------------------------------------------- |
+| `ORIGIN_BASE_URL`           | empty             | Autopilot base URL; empty keeps proxy off                                                      |
+| `ORIGIN_AUTH_SECRET`        | unset             | Shared secret → `X-Autopilot-Origin-Auth`                                                      |
+| `ORIGIN_PROXY_PATHS`        | `/v1/invocations` | Path allowlist                                                                                 |
+| `MONETIZATION_GATEWAY_MODE` | `stub`            | `stub` = do not require payment header; `allowlisted` = refuse proxy without `PAYMENT-CONTEXT` |
+
+`allowlisted` is defense-in-depth for a zone where MG already sits in front of
+the Worker. It does **not** implement x402 challenge/settle inside the Worker.
+
+Example `.dev.vars` (local only; never commit secrets):
+
+```text
+ORIGIN_BASE_URL=http://127.0.0.1:8000
+ORIGIN_AUTH_SECRET=replace-with-a-local-only-shared-secret
+ORIGIN_PROXY_PATHS=/v1/invocations
+MONETIZATION_GATEWAY_MODE=allowlisted
+```
+
+## Example Monetization Gateway rule (Dashboard checklist)
+
+Attach in the Cloudflare Dashboard after beta approval — not via this repo:
+
+1. Domain / hostname: allowlisted staging host only.
+2. Receiving wallet: USDC on Base (US seller).
+3. URL: the exact `POST /v1/invocations` resource URL (same as Autopilot audience).
+4. HTTP methods: include `POST` (MG defaults to `GET`).
+5. Scheme: Fixed (`exact`).
+6. Price: ≥ $0.001.
+7. Audience: Everyone **or** Verified Bots; prefer additional IP/country conditions.
+8. Confirm Autopilot origin validates `PAYMENT-CONTEXT` against
+   `https://payments.cloudflare.com/certs`.
+
+Illustrative rule intent (not a live API payload):
+
+```json
+{
+  "hostname": "paid-staging.example.com",
+  "method": "POST",
+  "path": "/v1/invocations",
+  "scheme": "exact",
+  "amount_atomic_units": "1000",
+  "audience": "verified_bots_or_allowlisted_cidrs",
+  "notes": "Do not price the whole zone; keep /healthz and /demo.json free"
+}
+```
+
+## Founder secrets / access (live acceptance)
+
+1. Monetization Gateway **closed beta** on the Cloudflare account.
+2. Eligible **proxied zone** (account/zone eligibility checks).
+3. **US receiving wallet**.
+4. Ability to create the single allowlisted rule above.
+5. Worker secrets: `ORIGIN_AUTH_SECRET`, `ORIGIN_BASE_URL` pointing at
+   authenticated Autopilot origin.
+6. Autopilot: `AUTOPILOT_REQUIRE_PAYMENT_CONTEXT=true`, matching
+   `AUTOPILOT_PAYMENT_AUDIENCE`, `AUTOPILOT_ORIGIN_AUTH_SECRET`.
+
+Public JWKS fetchability does **not** unlock settle.
+
+## Explicit non-goals
+
+- Homemade facilitator in the Worker
+- Stripe
+- Opening `workers_dev` / public DNS as part of S6
+- Live Luxor data plane
+- Pricing MCP `paidTool` in this slice (HTTP invoke chosen)

@@ -1,6 +1,8 @@
 import {
   buildOriginRequest,
   OriginRequestBodyTooLargeError,
+  PAYMENT_CONTEXT_HEADER,
+  requiresPaymentContext,
   shouldProxyPath,
 } from "./origin";
 import type { OriginProxyEnv } from "./origin";
@@ -37,6 +39,28 @@ async function proxyAuthenticatedOrigin(
   env: WorkerEnv,
   requestId: string,
 ): Promise<Response> {
+  if (requiresPaymentContext(env)) {
+    const paymentContext = request.headers.get(PAYMENT_CONTEXT_HEADER)?.trim();
+    if (!paymentContext) {
+      // Defense-in-depth when MG mode is allowlisted: MG should already have
+      // verified payment before this Worker sees the request. Missing context
+      // means misconfiguration or a bypass — do not forward unpaid traffic.
+      return response(
+        JSON.stringify({
+          error: "payment_context_required",
+          detail:
+            "PAYMENT-CONTEXT is required when MONETIZATION_GATEWAY_MODE=allowlisted",
+        }),
+        402,
+        requestId,
+        {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/json; charset=utf-8",
+        },
+      );
+    }
+  }
+
   let originRequest: Request | null;
   try {
     originRequest = await buildOriginRequest(request, env, requestId);

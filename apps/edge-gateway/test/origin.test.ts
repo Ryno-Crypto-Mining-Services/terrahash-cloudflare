@@ -7,8 +7,10 @@ import {
   ORIGIN_AUTH_HEADER,
   OriginRequestBodyTooLargeError,
   buildOriginRequest,
+  monetizationGatewayMode,
   originBaseUrl,
   parseProxyPaths,
+  requiresPaymentContext,
   shouldProxyPath,
 } from "../src/origin";
 
@@ -122,5 +124,40 @@ describe("origin proxy helpers", () => {
         "req",
       ),
     ).rejects.toBeInstanceOf(OriginRequestBodyTooLargeError);
+  });
+
+  it("normalizes Monetization Gateway mode and payment-context requirement", () => {
+    expect(monetizationGatewayMode({})).toBe("stub");
+    expect(monetizationGatewayMode({ MONETIZATION_GATEWAY_MODE: "stub" })).toBe(
+      "stub",
+    );
+    expect(
+      monetizationGatewayMode({ MONETIZATION_GATEWAY_MODE: "allowlisted" }),
+    ).toBe("allowlisted");
+    expect(monetizationGatewayMode({ MONETIZATION_GATEWAY_MODE: "live" })).toBe(
+      "allowlisted",
+    );
+    expect(requiresPaymentContext({})).toBe(false);
+    expect(
+      requiresPaymentContext({ MONETIZATION_GATEWAY_MODE: "allowlisted" }),
+    ).toBe(true);
+  });
+
+  it("labels gateway context as allowlisted when mode is set", async () => {
+    const inbound = new Request("https://worker.test/v1/invocations", {
+      method: "POST",
+      headers: { "PAYMENT-CONTEXT": "signed.jwt" },
+      body: "{}",
+    });
+    const originRequest = await buildOriginRequest(
+      inbound,
+      {
+        ORIGIN_BASE_URL: "https://origin.test",
+        ORIGIN_AUTH_SECRET: "real-secret",
+        MONETIZATION_GATEWAY_MODE: "allowlisted",
+      },
+      "req-mg",
+    );
+    expect(originRequest!.headers.get(EDGE_GATEWAY_HEADER)).toBe("allowlisted");
   });
 });

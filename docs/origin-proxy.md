@@ -19,18 +19,19 @@ Autopilot nexus-api (authenticated origin)
   • non-loopback → require matching origin auth secret
 ```
 
-Cloudflare **Monetization Gateway** owns 402 + facilitator settlement (S6).
+Cloudflare **Monetization Gateway** owns 402 + facilitator settlement.
 This Worker is a thin admission/routing edge, not a homemade facilitator.
+See [`monetization-gateway.md`](./monetization-gateway.md) for the S6 paid path.
 
 ## Configuration (names only)
 
-| Binding / var                          | Default             | Role                                                                 |
-| -------------------------------------- | ------------------- | -------------------------------------------------------------------- |
-| `ORIGIN_BASE_URL`                      | empty               | When empty, proxy is off (404). Set to Autopilot base URL to enable. |
-| `ORIGIN_AUTH_SECRET`                   | unset (`.dev.vars`) | Shared secret sent as `X-Autopilot-Origin-Auth`.                     |
-| `ORIGIN_PROXY_PATHS`                   | `/v1/invocations`   | Comma-separated allowlist; never an open proxy.                      |
-| `EDGE_TENANT_ID` / `EDGE_PRINCIPAL_ID` | `local`             | Stub claims attached only after strip (Phase 1 policy).              |
-| `MONETIZATION_GATEWAY_MODE`            | `stub`              | Documents MG integration placeholder; not live rules.                |
+| Binding / var                          | Default             | Role                                                                                                                                                             |
+| -------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ORIGIN_BASE_URL`                      | empty               | When empty, proxy is off (404). Set to Autopilot base URL to enable.                                                                                             |
+| `ORIGIN_AUTH_SECRET`                   | unset (`.dev.vars`) | Shared secret sent as `X-Autopilot-Origin-Auth`.                                                                                                                 |
+| `ORIGIN_PROXY_PATHS`                   | `/v1/invocations`   | Comma-separated allowlist; never an open proxy.                                                                                                                  |
+| `EDGE_TENANT_ID` / `EDGE_PRINCIPAL_ID` | `local`             | Stub claims attached only after strip (Phase 1 policy).                                                                                                          |
+| `MONETIZATION_GATEWAY_MODE`            | `stub`              | `stub` forwards optional `PAYMENT-CONTEXT`; `allowlisted` refuses proxy without it (defense-in-depth). Live MG rules are Dashboard/zone config, not Worker code. |
 
 Only HTTPS origins are accepted except for loopback hosts (`localhost`,
 `.localhost`, `127.0.0.0/8`, and `::1`) used in local development. The default
@@ -41,7 +42,8 @@ to 1 MiB and receive `413` when they exceed that byte-counted limit.
 ## Explicit non-goals
 
 - Public DNS / `workers_dev` enablement
-- Live Monetization Gateway allowlist attach
+- Implementing x402 challenge/settle inside the Worker
+- Claiming live MG settle without closed-beta credentials
 - Minting `PAYMENT-CONTEXT`
 - IdP JWT validation (document placeholder; Autopilot WP-21 full)
 - Arbitrary URL proxying
