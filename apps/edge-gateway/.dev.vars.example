@@ -1,2 +1,14 @@
 # Local demo requires no Cloudflare account credentials.
 # Do not put real values in this file or commit .dev.vars.
+#
+# S4 authenticated origin proxy (optional). Leave ORIGIN_BASE_URL empty to
+# keep default-deny (health + demo only). When set, only ORIGIN_PROXY_PATHS
+# are forwarded after stripping client identity headers and attaching the
+# shared secret. Monetization Gateway owns 402 — this Worker is not a facilitator.
+#
+# ORIGIN_BASE_URL=http://127.0.0.1:8000
+# ORIGIN_AUTH_SECRET=replace-with-a-local-only-shared-secret
+# ORIGIN_PROXY_PATHS=/v1/invocations
+# EDGE_TENANT_ID=local
+# EDGE_PRINCIPAL_ID=local
+# MONETIZATION_GATEWAY_MODE=stub

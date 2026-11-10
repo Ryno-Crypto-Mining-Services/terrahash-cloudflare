@@ -27,9 +27,11 @@ contracts.
 
 - Local development, tests, and CI must not need Cloudflare credentials or an
   account. Do not deploy, provision, or change account/repository settings.
-- The Worker is default-deny outside its documented demo routes. Do not add a
-  proxy, backend forwarding, permissive CORS, authentication bypass, tenant
-  assertions, or outbound calls without approved contracts and security review.
+- The Worker is default-deny outside its documented demo routes and the
+  optional Autopilot origin allowlist (`docs/origin-proxy.md`). Do not widen
+  proxy paths, add permissive CORS, authentication bypass, client-trusted
+  tenant assertions, or open URL forwarding without approved contracts and
+  security review. Monetization Gateway owns 402 — do not build a facilitator.
 - Never enable miner/pool/power changes, trading, transfers, signing, treasury,
   payments, or arbitrary shell access.
 - Do not log request bodies, cookies, credentials, tokens, customer data, or

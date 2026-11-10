@@ -60,17 +60,32 @@ const worker = await readFile(
   new URL("../apps/edge-gateway/src/index.ts", import.meta.url),
   "utf8",
 );
+const originHelper = await readFile(
+  new URL("../apps/edge-gateway/src/origin.ts", import.meta.url),
+  "utf8",
+);
+const headerHelper = await readFile(
+  new URL("../apps/edge-gateway/src/headers.ts", import.meta.url),
+  "utf8",
+);
+const workerSurface = `${worker}\n${originHelper}\n${headerHelper}`;
+
 for (const forbidden of [
   "globalThis.fetch",
   "fetch(request.url",
-  "Authorization",
   "Access-Control-Allow-Origin",
 ]) {
-  if (worker.includes(forbidden)) {
+  if (workerSurface.includes(forbidden)) {
     throw new Error(
       `Unexpected outbound, identity, or permissive-CORS behavior: ${forbidden}`,
     );
   }
+}
+// Origin auth uses a dedicated shared-secret header, never client Authorization.
+if (/\bAuthorization\b/.test(workerSurface)) {
+  throw new Error(
+    "Worker must not set or forward Authorization; use X-Autopilot-Origin-Auth.",
+  );
 }
 if (
   !worker.includes('url.pathname === "/healthz"') ||
@@ -78,6 +93,24 @@ if (
 ) {
   throw new Error(
     "Health and server-generated correlation behavior are required.",
+  );
+}
+if (
+  !originHelper.includes("X-Autopilot-Origin-Auth") ||
+  !headerHelper.includes("stripUntrustedIdentityHeaders")
+) {
+  throw new Error(
+    "Authenticated origin forward requires header strip + origin auth helpers.",
+  );
+}
+if (config.vars?.ORIGIN_BASE_URL !== "") {
+  throw new Error(
+    "Default ORIGIN_BASE_URL must stay empty so proxy stays off until configured.",
+  );
+}
+if (config.vars?.MONETIZATION_GATEWAY_MODE !== "stub") {
+  throw new Error(
+    "Monetization Gateway mode must remain stub until S6 enablement.",
   );
 }
 
