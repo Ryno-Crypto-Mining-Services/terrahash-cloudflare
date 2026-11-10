@@ -1,4 +1,9 @@
+import { buildOriginRequest, shouldProxyPath } from "./origin";
+import type { OriginProxyEnv } from "./origin";
+
 const requestIdHeader = "X-Request-ID";
+
+type WorkerEnv = Cloudflare.Env & OriginProxyEnv;
 
 function response(
   body: BodyInit | null,
@@ -12,8 +17,65 @@ function response(
   return new Response(body, { status, headers: responseHeaders });
 }
 
+async function withRequestId(
+  upstream: Response,
+  requestId: string,
+): Promise<Response> {
+  const headers = new Headers(upstream.headers);
+  headers.set(requestIdHeader, requestId);
+  headers.set("X-Content-Type-Options", "nosniff");
+  const body = await upstream.arrayBuffer();
+  return new Response(body, {
+    status: upstream.status,
+    statusText: upstream.statusText,
+    headers,
+  });
+}
+
+async function proxyAuthenticatedOrigin(
+  request: Request,
+  env: WorkerEnv,
+  requestId: string,
+): Promise<Response> {
+  const originRequest = await buildOriginRequest(request, env, requestId);
+  if (originRequest === null) {
+    // Proxy path matched but origin URL or shared secret is not configured.
+    return response(
+      JSON.stringify({
+        error: "origin_proxy_unconfigured",
+        detail:
+          "ORIGIN_BASE_URL and ORIGIN_AUTH_SECRET are required to forward",
+      }),
+      503,
+      requestId,
+      {
+        "Cache-Control": "no-store",
+        "Content-Type": "application/json; charset=utf-8",
+      },
+    );
+  }
+
+  try {
+    const upstream = await fetch(originRequest);
+    return withRequestId(upstream, requestId);
+  } catch {
+    return response(
+      JSON.stringify({
+        error: "origin_unreachable",
+        detail: "authenticated origin forward failed",
+      }),
+      502,
+      requestId,
+      {
+        "Cache-Control": "no-store",
+        "Content-Type": "application/json; charset=utf-8",
+      },
+    );
+  }
+}
+
 export default {
-  async fetch(request: Request, env: Cloudflare.Env): Promise<Response> {
+  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const requestId = crypto.randomUUID();
     const url = new URL(request.url);
 
@@ -41,6 +103,10 @@ export default {
         "Cache-Control": "no-store",
         "Content-Type": "application/json; charset=utf-8",
       });
+    }
+
+    if (shouldProxyPath(url.pathname, env)) {
+      return proxyAuthenticatedOrigin(request, env, requestId);
     }
 
     return response("Not Found", 404, requestId, {

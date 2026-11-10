@@ -2,12 +2,11 @@
 
 ## Boundary
 
-The implemented service is a tiny Worker health/demo surface. It does not
-orchestrate agents, execute MCP, authenticate tenants, call backend services,
-publish protocol metadata, or mutate mining/financial state. Worker health is
-not backend readiness. All cross-repository interfaces below remain proposed
-because sibling specifications and repositories could not be inspected; see
-`docs/discovery.md`.
+The implemented service is a tiny Worker health/demo surface plus an **optional**
+allowlisted Autopilot origin proxy (S4). It does not orchestrate agents, execute
+MCP, authenticate end-user tenants via IdP, publish protocol metadata, mint
+payment proofs, or mutate mining/financial state. Worker health is not backend
+readiness. Monetization Gateway owns 402; see `docs/origin-proxy.md`.
 
 ## Proposed ownership/interface matrix
 
@@ -21,16 +20,14 @@ because sibling specifications and repositories could not be inspected; see
 | Host/cluster infrastructure and connector installation      | `terrahash-ansible` (proposed)       | Operators/services → host or cluster | Manifests unavailable                          | Tailscale administration is separate from Cloudflare application connectivity     | Existing practices unknown                                            | Existing IaC/operations decisions unavailable     | Proposed, unverified                |
 | DNS, routes, TLS, WAF, Tunnel, Access                       | To be decided by maintainers         | Client/operator → Cloudflare edge    | No IaC ownership verified                      | Access/service credentials and trust boundary undecided                           | Policy and failure behavior undecided                                 | Account/zone/plan approval and ownership required | Deferred; no resources configured   |
 
-## Future proxy gate (not implemented)
+## Origin proxy gate (S4 partial)
 
-Before any backend proxy exists, owners must approve explicit origin and route
-allowlists; canonical identity/tenant propagation; removal of spoofable
-identity headers; backend verification of edge assertions; selected
-Access/service credentials; body/method limits; safe CORS; request deadlines;
-structured errors; retry/idempotency; MCP/SSE streaming and cancellation if
-required; and cache behavior. Authenticated or tenant-specific responses must
-not be cached by default. No arbitrary URL proxy or outbound forwarding is
-present.
+Approved Autopilot contract: strip spoofable identity headers, attach
+`X-Autopilot-Origin-Auth` shared secret, forward only `ORIGIN_PROXY_PATHS`
+(default `/v1/invocations`) when `ORIGIN_BASE_URL` is configured. Default
+config keeps `ORIGIN_BASE_URL` empty (proxy off). Remaining gates for later
+slices: live Monetization Gateway rules (S6), IdP JWT claims (WP-21), body
+limits/streaming policy, and public DNS. No arbitrary URL proxy.
 
 ## Discovery publication gate (not implemented)
 

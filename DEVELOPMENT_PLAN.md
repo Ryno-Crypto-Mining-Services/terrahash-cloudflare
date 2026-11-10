@@ -8,11 +8,11 @@ does not imply live integration or production readiness.
    bundle, Copilot guidance, and non-deploying checks. Validate with `npm run
 check` and review; no Cloudflare account is required. This repository
    foundation is the only implemented phase.
-2. **Verify origin and identity contract** — Owners: this repository and the
-   backend owner, to be identified. Requires accessible canonical specs,
-   authentication/tenant assertion design, trust-boundary review, timeouts,
-   idempotency, and streaming expectations. No proxy work until contracts and
-   authorization are accepted and tested.
+2. **Verify origin and identity contract** — Owners: this repository and
+   Autopilot. **Partial (S4):** allowlisted origin proxy + shared-secret origin
+   auth headers documented in `docs/origin-proxy.md`; Autopilot nexus rejects
+   unauthenticated non-loopback. Remaining: live Monetization Gateway (S6),
+   IdP JWT tenant claims, streaming/idempotency SLOs.
 3. **Validate discovery publication** — Owners: this repository and canonical
    protocol owner, to be identified. Requires pinned protocol/schema revisions,
    validated metadata, capability review, approved public fields, and contract

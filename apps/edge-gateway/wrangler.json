@@ -4,6 +4,13 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-07",
   "workers_dev": false,
+  "vars": {
+    "ORIGIN_BASE_URL": "",
+    "ORIGIN_PROXY_PATHS": "/v1/invocations",
+    "EDGE_TENANT_ID": "local",
+    "EDGE_PRINCIPAL_ID": "local",
+    "MONETIZATION_GATEWAY_MODE": "stub"
+  },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
@@ -14,6 +21,13 @@
       "name": "setup-required-staging-terrahash-edge-gateway",
       "account_id": "REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID",
       "workers_dev": false,
+      "vars": {
+        "ORIGIN_BASE_URL": "",
+        "ORIGIN_PROXY_PATHS": "/v1/invocations",
+        "EDGE_TENANT_ID": "local",
+        "EDGE_PRINCIPAL_ID": "local",
+        "MONETIZATION_GATEWAY_MODE": "stub"
+      },
       "assets": {
         "directory": "./public",
         "binding": "ASSETS",
@@ -24,6 +38,13 @@
       "name": "setup-required-production-terrahash-edge-gateway",
       "account_id": "REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID",
       "workers_dev": false,
+      "vars": {
+        "ORIGIN_BASE_URL": "",
+        "ORIGIN_PROXY_PATHS": "/v1/invocations",
+        "EDGE_TENANT_ID": "local",
+        "EDGE_PRINCIPAL_ID": "local",
+        "MONETIZATION_GATEWAY_MODE": "stub"
+      },
       "assets": {
         "directory": "./public",
         "binding": "ASSETS",

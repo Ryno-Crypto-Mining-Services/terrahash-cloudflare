@@ -1,0 +1,41 @@
+# Authenticated Autopilot origin proxy (S4 / WP-19 subset)
+
+## Trust model
+
+```text
+Client
+  │  may send forged X-Autopilot-* / Authorization / PAYMENT-CONTEXT
+  ▼
+terrahash-cloudflare edge-gateway Worker
+  • serves /healthz and /demo.json locally
+  • optional allowlisted proxy to Autopilot nexus-api
+  • strips untrusted identity headers
+  • attaches X-Autopilot-Origin-Auth (shared secret)
+  • may forward PAYMENT-CONTEXT unchanged (origin verifies JWT)
+  • does NOT implement x402 challenge/verify/settle
+  ▼
+Autopilot nexus-api (authenticated origin)
+  • loopback → local TrustedContext demos
+  • non-loopback → require matching origin auth secret
+```
+
+Cloudflare **Monetization Gateway** owns 402 + facilitator settlement (S6).
+This Worker is a thin admission/routing edge, not a homemade facilitator.
+
+## Configuration (names only)
+
+| Binding / var                          | Default             | Role                                                                 |
+| -------------------------------------- | ------------------- | -------------------------------------------------------------------- |
+| `ORIGIN_BASE_URL`                      | empty               | When empty, proxy is off (404). Set to Autopilot base URL to enable. |
+| `ORIGIN_AUTH_SECRET`                   | unset (`.dev.vars`) | Shared secret sent as `X-Autopilot-Origin-Auth`.                     |
+| `ORIGIN_PROXY_PATHS`                   | `/v1/invocations`   | Comma-separated allowlist; never an open proxy.                      |
+| `EDGE_TENANT_ID` / `EDGE_PRINCIPAL_ID` | `local`             | Stub claims attached only after strip (Phase 1 policy).              |
+| `MONETIZATION_GATEWAY_MODE`            | `stub`              | Documents MG integration placeholder; not live rules.                |
+
+## Explicit non-goals
+
+- Public DNS / `workers_dev` enablement
+- Live Monetization Gateway allowlist attach
+- Minting `PAYMENT-CONTEXT`
+- IdP JWT validation (document placeholder; Autopilot WP-21 full)
+- Arbitrary URL proxying

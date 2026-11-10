@@ -1,0 +1,46 @@
+/** Client-supplied identity/auth headers that must never reach Autopilot origin. */
+const UNTRUSTED_IDENTITY_HEADERS = [
+  "authorization",
+  "cookie",
+  "x-api-key",
+  "x-forwarded-user",
+  "x-forwarded-email",
+  "x-forwarded-preferred-username",
+  "x-forwarded-access-token",
+  "x-real-ip",
+  "cf-access-authenticated-user-email",
+  "cf-access-jwt-assertion",
+] as const;
+
+const AUTOPILOT_PREFIX = "x-autopilot-";
+
+/**
+ * Copy request headers for an origin forward while stripping spoofable identity.
+ *
+ * Removes every `X-Autopilot-*` claim the client may have forged, plus common
+ * identity forwarding headers. Caller re-attaches verified service headers.
+ * `PAYMENT-CONTEXT` is preserved so Monetization Gateway (or test fixtures)
+ * can pass a signed JWT; origin must still verify the signature (S2/S6).
+ */
+export function stripUntrustedIdentityHeaders(source: Headers): Headers {
+  const headers = new Headers();
+  source.forEach((value, name) => {
+    const lower = name.toLowerCase();
+    if (lower.startsWith(AUTOPILOT_PREFIX)) {
+      return;
+    }
+    if ((UNTRUSTED_IDENTITY_HEADERS as readonly string[]).includes(lower)) {
+      return;
+    }
+    headers.append(name, value);
+  });
+  return headers;
+}
+
+export function isUntrustedIdentityHeader(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (lower.startsWith(AUTOPILOT_PREFIX)) {
+    return true;
+  }
+  return (UNTRUSTED_IDENTITY_HEADERS as readonly string[]).includes(lower);
+}

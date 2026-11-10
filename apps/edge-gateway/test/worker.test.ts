@@ -67,4 +67,15 @@ describe("edge gateway", () => {
     expect(response.status).toBe(405);
     expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
   });
+
+  it("keeps invoke proxy default-deny when ORIGIN_BASE_URL is unset", async () => {
+    const response = await SELF.fetch("https://worker.test/v1/invocations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  });
 });
