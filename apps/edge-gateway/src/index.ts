@@ -1,4 +1,8 @@
-import { buildOriginRequest, shouldProxyPath } from "./origin";
+import {
+  buildOriginRequest,
+  OriginRequestBodyTooLargeError,
+  shouldProxyPath,
+} from "./origin";
 import type { OriginProxyEnv } from "./origin";
 
 const requestIdHeader = "X-Request-ID";
@@ -17,15 +21,11 @@ function response(
   return new Response(body, { status, headers: responseHeaders });
 }
 
-async function withRequestId(
-  upstream: Response,
-  requestId: string,
-): Promise<Response> {
+function withRequestId(upstream: Response, requestId: string): Response {
   const headers = new Headers(upstream.headers);
   headers.set(requestIdHeader, requestId);
   headers.set("X-Content-Type-Options", "nosniff");
-  const body = await upstream.arrayBuffer();
-  return new Response(body, {
+  return new Response(upstream.body, {
     status: upstream.status,
     statusText: upstream.statusText,
     headers,
@@ -37,7 +37,27 @@ async function proxyAuthenticatedOrigin(
   env: WorkerEnv,
   requestId: string,
 ): Promise<Response> {
-  const originRequest = await buildOriginRequest(request, env, requestId);
+  let originRequest: Request | null;
+  try {
+    originRequest = await buildOriginRequest(request, env, requestId);
+  } catch (error) {
+    if (error instanceof OriginRequestBodyTooLargeError) {
+      return response(
+        JSON.stringify({
+          error: "origin_request_too_large",
+          detail: "request body exceeds the 1 MiB limit",
+        }),
+        413,
+        requestId,
+        {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/json; charset=utf-8",
+        },
+      );
+    }
+    throw error;
+  }
+
   if (originRequest === null) {
     // Proxy path matched but origin URL or shared secret is not configured.
     return response(

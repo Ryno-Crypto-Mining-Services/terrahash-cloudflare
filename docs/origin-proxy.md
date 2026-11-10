@@ -32,6 +32,12 @@ This Worker is a thin admission/routing edge, not a homemade facilitator.
 | `EDGE_TENANT_ID` / `EDGE_PRINCIPAL_ID` | `local`             | Stub claims attached only after strip (Phase 1 policy).              |
 | `MONETIZATION_GATEWAY_MODE`            | `stub`              | Documents MG integration placeholder; not live rules.                |
 
+Only HTTPS origins are accepted except for loopback hosts (`localhost`,
+`.localhost`, `127.0.0.0/8`, and `::1`) used in local development. The default
+path allowlist applies only when `ORIGIN_PROXY_PATHS` is omitted; an invalid
+explicit value disables proxy paths. Incoming proxy request bodies are limited
+to 1 MiB and receive `413` when they exceed that byte-counted limit.
+
 ## Explicit non-goals
 
 - Public DNS / `workers_dev` enablement

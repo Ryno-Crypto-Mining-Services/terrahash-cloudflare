@@ -66,4 +66,41 @@ describe("authenticated origin proxy", () => {
     expect(response.status).toBe(404);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("returns 413 without forwarding an oversized request body", async () => {
+    const response = await SELF.fetch("https://worker.test/v1/invocations", {
+      method: "POST",
+      body: "x".repeat(1_048_577),
+    });
+
+    expect(response.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("preserves bodyless upstream responses", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+
+    const response = await SELF.fetch("https://worker.test/v1/invocations");
+
+    expect(response.status).toBe(204);
+    expect(response.body).toBeNull();
+  });
+
+  it("passes through upstream response bodies without buffering", async () => {
+    const arrayBuffer = vi.fn();
+    fetchMock.mockImplementation(async () => {
+      const upstream = new Response("streamed");
+      const readArrayBuffer = upstream.arrayBuffer.bind(upstream);
+      upstream.arrayBuffer = () => {
+        arrayBuffer();
+        return readArrayBuffer();
+      };
+      return upstream;
+    });
+
+    const response = await SELF.fetch("https://worker.test/v1/invocations");
+
+    expect(arrayBuffer).not.toHaveBeenCalled();
+    expect(await response.text()).toBe("streamed");
+  });
 });

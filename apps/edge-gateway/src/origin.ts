@@ -4,6 +4,14 @@ export const ORIGIN_AUTH_HEADER = "X-Autopilot-Origin-Auth";
 export const EDGE_TENANT_HEADER = "X-Autopilot-Tenant-Id";
 export const EDGE_PRINCIPAL_HEADER = "X-Autopilot-Principal-Id";
 export const EDGE_GATEWAY_HEADER = "X-Autopilot-Gateway-Context";
+export const MAX_ORIGIN_REQUEST_BODY_BYTES = 1_048_576;
+
+export class OriginRequestBodyTooLargeError extends Error {
+  constructor() {
+    super("origin proxy request body exceeds the maximum size");
+    this.name = "OriginRequestBodyTooLargeError";
+  }
+}
 
 export type OriginProxyEnv = {
   ORIGIN_BASE_URL?: string;
@@ -17,14 +25,28 @@ export type OriginProxyEnv = {
 /** Paths the Worker may forward when ORIGIN_BASE_URL is configured. */
 export function parseProxyPaths(raw: string | undefined): ReadonlySet<string> {
   const defaults = ["/v1/invocations"];
-  if (raw === undefined || raw.trim() === "") {
+  if (raw === undefined) {
     return new Set(defaults);
   }
-  const paths = raw
-    .split(",")
-    .map((part) => part.trim())
-    .filter((part) => part.startsWith("/") && !part.includes("://"));
-  return new Set(paths.length > 0 ? paths : defaults);
+  const paths = raw.split(",").map((part) => part.trim());
+  if (
+    paths.length === 0 ||
+    paths.some((path) => !path.startsWith("/") || path.includes("://"))
+  ) {
+    return new Set();
+  }
+  return new Set(paths);
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const ipv4Parts = normalized.split(".");
+  return (
+    normalized === "localhost" ||
+    normalized.endsWith(".localhost") ||
+    normalized === "::1" ||
+    (ipv4Parts.length === 4 && ipv4Parts[0] === "127")
+  );
 }
 
 export function originBaseUrl(env: OriginProxyEnv): string | null {
@@ -34,7 +56,10 @@ export function originBaseUrl(env: OriginProxyEnv): string | null {
   }
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:" && url.protocol !== "http:") {
+    if (
+      url.protocol !== "https:" &&
+      !(url.protocol === "http:" && isLoopbackHostname(url.hostname))
+    ) {
       return null;
     }
     // Refuse open-ended URL construction; base only.
@@ -59,7 +84,7 @@ export function shouldProxyPath(
  *
  * Attaches the shared-secret origin auth header and optional edge tenant
  * stubs. Does not mint PAYMENT-CONTEXT (Monetization Gateway owns 402).
- * Buffers the inbound body so the outbound Request stays in this isolate.
+ * Buffers the inbound body only after enforcing the configured byte limit.
  */
 export async function buildOriginRequest(
   request: Request,
@@ -70,6 +95,37 @@ export async function buildOriginRequest(
   const secret = env.ORIGIN_AUTH_SECRET?.trim();
   if (base === null || !secret) {
     return null;
+  }
+
+  let body: ArrayBuffer | null = null;
+  if (request.method !== "GET" && request.method !== "HEAD" && request.body) {
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_ORIGIN_REQUEST_BODY_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          throw new OriginRequestBodyTooLargeError();
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    body = bytes.buffer;
   }
 
   const inbound = new URL(request.url);
@@ -88,11 +144,6 @@ export async function buildOriginRequest(
   headers.delete("cf-connecting-ip");
   headers.delete("cf-ray");
   headers.delete("content-length");
-
-  const body =
-    request.method === "GET" || request.method === "HEAD"
-      ? null
-      : await request.arrayBuffer();
 
   return new Request(target.toString(), {
     method: request.method,

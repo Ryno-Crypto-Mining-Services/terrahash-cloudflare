@@ -3,7 +3,9 @@ import {
   EDGE_GATEWAY_HEADER,
   EDGE_PRINCIPAL_HEADER,
   EDGE_TENANT_HEADER,
+  MAX_ORIGIN_REQUEST_BODY_BYTES,
   ORIGIN_AUTH_HEADER,
+  OriginRequestBodyTooLargeError,
   buildOriginRequest,
   originBaseUrl,
   parseProxyPaths,
@@ -17,15 +19,26 @@ describe("origin proxy helpers", () => {
       "/v1/invocations",
       "/healthz",
     ]);
-    expect([...parseProxyPaths("https://evil.example/")]).toEqual([
-      "/v1/invocations",
-    ]);
+    expect([...parseProxyPaths("v1/invocations")]).toEqual([]);
+    expect([...parseProxyPaths("https://evil.example/")]).toEqual([]);
+    expect([...parseProxyPaths("/v1/invocations,invalid")]).toEqual([]);
+    expect([...parseProxyPaths("")]).toEqual([]);
   });
 
-  it("requires a configured http(s) origin base URL", () => {
+  it("requires HTTPS except for loopback HTTP origins", () => {
     expect(originBaseUrl({})).toBeNull();
     expect(originBaseUrl({ ORIGIN_BASE_URL: "   " })).toBeNull();
     expect(originBaseUrl({ ORIGIN_BASE_URL: "ftp://x" })).toBeNull();
+    expect(originBaseUrl({ ORIGIN_BASE_URL: "http://origin.test" })).toBeNull();
+    expect(
+      originBaseUrl({ ORIGIN_BASE_URL: "http://localhost:8000/api/" }),
+    ).toBe("http://localhost:8000/api");
+    expect(originBaseUrl({ ORIGIN_BASE_URL: "http://127.0.0.1:8000" })).toBe(
+      "http://127.0.0.1:8000",
+    );
+    expect(originBaseUrl({ ORIGIN_BASE_URL: "http://[::1]:8000" })).toBe(
+      "http://[::1]:8000",
+    );
     expect(originBaseUrl({ ORIGIN_BASE_URL: "https://origin.test/api/" })).toBe(
       "https://origin.test/api",
     );
@@ -91,5 +104,23 @@ describe("origin proxy helpers", () => {
         "req",
       ),
     ).toBeNull();
+  });
+
+  it("rejects request bodies larger than the byte-counted limit", async () => {
+    const inbound = new Request("https://worker.test/v1/invocations", {
+      method: "POST",
+      body: "x".repeat(MAX_ORIGIN_REQUEST_BODY_BYTES + 1),
+    });
+
+    await expect(
+      buildOriginRequest(
+        inbound,
+        {
+          ORIGIN_BASE_URL: "https://origin.test",
+          ORIGIN_AUTH_SECRET: "real-secret",
+        },
+        "req",
+      ),
+    ).rejects.toBeInstanceOf(OriginRequestBodyTooLargeError);
   });
 });
