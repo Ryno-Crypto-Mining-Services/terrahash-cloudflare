@@ -44,6 +44,29 @@ export default defineConfig({
           include: ["test/proxy.test.ts"],
         },
       },
+      {
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.json",
+            },
+            miniflare: {
+              bindings: {
+                ORIGIN_BASE_URL: "https://origin.test",
+                ORIGIN_AUTH_SECRET: "test-origin-secret",
+                ORIGIN_PROXY_PATHS: "/v1/invocations",
+                EDGE_TENANT_ID: "local",
+                EDGE_PRINCIPAL_ID: "local",
+                MONETIZATION_GATEWAY_MODE: "allowlisted",
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "paid-path",
+          include: ["test/paid-path.test.ts"],
+        },
+      },
     ],
   },
 });

@@ -11,4 +11,6 @@
 # ORIGIN_PROXY_PATHS=/v1/invocations
 # EDGE_TENANT_ID=local
 # EDGE_PRINCIPAL_ID=local
+# stub = optional PAYMENT-CONTEXT forward; allowlisted = require PAYMENT-CONTEXT
+# before proxy (defense-in-depth). Live MG settle still needs closed beta.
 # MONETIZATION_GATEWAY_MODE=stub

@@ -19,8 +19,32 @@ export type OriginProxyEnv = {
   ORIGIN_PROXY_PATHS?: string;
   EDGE_TENANT_ID?: string;
   EDGE_PRINCIPAL_ID?: string;
+  /**
+   * `stub` (default): forward PAYMENT-CONTEXT if present; do not require it.
+   * `allowlisted`: defense-in-depth — refuse proxy without PAYMENT-CONTEXT.
+   * Live Monetization Gateway challenge/settle is configured at the zone edge
+   * (Dashboard), not inside this Worker.
+   */
   MONETIZATION_GATEWAY_MODE?: string;
 };
+
+export const PAYMENT_CONTEXT_HEADER = "PAYMENT-CONTEXT";
+
+export type MonetizationGatewayMode = "stub" | "allowlisted";
+
+export function monetizationGatewayMode(
+  env: OriginProxyEnv,
+): MonetizationGatewayMode {
+  const raw = env.MONETIZATION_GATEWAY_MODE?.trim().toLowerCase();
+  if (raw === "allowlisted" || raw === "live" || raw === "mg") {
+    return "allowlisted";
+  }
+  return "stub";
+}
+
+export function requiresPaymentContext(env: OriginProxyEnv): boolean {
+  return monetizationGatewayMode(env) === "allowlisted";
+}
 
 /** Paths the Worker may forward when ORIGIN_BASE_URL is configured. */
 export function parseProxyPaths(raw: string | undefined): ReadonlySet<string> {
@@ -134,10 +158,7 @@ export async function buildOriginRequest(
   headers.set(ORIGIN_AUTH_HEADER, secret);
   headers.set(EDGE_TENANT_HEADER, env.EDGE_TENANT_ID?.trim() || "local");
   headers.set(EDGE_PRINCIPAL_HEADER, env.EDGE_PRINCIPAL_ID?.trim() || "local");
-  headers.set(
-    EDGE_GATEWAY_HEADER,
-    env.MONETIZATION_GATEWAY_MODE?.trim() || "stub",
-  );
+  headers.set(EDGE_GATEWAY_HEADER, monetizationGatewayMode(env));
   headers.set("X-Request-ID", requestId);
   // Hop-by-hop / compression noise from the client edge path.
   headers.delete("host");

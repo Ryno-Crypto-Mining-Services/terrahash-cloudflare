@@ -1,0 +1,20 @@
+{
+  "$comment": "Illustrative Monetization Gateway rule intent for S6. Not a live Cloudflare API payload. Attach via Dashboard after closed-beta approval. Do not open the whole zone.",
+  "hostname": "REPLACE_WITH_ALLOWLISTED_STAGING_HOSTNAME",
+  "http_methods": ["POST"],
+  "path": "/v1/invocations",
+  "pricing": {
+    "scheme": "exact",
+    "amount_usd_minimum": 0.001,
+    "amount_atomic_units": "1000"
+  },
+  "audience": "Everyone_or_Verified_Bots_with_additional_IP_or_country_conditions",
+  "receiving_wallet": "REPLACE_WITH_US_USDC_BASE_WALLET",
+  "must_match_autopilot_audience": "AUTOPILOT_PAYMENT_AUDIENCE",
+  "keep_unpriced": ["/healthz", "/demo.json"],
+  "origin_validation": {
+    "header": "PAYMENT-CONTEXT",
+    "jwks": "https://payments.cloudflare.com/certs",
+    "algorithms": ["EdDSA"]
+  }
+}
