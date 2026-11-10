@@ -31,7 +31,7 @@ if (config.routes || config.workers_dev !== false) {
   );
 }
 
-for (const environment of ["staging", "production"]) {
+for (const environment of ["staging", "production", "public-staging"]) {
   const selected = config.env?.[environment];
   const accountPlaceholder =
     selected?.account_id === "REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID";
@@ -54,6 +54,29 @@ for (const environment of ["staging", "production"]) {
       `${environment} must be a complete inert template or an explicitly configured Worker environment.`,
     );
   }
+}
+
+const publicStaging = config.env?.["public-staging"];
+if (!publicStaging) {
+  throw new Error("public-staging env sketch is required for S7.");
+}
+if (publicStaging.vars?.ORIGIN_BASE_URL !== "") {
+  throw new Error(
+    "public-staging ORIGIN_BASE_URL must stay empty until founder sets origin.",
+  );
+}
+if (publicStaging.vars?.EDGE_PRINCIPAL_ID !== "public-edge") {
+  throw new Error(
+    "public-staging must advertise EDGE_PRINCIPAL_ID=public-edge for S7 policy.",
+  );
+}
+if (publicStaging.vars?.MONETIZATION_GATEWAY_MODE !== "allowlisted") {
+  throw new Error(
+    "public-staging must default MONETIZATION_GATEWAY_MODE=allowlisted.",
+  );
+}
+if (publicStaging.workers_dev !== false) {
+  throw new Error("public-staging must keep workers_dev=false.");
 }
 
 const worker = await readFile(

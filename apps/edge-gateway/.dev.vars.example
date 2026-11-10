@@ -14,3 +14,10 @@
 # stub = optional PAYMENT-CONTEXT forward; allowlisted = require PAYMENT-CONTEXT
 # before proxy (defense-in-depth). Live MG settle still needs closed beta.
 # MONETIZATION_GATEWAY_MODE=stub
+#
+# S7 controlled public origin (staging). Keep workers_dev=false; attach a
+# custom hostname deliberately. Prefer public-edge so Autopilot policy uses
+# the S7 principal allow (profitability-advisor only). See
+# docs/controlled-public-origin.md.
+# EDGE_PRINCIPAL_ID=public-edge
+# MONETIZATION_GATEWAY_MODE=allowlisted

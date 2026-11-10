@@ -13,8 +13,11 @@ check` and review; no Cloudflare account is required. This repository
    auth headers documented in `docs/origin-proxy.md`; Autopilot nexus rejects
    unauthenticated non-loopback. **Partial (S6):** allowlisted paid-path mode
    - MG rule docs (`docs/monetization-gateway.md`); live MG settle still blocked
-     on closed beta / wallet. Remaining: IdP JWT tenant claims, streaming/idempotency
-     SLOs, founder live settle acceptance.
+     on closed beta / wallet. **Partial (S7):** controlled public-origin runbooks
+     (`docs/controlled-public-origin.md`) + `public-staging` Wrangler env sketch
+     (`workers_dev=false`, empty `ORIGIN_BASE_URL`, `EDGE_PRINCIPAL_ID=public-edge`);
+     public DNS / MG beta remain founder ops. Remaining: IdP JWT tenant claims,
+     streaming/idempotency SLOs, founder live settle acceptance.
 3. **Validate discovery publication** — Owners: this repository and canonical
    protocol owner, to be identified. Requires pinned protocol/schema revisions,
    validated metadata, capability review, approved public fields, and contract

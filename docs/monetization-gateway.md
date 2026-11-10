@@ -95,3 +95,9 @@ Public JWKS fetchability does **not** unlock settle.
 - Opening `workers_dev` / public DNS as part of S6
 - Live Luxor data plane
 - Pricing MCP `paidTool` in this slice (HTTP invoke chosen)
+
+## S7 follow-on
+
+Controlled public hostname runbooks, rollback, and founder go-live checklist:
+[`controlled-public-origin.md`](./controlled-public-origin.md). S7 does not
+invent a green live MG settle.
