@@ -5,12 +5,12 @@ Clients may still use the S3-compatible API that R2 exposes.
 
 ## Scope in this repository
 
-| Surface | Status |
-|---|---|
-| Edge Worker R2 binding | **Not enabled** — no `[[r2_buckets]]` in `apps/edge-gateway` |
-| Product default (docs / future bindings) | **R2** |
-| Amazon S3 | Opt-in fallback only; not provisioned here |
-| IaC bucket for agent artifacts | Owned by `terrahash-terraform` `modules/cloudflare-edge` (`cloudflare_r2_bucket`) |
+| Surface                                  | Status                                                                            |
+| ---------------------------------------- | --------------------------------------------------------------------------------- |
+| Edge Worker R2 binding                   | **Not enabled** — no `[[r2_buckets]]` in `apps/edge-gateway`                      |
+| Product default (docs / future bindings) | **R2**                                                                            |
+| Amazon S3                                | Opt-in fallback only; not provisioned here                                        |
+| IaC bucket for agent artifacts           | Owned by `terrahash-terraform` `modules/cloudflare-edge` (`cloudflare_r2_bucket`) |
 
 ## When a Worker needs objects
 
