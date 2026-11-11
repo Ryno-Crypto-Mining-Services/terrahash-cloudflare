@@ -48,7 +48,7 @@ Monetization Gateway. Autopilot may add Stripe and Google **AP2** as additional
 **client** payment rails into the same entitlement model; this repository must
 not implement a homemade facilitator. **ANP** is not an edge MVP requirement
 (optional post-MVP research only; see Autopilot protocol-lock notes and Project
-`docs/anp-implementation-review.md`).
+Autopilot `docs/research/anp-implementation-review.md`).
 
 ## Acceptance criteria
 

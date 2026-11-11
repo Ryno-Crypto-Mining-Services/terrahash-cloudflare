@@ -25,7 +25,7 @@ check` and review; no Cloudflare account is required. This repository
      founder approval. See `docs/monetization-gateway.md`.
    - **ANP:** not an edge MVP deliverable. Optional post-MVP static discovery only
      if Autopilot protocol owner approves; ANP is not wire-compatible with pinned
-     MCP/A2A and has no x402 (Project `docs/anp-implementation-review.md`).
+     MCP/A2A and has no x402 (Autopilot `docs/research/anp-implementation-review.md`).
 3. **Validate discovery publication** — Owners: this repository and canonical
    protocol owner, to be identified. Requires pinned protocol/schema revisions,
    validated metadata, capability review, approved public fields, and contract
