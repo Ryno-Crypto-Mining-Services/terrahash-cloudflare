@@ -18,10 +18,19 @@ check` and review; no Cloudflare account is required. This repository
      (`workers_dev=false`, empty `ORIGIN_BASE_URL`, `EDGE_PRINCIPAL_ID=public-edge`);
      public DNS / MG beta remain founder ops. Remaining: IdP JWT tenant claims,
      streaming/idempotency SLOs, founder live settle acceptance.
+   - **Payment rails (planning):** founder primary remains Cloudflare **x402** /
+     Monetization Gateway. Autopilot may later admit **Stripe** and Google **AP2**
+     client payment proofs into the same entitlement model. This Worker must **not**
+     become a homemade facilitator for x402 or AP2; live routes stay off until
+     founder approval. See `docs/monetization-gateway.md`.
+   - **ANP:** not an edge MVP deliverable. Optional post-MVP static discovery only
+     if Autopilot protocol owner approves; ANP is not wire-compatible with pinned
+     MCP/A2A and has no x402 (Autopilot `docs/research/anp-implementation-review.md`).
 3. **Validate discovery publication** — Owners: this repository and canonical
    protocol owner, to be identified. Requires pinned protocol/schema revisions,
    validated metadata, capability review, approved public fields, and contract
-   tests. No metadata is currently published.
+   tests. No metadata is currently published. Founder discovery targets remain
+   MCP / A2A / x402 metadata — **not** ANP Agent Description publication.
 4. **Approve GitHub/Cloudflare setup and staging integration** — Owners:
    repository maintainers and Elvis. Requires verified default branch, review
    ownership, environment protection, plan availability, scoped API token,

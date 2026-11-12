@@ -39,8 +39,16 @@ tests against the canonical owner.
 
 Backend proxying, identity, authorization, entitlement, model routing, MCP/SSE,
 payments, persistent state, Cloudflare bindings, Access/Tunnel, DNS, WAF,
-logging integrations, and provisioning are absent. Worker health does not
+logging integrations, and provisioning are absent beyond the documented S4/S6/S7
+allowlisted origin-proxy and Monetization Gateway modes. Worker health does not
 indicate backend task-execution readiness.
+
+**Payment planning (docs only):** founder admission remains Cloudflare x402 /
+Monetization Gateway. Autopilot may add Stripe and Google **AP2** as additional
+**client** payment rails into the same entitlement model; this repository must
+not implement a homemade facilitator. **ANP** is not an edge MVP requirement
+(optional post-MVP research only; see Autopilot protocol-lock notes and Project
+Autopilot `docs/research/anp-implementation-review.md`).
 
 ## Acceptance criteria
 

@@ -88,13 +88,26 @@ Illustrative rule intent (not a live API payload):
 
 Public JWKS fetchability does **not** unlock settle.
 
+## Related payment rails (planning; not implemented here)
+
+| Rail                            | Edge ownership                                                                                                            | Notes                                                           |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| **x402 / Monetization Gateway** | MG owns 402 + settle; Worker forwards `PAYMENT-CONTEXT`                                                                   | Founder Phase B primary                                         |
+| **Stripe**                      | Typically Autopilot origin / webhook — not this Worker                                                                    | Autopilot WP-23                                                 |
+| **Google AP2**                  | May later validate or forward mandate/receipt proofs into origin admission; Worker must **not** become an AP2 facilitator | Autopilot WP-54; client admission only; not autonomous treasury |
+
+Live Stripe/AP2/x402 settlement remains founder-gated. Entitlement ledger lives in
+Autopilot (`packages/entitlement`), not in this Worker.
+
 ## Explicit non-goals
 
-- Homemade facilitator in the Worker
-- Stripe
+- Homemade facilitator in the Worker (x402 or AP2)
+- Implementing Stripe Checkout inside the Worker
+- ANP / AgentConnect payment or discovery as an MVP edge feature
 - Opening `workers_dev` / public DNS as part of S6
 - Live Luxor data plane
 - Pricing MCP `paidTool` in this slice (HTTP invoke chosen)
+- Autonomous treasury, trading, withdrawals, or facility control
 
 ## S7 follow-on
 
