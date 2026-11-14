@@ -5,8 +5,8 @@ integration](https://bitwarden.com/help/github-actions-integration/).
 
 ## Auth
 
-| GitHub Actions secret | Role |
-|---|---|
+| GitHub Actions secret  | Role                                                           |
+| ---------------------- | -------------------------------------------------------------- |
 | `HCP_BWS_ACCESS_TOKEN` | Org-standard BWS machine-account access token (preferred name) |
 
 Store that token under **Settings → Secrets and variables → Actions** (org or
@@ -20,8 +20,8 @@ populated — fetch them at job time.
 Deploy credentials live in BWS project **terrahash-prod**
 (`f40f087d-095e-42b4-84f4-b4f3014a695b`).
 
-| BWS key | Secret ID | Injected env | Workflow |
-|---|---|---|---|
+| BWS key                    | Secret ID                              | Injected env           | Workflow                       |
+| -------------------------- | -------------------------------------- | ---------------------- | ------------------------------ |
 | `GHA_CLOUDFLARE_API_TOKEN` | `5f7f8ace-6c05-477e-b631-b502013e1d02` | `CLOUDFLARE_API_TOKEN` | `.github/workflows/deploy.yml` |
 
 ## Migration
