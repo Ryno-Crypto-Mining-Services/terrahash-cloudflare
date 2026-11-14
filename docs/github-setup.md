@@ -49,10 +49,14 @@ verify:
 - Environment deployment branch policy restricted to protected branches.
 - Production should allow only the protected default branch; this template also
   restricts staging to it.
-- Environment-specific `CLOUDFLARE_API_TOKEN` secret. Use an account/Worker
-  scoped token with only the permissions required to deploy this one Worker;
-  do not use a global API key. Verify exact scopes against current Cloudflare
-  authorization documentation and the intended deployment command.
+- Bitwarden Secrets Manager for deploy tokens (preferred): set repository/org
+  secret `HCP_BWS_ACCESS_TOKEN`, and put the Workers-scoped token in BWS as
+  `GHA_CLOUDFLARE_API_TOKEN` (see [github-actions-bitwarden.md](github-actions-bitwarden.md)).
+  Legacy environment-specific `CLOUDFLARE_API_TOKEN` remains a migration
+  fallback. Use an account/Worker scoped token with only the permissions
+  required to deploy this one Worker; do not use a global API key. Verify
+  exact scopes against current Cloudflare authorization documentation and the
+  intended deployment command.
 - Environment variable `CLOUDFLARE_WORKER_URL`, an approved HTTPS Worker URL
   used only for the post-deploy health smoke check.
 - Update that environment's Wrangler `account_id` and Worker `name` from their
@@ -90,8 +94,10 @@ Do not activate CD until Elvis/maintainers explicitly approve each item:
    after the preceding gates and rollback owner are approved.
 
 Required variable: `CLOUDFLARE_DEPLOYMENTS_ENABLED` (repository variable).
-Required environment secret: `CLOUDFLARE_API_TOKEN`. Required environment
-variable: `CLOUDFLARE_WORKER_URL`. No value is included here.
+Required for BWS path: repository/org secret `HCP_BWS_ACCESS_TOKEN` plus BWS
+secret `GHA_CLOUDFLARE_API_TOKEN`. Migration fallback environment secret:
+`CLOUDFLARE_API_TOKEN`. Required environment variable: `CLOUDFLARE_WORKER_URL`.
+No value is included here.
 
 ## Copilot and operational controls
 

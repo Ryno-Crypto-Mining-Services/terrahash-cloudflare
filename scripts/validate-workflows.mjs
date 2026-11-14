@@ -80,6 +80,8 @@ if (
 }
 if (
   (deploy.source.match(/secrets\.CLOUDFLARE_API_TOKEN/g) ?? []).length !== 1 ||
+  !deploy.source.includes("bitwarden/sm-action@") ||
+  !deploy.source.includes("secrets.HCP_BWS_ACCESS_TOKEN") ||
   !environmentCheck.includes('CLOUDFLARE_DEPLOYMENTS_ENABLED !== "true"') ||
   !environmentCheck.includes("repository.default_branch") ||
   !environmentCheck.includes('rule.type === "required_reviewers"') ||
