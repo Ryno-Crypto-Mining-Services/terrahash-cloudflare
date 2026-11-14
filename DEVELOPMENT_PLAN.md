@@ -20,11 +20,13 @@ check` and review; no Cloudflare account is required. This repository
      streaming/idempotency SLOs, founder live settle acceptance.
    - **Payment rails (planning):** founder primary remains Cloudflare **x402** /
      Monetization Gateway (Agentic Payments Path A). Do **not** adopt Worker
-     `x402-hono`/x402-proxy (Path B) or MPP `mppx` as Autopilot’s primary settle
-     path. Agents SDK `paidTool` (Path C) stays deferred. Autopilot may later
+     `x402-hono`/x402-proxy (Path B: resource server that gates payment and
+     calls an existing facilitator) or MPP `mppx` as Autopilot’s primary settle
+     path — those do not produce MG-issued `PAYMENT-CONTEXT` for Autopilot
+     origin. Agents SDK `paidTool` (Path C) stays deferred. Autopilot may later
      admit **Stripe** and Google **AP2** client payment proofs into the same
-     entitlement model. This Worker must **not** become a homemade facilitator
-     for x402, MPP, or AP2; live routes stay off until founder approval. See
+     entitlement model. This Worker must **not** implement a homemade
+     facilitator; live routes stay off until founder approval. See
      `docs/monetization-gateway.md`.
    - **ANP:** not an edge MVP deliverable. Optional post-MVP static discovery only
      if Autopilot protocol owner approves; ANP is not wire-compatible with pinned
