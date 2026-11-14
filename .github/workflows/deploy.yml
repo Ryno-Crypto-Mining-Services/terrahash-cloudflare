@@ -61,10 +61,22 @@ jobs:
         run: npm ci
       - name: Validate the exact deployment commit
         run: npm run check
+      # Prefer Bitwarden Secrets Manager (see docs/github-actions-bitwarden.md).
+      # HCP_BWS_ACCESS_TOKEN is the org-standard machine-account token stored as a
+      # GitHub Actions secret. Legacy environment secret CLOUDFLARE_API_TOKEN
+      # remains as a migration fallback until Elvis confirms BWS values.
+      - name: Get secrets from Bitwarden Secrets Manager
+        if: ${{ secrets.HCP_BWS_ACCESS_TOKEN != '' }}
+        uses: bitwarden/sm-action@14f92f1d294ae3c2b6a3845d389cd2c318b0dfd8 # v2.2.0
+        with:
+          access_token: ${{ secrets.HCP_BWS_ACCESS_TOKEN }}
+          base_url: https://vault.bitwarden.com
+          secrets: |
+            5f7f8ace-6c05-477e-b631-b502013e1d02 > CLOUDFLARE_API_TOKEN
       - name: Deploy configured Worker
         run: npm run deploy -w @terrahash/edge-gateway -- --env "${DEPLOY_ENVIRONMENT}"
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ env.CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
       - name: Smoke check configured Worker URL
         run: node scripts/smoke-check.mjs
         env:

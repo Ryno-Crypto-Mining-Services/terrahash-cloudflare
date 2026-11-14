@@ -2,10 +2,13 @@
 
 - Local development currently needs no credentials. Keep any future local
   secrets in ignored `.dev.vars`; never commit that file.
-- For a separately approved deployment, store only
-  `CLOUDFLARE_API_TOKEN` as a secret in each pre-created GitHub environment.
-  Limit it to the target account and required Worker deployment permissions.
-  Do not use the global API key.
+- For a separately approved deployment, prefer Bitwarden Secrets Manager via
+  `bitwarden/sm-action` (see [github-actions-bitwarden.md](../github-actions-bitwarden.md)).
+  Org/repo GitHub secret: `HCP_BWS_ACCESS_TOKEN`. BWS key
+  `GHA_CLOUDFLARE_API_TOKEN` injects `CLOUDFLARE_API_TOKEN` at job time.
+  Legacy per-environment GitHub secret `CLOUDFLARE_API_TOKEN` remains a
+  migration fallback. Limit the Workers token to the target account and
+  required deployment permissions. Do not use the global API key.
 - Account IDs and Worker names belong in reviewed Wrangler environment
   configuration, not token values. URLs belong in the environment variable
   `CLOUDFLARE_WORKER_URL`.
