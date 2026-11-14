@@ -4,6 +4,19 @@
 **blocked** on Cloudflare closed-beta access, an eligible zone, and a US
 receiving wallet. Do not treat offline Worker tests as live settle proof.
 
+## Cloudflare Agentic Payments — path choice
+
+Per Cloudflare [Agentic Payments](https://developers.cloudflare.com/agents/tools/payments/)
+(x402 + MPP), sellers can charge via:
+
+| Path | Mechanism | This repo |
+|---|---|---|
+| **A — Monetization Gateway** | Zone Dashboard/API rule; MG mints `PAYMENT-CONTEXT` for origin | **Phase B primary** — Worker only forwards + defense-in-depth |
+| **B — `x402-hono` / [x402-proxy](https://developers.cloudflare.com/agents/tools/payments/x402/charge-for-http-content/)** | Worker verifies/settles via `https://x402.org/facilitator` | **Out of scope / anti-pattern** for Autopilot primary — would make this Worker a facilitator |
+| **C — Agents SDK [`paidTool`](https://developers.cloudflare.com/agents/tools/payments/x402/charge-for-mcp-tools/)** | MCP tool pricing on Workers | **Deferred** (Autopilot HTTP invoke first) |
+
+**MPP** ([accept payments](https://developers.cloudflare.com/agents/tools/payments/mpp/accept-payments/)): peer protocol; do **not** add `mppx` settle middleware here while MG is primary. Stripe/AP2 remain Autopilot-side client rails.
+
 ## Ownership split
 
 | Component                       | Owns                                                                                                                                   | Does not own                      |
@@ -93,15 +106,18 @@ Public JWKS fetchability does **not** unlock settle.
 | Rail                            | Edge ownership                                                                                                            | Notes                                                           |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | **x402 / Monetization Gateway** | MG owns 402 + settle; Worker forwards `PAYMENT-CONTEXT`                                                                   | Founder Phase B primary                                         |
+| **x402-hono / x402-proxy**      | Would settle inside Worker via public facilitator                                                                         | Explicitly rejected as Autopilot primary (Path B anti-pattern)  |
+| **MPP (`mppx`)**                | Would settle inside Worker / MCP tool                                                                                     | Evaluate after MG smoke; not Phase B                            |
 | **Stripe**                      | Typically Autopilot origin / webhook — not this Worker                                                                    | Autopilot WP-23                                                 |
 | **Google AP2**                  | May later validate or forward mandate/receipt proofs into origin admission; Worker must **not** become an AP2 facilitator | Autopilot WP-54; client admission only; not autonomous treasury |
 
-Live Stripe/AP2/x402 settlement remains founder-gated. Entitlement ledger lives in
+Live Stripe/AP2/MPP/x402 settlement remains founder-gated. Entitlement ledger lives in
 Autopilot (`packages/entitlement`), not in this Worker.
 
 ## Explicit non-goals
 
-- Homemade facilitator in the Worker (x402 or AP2)
+- Homemade facilitator in the Worker (x402, MPP/`mppx`, or AP2)
+- Adopting Cloudflare’s x402-proxy / `x402-hono` template as Autopilot’s primary seller path
 - Implementing Stripe Checkout inside the Worker
 - ANP / AgentConnect payment or discovery as an MVP edge feature
 - Opening `workers_dev` / public DNS as part of S6

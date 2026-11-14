@@ -19,10 +19,13 @@ check` and review; no Cloudflare account is required. This repository
      public DNS / MG beta remain founder ops. Remaining: IdP JWT tenant claims,
      streaming/idempotency SLOs, founder live settle acceptance.
    - **Payment rails (planning):** founder primary remains Cloudflare **x402** /
-     Monetization Gateway. Autopilot may later admit **Stripe** and Google **AP2**
-     client payment proofs into the same entitlement model. This Worker must **not**
-     become a homemade facilitator for x402 or AP2; live routes stay off until
-     founder approval. See `docs/monetization-gateway.md`.
+     Monetization Gateway (Agentic Payments Path A). Do **not** adopt Worker
+     `x402-hono`/x402-proxy (Path B) or MPP `mppx` as Autopilot’s primary settle
+     path. Agents SDK `paidTool` (Path C) stays deferred. Autopilot may later
+     admit **Stripe** and Google **AP2** client payment proofs into the same
+     entitlement model. This Worker must **not** become a homemade facilitator
+     for x402, MPP, or AP2; live routes stay off until founder approval. See
+     `docs/monetization-gateway.md`.
    - **ANP:** not an edge MVP deliverable. Optional post-MVP static discovery only
      if Autopilot protocol owner approves; ANP is not wire-compatible with pinned
      MCP/A2A and has no x402 (Autopilot `docs/research/anp-implementation-review.md`).

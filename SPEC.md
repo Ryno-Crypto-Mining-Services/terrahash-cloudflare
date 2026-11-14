@@ -44,11 +44,15 @@ allowlisted origin-proxy and Monetization Gateway modes. Worker health does not
 indicate backend task-execution readiness.
 
 **Payment planning (docs only):** founder admission remains Cloudflare x402 /
-Monetization Gateway. Autopilot may add Stripe and Google **AP2** as additional
-**client** payment rails into the same entitlement model; this repository must
-not implement a homemade facilitator. **ANP** is not an edge MVP requirement
-(optional post-MVP research only; see Autopilot protocol-lock notes and Project
-Autopilot `docs/research/anp-implementation-review.md`).
+**Monetization Gateway** (Path A). Cloudflare Agents also document Worker
+`x402-hono`/x402-proxy (Path B) and Agents SDK `paidTool` (Path C); this
+repository must **not** adopt Path B as Autopilot’s primary seller path or
+implement a homemade facilitator. **MPP** (`mppx`) may be evaluated after MG
+smoke. Autopilot may add Stripe and Google **AP2** as additional **client**
+payment rails into the same entitlement model. **ANP** is not an edge MVP
+requirement (optional post-MVP research only; see Autopilot protocol-lock notes
+and Project Autopilot `docs/research/anp-implementation-review.md`). See
+`docs/monetization-gateway.md`.
 
 ## Acceptance criteria
 
