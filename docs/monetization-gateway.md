@@ -107,13 +107,13 @@ Public JWKS fetchability does **not** unlock settle.
 
 ## Related payment rails (planning; not implemented here)
 
-| Rail                            | Edge ownership                                                                                                            | Notes                                                               |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| **x402 / Monetization Gateway** | MG owns 402 + settle; Worker forwards `PAYMENT-CONTEXT`                                                                   | Founder Phase B primary                                             |
-| **x402-hono / x402-proxy**      | Worker gates payment and calls existing facilitator (resource server, not facilitator)                                    | Rejected as Autopilot primary (missing MG-issued `PAYMENT-CONTEXT`) |
-| **MPP (`mppx`)**                | Worker/MCP tool gates payment and calls MPP payment methods                                                               | Evaluate after MG smoke; not Phase B                                |
-| **Stripe**                      | Typically Autopilot origin / webhook — not this Worker                                                                    | Autopilot WP-23                                                     |
-| **Google AP2**                  | May later validate or forward mandate/receipt proofs into origin admission; Worker must **not** become an AP2 facilitator | Autopilot WP-54; client admission only; not autonomous treasury     |
+| Rail                            | Edge ownership                                                                                                                         | Notes                                                               |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| **x402 / Monetization Gateway** | MG owns 402 + settle; Worker forwards `PAYMENT-CONTEXT`                                                                                | Founder Phase B primary                                             |
+| **x402-hono / x402-proxy**      | Worker gates payment and calls existing facilitator (resource server, not facilitator)                                                 | Rejected as Autopilot primary (missing MG-issued `PAYMENT-CONTEXT`) |
+| **MPP (`mppx`)**                | Worker/MCP tool gates payment; verify/settle is **payment-method-specific** (e.g. `tempo.charge`) — not Path B’s x402 facilitator call | Evaluate after MG smoke; not Phase B                                |
+| **Stripe**                      | Typically Autopilot origin / webhook — not this Worker                                                                                 | Autopilot WP-23                                                     |
+| **Google AP2**                  | May later validate or forward mandate/receipt proofs into origin admission; Worker must **not** become an AP2 facilitator              | Autopilot WP-54; client admission only; not autonomous treasury     |
 
 Live Stripe/AP2/MPP/x402 settlement remains founder-gated. Entitlement ledger lives in
 Autopilot (`packages/entitlement`), not in this Worker.
@@ -121,9 +121,13 @@ Autopilot (`packages/entitlement`), not in this Worker.
 ## Explicit non-goals
 
 - Homemade on-chain facilitator in the Worker (or inventing AP2 facilitation)
-- Adopting Path B (`x402-hono` / x402-proxy) or MPP `mppx` payment gating in this
-  Worker as Autopilot’s primary seller path (even though those templates
-  delegate verify/settle to an external facilitator, not act as one)
+- Adopting Path B (`x402-hono` / x402-proxy) as Autopilot’s primary seller path
+  (Path B is a resource server that delegates verify/settle to an **existing
+  x402 facilitator** — still excluded because it does not mint MG
+  `PAYMENT-CONTEXT`)
+- Adopting MPP `mppx` payment gating in this Worker as Autopilot’s primary
+  seller path (MPP verify/settle is **payment-method-specific**, e.g.
+  `tempo.charge` — do **not** model it as Path B’s external x402 facilitator)
 - Implementing Stripe Checkout inside the Worker
 - ANP / AgentConnect payment or discovery as an MVP edge feature
 - Opening `workers_dev` / public DNS as part of S6
