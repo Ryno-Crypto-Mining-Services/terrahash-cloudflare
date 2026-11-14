@@ -10,18 +10,24 @@ on:
         options:
           - staging
           - production
+      verify_bitwarden_only:
+        description: Skip deploy; only verify Bitwarden sm-action inject
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: deploy-${{ inputs.environment }}
+  group: deploy-${{ inputs.environment }}-${{ inputs.verify_bitwarden_only }}
   cancel-in-progress: false
 
 jobs:
   preflight:
     name: verify deployment gate
+    if: ${{ !inputs.verify_bitwarden_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -34,8 +40,37 @@ jobs:
       - name: Verify activation and environment protection
         run: node scripts/check-deployment-environment.mjs
 
+  verify-bitwarden:
+    name: verify BWS inject
+    if: ${{ inputs.verify_bitwarden_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Get secrets from Bitwarden Secrets Manager
+        uses: bitwarden/sm-action@14f92f1d294ae3c2b6a3845d389cd2c318b0dfd8 # v2.2.0
+        with:
+          access_token: ${{ secrets.HCP_BWS_ACCESS_TOKEN }}
+          base_url: https://vault.bitwarden.com
+          secrets: |
+            5f7f8ace-6c05-477e-b631-b502013e1d02 > CLOUDFLARE_API_TOKEN
+      - name: Verify CLOUDFLARE_API_TOKEN is non-empty
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "CLOUDFLARE_API_TOKEN is missing or empty after sm-action" >&2
+            exit 1
+          fi
+          len="${#CLOUDFLARE_API_TOKEN}"
+          echo "CLOUDFLARE_API_TOKEN is set (length=${len})"
+          unset CLOUDFLARE_API_TOKEN
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ env.CLOUDFLARE_API_TOKEN }}
+
   deploy:
     name: deploy ${{ inputs.environment }}
+    if: ${{ !inputs.verify_bitwarden_only }}
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 20
