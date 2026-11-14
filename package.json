@@ -21,13 +21,13 @@
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build && npm run validate:config && npm run validate:workflows && npm run validate:copilot && npm run skills:check"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.6.0",
+    "@cloudflare/vitest-plugin": "1.7.0",
     "@eslint/js": "10.0.1",
     "eslint": "10.14.0",
     "prettier": "3.9.10",
     "typescript": "7.0.2",
     "vitest": "5.1.0",
-    "wrangler": "4.158.0",
+    "wrangler": "4.160.0",
     "yaml": "2.9.1"
   }
 }
