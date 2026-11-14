@@ -43,16 +43,20 @@ logging integrations, and provisioning are absent beyond the documented S4/S6/S7
 allowlisted origin-proxy and Monetization Gateway modes. Worker health does not
 indicate backend task-execution readiness.
 
-**Payment planning (docs only):** founder admission remains Cloudflare x402 /
-**Monetization Gateway** (Path A). Cloudflare Agents also document Worker
+**Payment planning (docs only):** founder Phase B admission remains Cloudflare
+x402 / **Monetization Gateway** (Path A). Cloudflare Agents also document Worker
 `x402-hono`/x402-proxy (Path B: Worker as resource server that gates payment and
 calls an existing facilitator) and Agents SDK `paidTool` (Path C); this
 repository must **not** adopt Path B as Autopilot’s primary seller path (it
 does not produce MG-issued `PAYMENT-CONTEXT` for Autopilot origin) or implement
-a homemade facilitator. **MPP** (`mppx`) may be evaluated after MG smoke. Autopilot may add
-Stripe and Google **AP2** as additional **client** payment rails into the same
-entitlement model. **ANP** is not an edge MVP requirement (optional post-MVP
-research only; see Autopilot protocol-lock notes and Project Autopilot
+a homemade facilitator. **Payment channels inventory:** Path A x402/MG
+(primary), **MPP** (named peer channel — cards via Stripe + stablecoins +
+custom; one-way **MPP clients → existing x402**; payment-method-specific settle
+such as `tempo.charge`, not Path B’s facilitator model; live `mppx` /
+mpp-proxy accept **founder-gated**), plus Autopilot-side Stripe and Google
+**AP2** client rails into the same entitlement model. Channel listing ≠ live
+enablement. **ANP** is not an edge MVP requirement (optional post-MVP research
+only; see Autopilot protocol-lock notes and Project Autopilot
 `docs/research/anp-implementation-review.md`). See
 `docs/monetization-gateway.md`.
 

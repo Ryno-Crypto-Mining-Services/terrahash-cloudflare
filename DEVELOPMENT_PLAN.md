@@ -18,15 +18,18 @@ check` and review; no Cloudflare account is required. This repository
      (`workers_dev=false`, empty `ORIGIN_BASE_URL`, `EDGE_PRINCIPAL_ID=public-edge`);
      public DNS / MG beta remain founder ops. Remaining: IdP JWT tenant claims,
      streaming/idempotency SLOs, founder live settle acceptance.
-   - **Payment rails (planning):** founder primary remains Cloudflare **x402** /
-     Monetization Gateway (Agentic Payments Path A). Do **not** adopt Worker
-     `x402-hono`/x402-proxy (Path B: resource server that gates payment and
-     calls an existing facilitator) or MPP `mppx` as Autopilot’s primary settle
-     path — those do not produce MG-issued `PAYMENT-CONTEXT` for Autopilot
-     origin. Agents SDK `paidTool` (Path C) stays deferred. Autopilot may later
-     admit **Stripe** and Google **AP2** client payment proofs into the same
-     entitlement model. This Worker must **not** implement a homemade
-     facilitator; live routes stay off until founder approval. See
+   - **Payment channels (planning):** founder Phase B primary remains Cloudflare
+     **x402** / Monetization Gateway (Agentic Payments Path A). Do **not** adopt
+     Worker `x402-hono`/x402-proxy (Path B: resource server that gates payment
+     and calls an existing facilitator) as Autopilot’s primary settle path —
+     Path B does not produce MG-issued `PAYMENT-CONTEXT` for Autopilot origin.
+     **MPP** is a **named** peer payment channel (not omitted from inventory):
+     payment-method-specific settle (e.g. `tempo.charge`), one-way MPP→x402
+     client compatibility; live `mppx` / mpp-proxy accept stays founder-gated
+     and is **not** Phase B primary. Agents SDK `paidTool` (Path C) stays
+     deferred. Autopilot may admit **Stripe** and Google **AP2** client payment
+     proofs into the same entitlement model. This Worker must **not** implement
+     a homemade facilitator; live routes stay off until founder approval. See
      `docs/monetization-gateway.md`.
    - **ANP:** not an edge MVP deliverable. Optional post-MVP static discovery only
      if Autopilot protocol owner approves; ANP is not wire-compatible with pinned
