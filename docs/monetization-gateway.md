@@ -15,7 +15,11 @@ Per Cloudflare [Agentic Payments](https://developers.cloudflare.com/agents/tools
 | **B — `x402-hono` / [x402-proxy](https://developers.cloudflare.com/agents/tools/payments/x402/charge-for-http-content/)** | Worker is the **resource server**: gates 402 and calls an **existing** facilitator (`https://x402.org/facilitator`) for verify/settle — Worker is not itself the facilitator | **Out of scope** for Autopilot primary — no MG-issued `PAYMENT-CONTEXT`, so Autopilot origin lacks the required payment proof |
 | **C — Agents SDK [`paidTool`](https://developers.cloudflare.com/agents/tools/payments/x402/charge-for-mcp-tools/)**       | MCP tool pricing on Workers                                                                                                                                                  | **Deferred** (Autopilot HTTP invoke first)                                                                                    |
 
-**MPP** ([accept payments](https://developers.cloudflare.com/agents/tools/payments/mpp/accept-payments/)): peer protocol; do **not** add `mppx` settle middleware here while MG is primary. Stripe/AP2 remain Autopilot-side client rails.
+**MPP** ([accept payments](https://developers.cloudflare.com/agents/tools/payments/mpp/accept-payments/)):
+peer protocol (cards + stablecoins). **MPP clients can consume existing x402
+services** without service changes; x402-only clients cannot assume MPP
+endpoints work unchanged. Do **not** add `mppx` settle middleware here while MG
+is primary. Stripe/AP2 remain Autopilot-side client rails.
 
 ## Ownership split
 
