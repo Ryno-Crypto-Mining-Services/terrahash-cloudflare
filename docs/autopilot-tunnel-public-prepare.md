@@ -10,14 +10,14 @@ Project store path used by the launch approval package.
 
 ## This repo (edge-gateway) — fail-closed today
 
-| Knob | Committed value | Until |
-|---|---|---|
-| `apps/edge-gateway/wrangler.json` env `public-staging` name | `setup-required-public-staging-terrahash-edge-gateway` | Elvis-approved Worker name |
-| `account_id` | `REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID` | Elvis account ID |
-| `ORIGIN_BASE_URL` | `""` | Tunnel origin hostname verified |
-| `workers_dev` | `false` | Always stay false for public-staging |
-| `EDGE_PRINCIPAL_ID` | `public-edge` | S7 |
-| `MONETIZATION_GATEWAY_MODE` | `allowlisted` | S7 / Path A |
+| Knob                                                        | Committed value                                        | Until                                |
+| ----------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------ |
+| `apps/edge-gateway/wrangler.json` env `public-staging` name | `setup-required-public-staging-terrahash-edge-gateway` | Elvis-approved Worker name           |
+| `account_id`                                                | `REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID`                   | Elvis account ID                     |
+| `ORIGIN_BASE_URL`                                           | `""`                                                   | Tunnel origin hostname verified      |
+| `workers_dev`                                               | `false`                                                | Always stay false for public-staging |
+| `EDGE_PRINCIPAL_ID`                                         | `public-edge`                                          | S7                                   |
+| `MONETIZATION_GATEWAY_MODE`                                 | `allowlisted`                                          | S7 / Path A                          |
 
 Do **not** set `ORIGIN_BASE_URL` to an LB11 public URL. Origin must be the
 Cloudflare Tunnel hostname forwarding to ClusterIP
@@ -27,9 +27,9 @@ Admin UI / Keycloak / mcp-gateway management stay Tailscale-only.
 
 ## Q5 order
 
-1. Autopilot Worker (`public-staging`) first  
-2. MCP / A2A host clients  
-3. BTC Insights **separate** hostname  
+1. Autopilot Worker (`public-staging`) first
+2. MCP / A2A host clients
+3. BTC Insights **separate** hostname
 
 Exact public FQDNs are founder inputs (zone name `rynocrypto.com` is already
 used by Autopilot k3s inventory; do not invent zone/account IDs here).
