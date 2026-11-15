@@ -92,3 +92,10 @@ Exact checklist — code merge does not complete these:
 - Facilitator implementation inside this Worker
 - Enabling `workers_dev` or widening `ORIGIN_PROXY_PATHS`
 - Claiming live MG settle from offline tests
+
+## Tunnel prepare (no apply)
+
+For Autopilot MVP Tunnel + Q5 hostname prepare (Worker first → MCP/A2A → BTC
+Insights; no LB11 public product origin), see
+[autopilot-tunnel-public-prepare.md](./autopilot-tunnel-public-prepare.md).
+Canonical ownership and T1 edge-only proposal live in `terrahash-terraform`.
