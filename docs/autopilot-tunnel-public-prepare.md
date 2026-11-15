@@ -1,38 +1,66 @@
-# Autopilot Tunnel + public Worker — PREPARE ONLY
+# Autopilot Tunnel + public Worker — PREPARE ONLY (E7)
 
-> **PREPARE ONLY.** No Wrangler deploy, DNS create, Tunnel create, or
+> **PREPARE ONLY.** No Wrangler deploy, DNS create/retarget, Tunnel create, or
 > `workers_dev` enablement from this document.
 
-Terraform owns Tunnel IaC. Canonical prepare plan (Q5/Q6/E7, hostname slots,
-Worker→Tunnel reachability, rollback): see the matching document in
-`terrahash-terraform` (`docs/autopilot-tunnel-public-prepare.md`) and the
-Project store path used by the launch approval package.
+Terraform owns Tunnel IaC (`terrahash-terraform`). Ansible owns the in-cluster
+`cloudflared` connector (`terrahash-ansible`). This repo owns the edge Worker.
 
-## This repo (edge-gateway) — fail-closed today
+Canonical hostname lock: Project store
+`docs/rynocrypto-mvp-cloudflare-hostnames.md` (names accepted; DNS provisional).
 
-| Knob                                                        | Committed value                                        | Until                                |
-| ----------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------ |
-| `apps/edge-gateway/wrangler.json` env `public-staging` name | `setup-required-public-staging-terrahash-edge-gateway` | Elvis-approved Worker name           |
-| `account_id`                                                | `REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID`                   | Elvis account ID                     |
-| `ORIGIN_BASE_URL`                                           | `""`                                                   | Tunnel origin hostname verified      |
-| `workers_dev`                                               | `false`                                                | Always stay false for public-staging |
-| `EDGE_PRINCIPAL_ID`                                         | `public-edge`                                          | S7                                   |
-| `MONETIZATION_GATEWAY_MODE`                                 | `allowlisted`                                          | S7 / Path A                          |
+## Locked FQDNs (rynocrypto.com)
 
-Do **not** set `ORIGIN_BASE_URL` to an LB11 public URL. Origin must be the
-Cloudflare Tunnel hostname forwarding to ClusterIP
-`terrahash-agents-nexus-api.terrahash-agents.svc.cluster.local:8000`.
+| Slot         | FQDN                        | Role in this repo                                                                               |
+| ------------ | --------------------------- | ----------------------------------------------------------------------------------------------- |
+| Worker       | `api.rynocrypto.com`        | Intended **custom domain** for `public-staging` (attach at deploy; not committed as live route) |
+| Nexus origin | `origin.api.rynocrypto.com` | Future `ORIGIN_BASE_URL` **only after** Tunnel origin verified — **keep empty in git**          |
+| MCP          | `mcp.rynocrypto.com`        | Tunnel product hostname (not Worker-owned)                                                      |
+| A2A          | `a2a.rynocrypto.com`        | Tunnel product hostname (not Worker-owned)                                                      |
+| BTC Insights | `insights.rynocrypto.com`   | Tunnel product hostname (not Worker-owned)                                                      |
 
-Admin UI / Keycloak / mcp-gateway management stay Tailscale-only.
+**Hard rules**
+
+1. No LB11 public product origin. Never set `ORIGIN_BASE_URL` to LB11 / Traefik public A/AAAA.
+2. Wave 0: do **not** set `ORIGIN_BASE_URL` until Tunnel `origin.api.rynocrypto.com` is verified.
+3. Public path uses `EDGE_PRINCIPAL_ID=public-edge` + `MONETIZATION_GATEWAY_MODE=allowlisted` — never ship `local` + `stub` once public.
+4. Admin UI / Keycloak / mcp-gateway management stay Tailscale-only.
+
+## `public-staging` fail-closed today
+
+| Knob                        | Committed value                                        | Until                                                             |
+| --------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------- |
+| Worker `name`               | `setup-required-public-staging-terrahash-edge-gateway` | Elvis-approved Worker name                                        |
+| `account_id`                | `REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID`                   | Elvis account ID                                                  |
+| Custom domain               | unset (intended: `api.rynocrypto.com`)                 | Elvis apply / deploy authorization                                |
+| `ORIGIN_BASE_URL`           | `""`                                                   | Tunnel origin verified → then `https://origin.api.rynocrypto.com` |
+| `workers_dev`               | `false`                                                | Always stay false for public-staging                              |
+| `EDGE_PRINCIPAL_ID`         | `public-edge`                                          | S7 / Wave 0                                                       |
+| `MONETIZATION_GATEWAY_MODE` | `allowlisted`                                          | S7 / Path A                                                       |
+| `ORIGIN_PROXY_PATHS`        | `/v1/invocations`                                      | Never widen                                                       |
 
 ## Q5 order
 
-1. Autopilot Worker (`public-staging`) first
-2. MCP / A2A host clients
-3. BTC Insights **separate** hostname
+1. Autopilot Worker (`public-staging` @ `api.rynocrypto.com`) first
+2. MCP / A2A host clients (`mcp` / `a2a`)
+3. BTC Insights separate hostname (`insights`)
 
-Exact public FQDNs are founder inputs (zone name `rynocrypto.com` is already
-used by Autopilot k3s inventory; do not invent zone/account IDs here).
+## Zone / account (Elvis 2026-11-15)
+
+- E7 product zone: **`rynocrypto.com` only**
+- Verified Ryno Crypto CF account has **0 zones** — `rynocrypto.com` is **not** there
+- Live zone state **unverified** — prepare PRs only; **no DNS/CF mutate**
+
+## Elvis blockers (this repo)
+
+| #   | Input                                                                                 | Blocks                             |
+| --- | ------------------------------------------------------------------------------------- | ---------------------------------- |
+| C1  | Cloudflare **account ID that owns `rynocrypto.com`** (not the empty verified account) | Wrangler `account_id`              |
+| C2  | Approved Worker script name (drop `setup-required-…`)                                 | Deploy                             |
+| C3  | Explicit apply/deploy OK                                                              | Custom domain `api.rynocrypto.com` |
+| C4  | Tunnel origin verified                                                                | Setting `ORIGIN_BASE_URL`          |
+| C5  | `ORIGIN_AUTH_SECRET` in Worker secrets (BWS)                                          | End-to-end origin auth             |
+| C6  | Access emails before Access enable (keep Access off until then)                       | Apply Access                       |
 
 ## Related
 
