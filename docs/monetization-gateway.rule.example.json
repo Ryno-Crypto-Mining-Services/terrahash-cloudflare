@@ -1,6 +1,6 @@
 {
   "$comment": "Illustrative Monetization Gateway rule intent for S6. Not a live Cloudflare API payload. Attach via Dashboard after closed-beta approval. Do not open the whole zone.",
-  "hostname": "REPLACE_WITH_ALLOWLISTED_STAGING_HOSTNAME",
+  "hostname": "api.rynocrypto.com",
   "http_methods": ["POST"],
   "path": "/v1/invocations",
   "pricing": {
