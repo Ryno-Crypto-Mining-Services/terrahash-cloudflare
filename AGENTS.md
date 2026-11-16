@@ -17,7 +17,7 @@ contracts.
 ## Layout
 
 - `apps/edge-gateway/`: Autopilot edge gateway Worker (health, demo asset, optional origin proxy).
-- `apps/x402-gateway/`: MG Path A x402 health stub Worker (replaces legacy `terrahash-x402-worker-production`).
+- `apps/x402-gateway/`: x402 Worker for `terrahash-x402.*` — CDP Path B resource server (default-off) while MG closed beta; MG Path A remains future.
 - `.agents/skills/`: canonical project skills; inspect `SKILL.md` before use.
 - `.github/`: Copilot instructions, prompts, and Actions workflows.
 - `docs/`: discovery, architecture, setup, and operational procedures.
@@ -34,9 +34,10 @@ contracts.
   a health stub only (`docs/x402-gateway.md`) — no origin proxy. Do not widen
   proxy paths, add permissive CORS, authentication bypass, client-trusted
   tenant assertions, or open URL forwarding without approved contracts and
-  security review. Monetization Gateway owns 402 — do not build a facilitator.
-- Never enable miner/pool/power changes, trading, transfers, signing, treasury,
-  payments, or arbitrary shell access.
+  security review. Do not build a homemade facilitator: CDP Path B (when armed)
+  calls Coinbase’s hosted facilitator; MG Path A remains the future zone settle.
+  - Never enable miner/pool/power changes, trading, transfers, signing, treasury,
+    payments, or arbitrary shell access.
 - Do not log request bodies, cookies, credentials, tokens, customer data, or
   untrusted correlation headers. Keep `.dev.vars` out of version control.
 - Tunnel/Access is a possible integration, not an enabled network. Policy:

@@ -57,13 +57,58 @@ export default {
     assert.equal(findOutboundFetchCalls(globaled).length, 1);
   });
 
-  it("passes the checked-in x402-gateway Worker source", async () => {
-    const worker = await readFile(
-      new URL("../apps/x402-gateway/src/index.ts", import.meta.url),
-      "utf8",
+  it("flags env.BINDING.fetch and aliased g.fetch (Lead 1 regression)", () => {
+    const binding = `
+export default {
+  async fetch(request, env) {
+    return env.ORIGIN.fetch(request);
+  },
+};
+`;
+    const aliased = `
+export async function handle(g, request) {
+  return g.fetch(request);
+}
+`;
+    assert.equal(findOutboundFetchCalls(binding).length, 1);
+    assert.throws(
+      () => assertNoOutboundFetch(binding, "fixture"),
+      /must not call fetch/,
     );
-    assert.doesNotThrow(() =>
-      assertNoOutboundFetch(worker, "apps/x402-gateway/src/index.ts"),
-    );
+    assert.equal(findOutboundFetchCalls(aliased).length, 1);
+  });
+
+  it('flags globalThis["fetch"] bracket bypass', () => {
+    const source = `globalThis["fetch"](request)`;
+    assert.equal(findOutboundFetchCalls(source).length, 1);
+  });
+
+  it("allows only exact app.fetch method calls", () => {
+    const allowed = `
+export async function handle(app, request, env) {
+  return app.fetch(request, env);
+}
+`;
+    assert.deepEqual(findOutboundFetchCalls(allowed), []);
+
+    const notApp = `
+export async function handle(paidApp, request, env) {
+  return paidApp.fetch(request, env);
+}
+`;
+    assert.equal(findOutboundFetchCalls(notApp).length, 1);
+  });
+
+  it("passes the checked-in x402-gateway Worker sources", async () => {
+    const files = ["index.ts", "cdp.ts", "env.ts", "health.ts", "response.ts"];
+    for (const name of files) {
+      const worker = await readFile(
+        new URL(`../apps/x402-gateway/src/${name}`, import.meta.url),
+        "utf8",
+      );
+      assert.doesNotThrow(() =>
+        assertNoOutboundFetch(worker, `apps/x402-gateway/src/${name}`),
+      );
+    }
   });
 });

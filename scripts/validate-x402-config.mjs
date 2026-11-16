@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { assertNoOutboundFetch } from "./lib/forbid-outbound-fetch.mjs";
 
 const configPath = new URL(
@@ -28,6 +28,11 @@ if (config.vars?.MONETIZATION_GATEWAY_MODE !== "stub") {
     "x402 MONETIZATION_GATEWAY_MODE must remain stub until MG is founder-enabled.",
   );
 }
+if (config.vars?.X402_SETTLE_MODE !== "stub") {
+  throw new Error(
+    "x402 X402_SETTLE_MODE must default to stub (CDP Path B default-off).",
+  );
+}
 if (config.vars?.SERVICE_NAME !== "x402-gateway") {
   throw new Error("x402 SERVICE_NAME must remain x402-gateway.");
 }
@@ -35,6 +40,21 @@ if (config.vars?.ORIGIN_BASE_URL !== undefined) {
   throw new Error(
     "x402 gateway must not define ORIGIN_BASE_URL (no paid-origin proxy).",
   );
+}
+
+for (const secretName of [
+  "CDP_API_KEY",
+  "CDP_API_SECRET",
+  "CDP_API_KEY_ID",
+  "CDP_API_KEY_SECRET",
+  "CDP_FACILITATOR_ENDPOINT",
+  "PAY_TO_ADDRESS",
+]) {
+  if (config.vars?.[secretName] !== undefined) {
+    throw new Error(
+      `x402 must not put ${secretName} in Wrangler vars; use Worker secrets only.`,
+    );
+  }
 }
 
 const expectedAccount = "e6537b26b3f9444de8e670aa4442fd6e";
@@ -64,8 +84,24 @@ for (const environment of ["staging", "production"]) {
       `x402 ${environment} must keep MONETIZATION_GATEWAY_MODE=stub (MG still gated).`,
     );
   }
+  if (selected.vars?.X402_SETTLE_MODE !== "stub") {
+    throw new Error(
+      `x402 ${environment} must keep X402_SETTLE_MODE=stub until Elvis sets CDP secrets and arms Path B.`,
+    );
+  }
   if (selected.vars?.ORIGIN_BASE_URL !== undefined) {
     throw new Error(`x402 ${environment} must not set ORIGIN_BASE_URL.`);
+  }
+  for (const secretName of [
+    "CDP_API_KEY",
+    "CDP_API_SECRET",
+    "PAY_TO_ADDRESS",
+  ]) {
+    if (selected.vars?.[secretName] !== undefined) {
+      throw new Error(
+        `x402 ${environment} must not put ${secretName} in Wrangler vars.`,
+      );
+    }
   }
 }
 
@@ -80,38 +116,94 @@ if (config.env?.production?.name !== "terrahash-x402-gateway-production") {
   );
 }
 
-const worker = await readFile(
-  new URL("../apps/x402-gateway/src/index.ts", import.meta.url),
-  "utf8",
-);
+const srcDir = new URL("../apps/x402-gateway/src/", import.meta.url);
+const srcFiles = (await readdir(srcDir)).filter((name) => name.endsWith(".ts"));
+const sources = new Map();
+for (const name of srcFiles) {
+  sources.set(name, await readFile(new URL(name, srcDir), "utf8"));
+}
 
-assertNoOutboundFetch(worker, "apps/x402-gateway/src/index.ts");
+const entry = sources.get("index.ts");
+if (!entry) {
+  throw new Error("x402 Worker entrypoint src/index.ts is required.");
+}
 
-for (const forbidden of [
+for (const [name, source] of sources) {
+  assertNoOutboundFetch(source, `apps/x402-gateway/src/${name}`);
+}
+
+const universalForbidden = [
   "Access-Control-Allow-Origin",
   "ORIGIN_BASE_URL",
   "ORIGIN_AUTH_SECRET",
-  "x402.org/facilitator",
-  "CDP_",
-  "PAY_TO_ADDRESS",
   "buildOriginRequest",
-]) {
-  if (worker.includes(forbidden)) {
-    throw new Error(
-      `x402 Worker must not include facilitator/proxy/CORS surface: ${forbidden}`,
-    );
+  "return fetch(request)",
+  "return fetch(url",
+  "x402.org/facilitator",
+];
+
+for (const forbidden of universalForbidden) {
+  for (const [name, source] of sources) {
+    if (source.includes(forbidden)) {
+      throw new Error(
+        `x402 Worker must not include facilitator/proxy/CORS surface: ${forbidden} in ${name}`,
+      );
+    }
   }
 }
+
+// Binding names / CDP tokens belong only in Path B modules — not entry/health/response.
+const cdpOnlyFiles = new Set(["cdp.ts", "env.ts"]);
+for (const token of ["CDP_", "PAY_TO_ADDRESS"]) {
+  for (const [name, source] of sources) {
+    if (cdpOnlyFiles.has(name)) {
+      continue;
+    }
+    if (source.includes(token)) {
+      throw new Error(
+        `x402 non-CDP source ${name} must not reference ${token} (keep binding names in env.ts/cdp.ts).`,
+      );
+    }
+  }
+}
+
 if (
-  !worker.includes('url.pathname === "/healthz"') ||
-  !worker.includes("crypto.randomUUID()")
+  !entry.includes('url.pathname === "/healthz"') ||
+  !entry.includes("crypto.randomUUID()")
 ) {
   throw new Error(
     "x402 health and server-generated correlation behavior are required.",
   );
 }
-if (!worker.includes("x402-gateway")) {
+const identifiesService = [...sources.values()].some((source) =>
+  source.includes("x402-gateway"),
+);
+if (!identifiesService) {
   throw new Error("x402 health payload must identify service x402-gateway.");
 }
+if (!sources.has("cdp.ts") || !sources.has("env.ts")) {
+  throw new Error("x402 Path B modules (cdp.ts, env.ts) are required.");
+}
+if (!sources.get("env.ts")?.includes("api.cdp.coinbase.com/platform/v2/x402")) {
+  throw new Error("x402 must pin the CDP facilitator endpoint allowlist.");
+}
+if (!sources.get("cdp.ts")?.includes("@coinbase/x402")) {
+  throw new Error("x402 Path B must use @coinbase/x402 facilitator config.");
+}
+if (
+  !sources.get("env.ts")?.includes("PAID_PING_ROUTE") ||
+  !sources.get("cdp.ts")?.includes("PAID_PING_ROUTE")
+) {
+  throw new Error(
+    "x402 Path B routes must use method-prefixed PAID_PING_ROUTE (GET /path).",
+  );
+}
+if (!sources.get("cdp.ts")?.includes("initialize(")) {
+  throw new Error(
+    "x402 Path B must initialize the resource server once before serving.",
+  );
+}
 
-console.log("x402 gateway Worker configuration and stub invariants are valid.");
+console.log(
+  "x402 gateway Worker configuration and Path B default-off invariants are valid.",
+);

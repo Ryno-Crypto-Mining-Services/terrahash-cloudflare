@@ -27,14 +27,16 @@ no network calls. CORS is not enabled. Static assets do not bypass the Worker:
 
 ### x402-gateway
 
-| Request                                                 | Behavior                                                                                               |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `GET /healthz`                                          | `200` with `status`, `service: x402-gateway`, and `monetization_gateway_mode` (stub until MG enabled). |
-| Other methods on `/healthz`                             | `405`, `Allow: GET`.                                                                                   |
-| Every other path (incl. `/payments`, `/v1/invocations`) | Consistent `404`.                                                                                      |
+| Request                                                 | Behavior                                                                                         |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `GET /healthz`                                          | `200` with `status`, `service`, MG mode, settle mode, and Path B arming booleans (no secrets).   |
+| Other methods on `/healthz`                             | `405`, `Allow: GET`.                                                                             |
+| `GET /v1/paid/ping`                                     | Stub: `404`. CDP mode without secrets: `503`. CDP armed: x402 exact paywall via CDP facilitator. |
+| Every other path (incl. `/payments`, `/v1/invocations`) | Consistent `404`.                                                                                |
 
-No static assets, no origin proxy, no facilitator calls, no CORS. MG settle
-remains founder-gated (`docs/x402-gateway.md`, `docs/runbooks/x402-cutover.md`).
+No static assets, no origin proxy, no CORS, no homemade facilitator. CDP Path B
+settle is default-off; MG Path A remains founder-gated
+(`docs/x402-gateway.md`, `docs/runbooks/x402-cutover.md`).
 
 ## Configuration and boundaries
 
@@ -60,22 +62,16 @@ logging integrations, and provisioning are absent beyond the documented S4/S6/S7
 allowlisted origin-proxy and Monetization Gateway modes. Worker health does not
 indicate backend task-execution readiness.
 
-**Payment planning (docs only):** founder Phase B admission remains Cloudflare
-x402 / **Monetization Gateway** (Path A). Cloudflare Agents also document Worker
-`x402-hono`/x402-proxy (Path B: Worker as resource server that gates payment and
-calls an existing facilitator) and Agents SDK `paidTool` (Path C); this
-repository must **not** adopt Path B as Autopilot’s primary seller path (it
-does not produce MG-issued `PAYMENT-CONTEXT` for Autopilot origin) or implement
-a homemade facilitator. **Payment channels inventory:** Path A x402/MG
-(primary), **MPP** (named peer channel — cards via Stripe + stablecoins +
-custom; one-way **MPP clients → existing x402**; payment-method-specific settle
-such as `tempo.charge`, not Path B’s facilitator model; live `mppx` /
-mpp-proxy accept **founder-gated**), plus Autopilot-side Stripe and Google
-**AP2** client rails into the same entitlement model. Channel listing ≠ live
-enablement. **ANP** is not an edge MVP requirement (optional post-MVP research
-only; see Autopilot protocol-lock notes and Project Autopilot
-`docs/research/anp-implementation-review.md`). See
-`docs/monetization-gateway.md`.
+**Payment planning:** While MG is closed beta, `apps/x402-gateway` may arm
+**Coinbase CDP Path B** (resource server → CDP facilitator) on
+`terrahash-x402.*` with `X402_SETTLE_MODE` default-off. Founder Phase B
+**primary** settle design remains Cloudflare **Monetization Gateway** (Path A)
+for Autopilot origin `PAYMENT-CONTEXT`. Path B does not mint MG JWTs and is not
+a homemade facilitator. Agents SDK `paidTool` (Path C) stays deferred.
+**Payment channels inventory:** Path A x402/MG (future primary), Path B CDP
+(interim hostname), **MPP** (named peer channel — founder-gated), plus
+Autopilot-side Stripe and Google **AP2**. Channel listing ≠ live enablement.
+**ANP** is not an edge MVP requirement. See `docs/monetization-gateway.md`.
 
 ## Acceptance criteria
 

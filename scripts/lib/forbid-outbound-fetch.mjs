@@ -1,7 +1,12 @@
 /**
- * Flag every `fetch(` call site except the Workers handler definition
- * `async fetch(`. Catches bypasses like `return fetch(request)` that a
- * narrower regex (await-only / string-literal-only) would miss.
+ * Flag outbound `fetch(` call sites in Worker source.
+ *
+ * Allowed:
+ * - Workers handler definition `async fetch(`
+ * - Exact Hono entrypoint dispatch `app.fetch(`
+ *
+ * Everything else is forbidden, including `env.BINDING.fetch`, aliased
+ * `g.fetch`, bare/global `fetch`, and best-effort `globalThis["fetch"]`.
  *
  * @param {string} source
  * @returns {{ index: number; snippet: string }[]}
@@ -12,8 +17,13 @@ export function findOutboundFetchCalls(source) {
   let match;
   while ((match = pattern.exec(source)) !== null) {
     const index = match.index;
-    const before = source.slice(Math.max(0, index - 32), index);
+    const before = source.slice(Math.max(0, index - 48), index);
+    // Workers handler definition: `async fetch(`
     if (/\basync\s+$/.test(before)) {
+      continue;
+    }
+    // Exact allowlist: Hono app dispatch only (`app.fetch(`)
+    if (/(?:^|[^\w$])app\.\s*$/.test(before)) {
       continue;
     }
     findings.push({
@@ -21,6 +31,18 @@ export function findOutboundFetchCalls(source) {
       snippet: source.slice(index, Math.min(source.length, index + 48)).trim(),
     });
   }
+
+  // Bracket / computed access bypasses `\bfetch\s*\(` (e.g. globalThis["fetch"]())
+  const bracket = /\[["']fetch["']\]\s*\(/g;
+  while ((match = bracket.exec(source)) !== null) {
+    findings.push({
+      index: match.index,
+      snippet: source
+        .slice(match.index, Math.min(source.length, match.index + 48))
+        .trim(),
+    });
+  }
+
   return findings;
 }
 

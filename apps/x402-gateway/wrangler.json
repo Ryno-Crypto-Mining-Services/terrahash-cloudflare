@@ -6,7 +6,10 @@
   "workers_dev": false,
   "vars": {
     "MONETIZATION_GATEWAY_MODE": "stub",
-    "SERVICE_NAME": "x402-gateway"
+    "SERVICE_NAME": "x402-gateway",
+    "X402_SETTLE_MODE": "stub",
+    "X402_NETWORK": "eip155:8453",
+    "X402_PRICE": "$0.01"
   },
   "env": {
     "staging": {
@@ -15,7 +18,10 @@
       "workers_dev": true,
       "vars": {
         "MONETIZATION_GATEWAY_MODE": "stub",
-        "SERVICE_NAME": "x402-gateway"
+        "SERVICE_NAME": "x402-gateway",
+        "X402_SETTLE_MODE": "stub",
+        "X402_NETWORK": "eip155:8453",
+        "X402_PRICE": "$0.01"
       }
     },
     "production": {
@@ -24,7 +30,10 @@
       "workers_dev": true,
       "vars": {
         "MONETIZATION_GATEWAY_MODE": "stub",
-        "SERVICE_NAME": "x402-gateway"
+        "SERVICE_NAME": "x402-gateway",
+        "X402_SETTLE_MODE": "stub",
+        "X402_NETWORK": "eip155:8453",
+        "X402_PRICE": "$0.01"
       }
     }
   }

@@ -20,9 +20,9 @@ check` and review; no Cloudflare account is required. This repository
      streaming/idempotency SLOs, founder live settle acceptance.
    - **Payment channels (planning):** founder Phase B primary remains Cloudflare
      **x402** / Monetization Gateway (Agentic Payments Path A). Do **not** adopt
-     Worker `x402-hono`/x402-proxy (Path B: resource server that gates payment
-     and calls an existing facilitator) as Autopilot’s primary settle path —
-     Path B does not produce MG-issued `PAYMENT-CONTEXT` for Autopilot origin.
+     Worker CDP Path B as Autopilot origin MG `PAYMENT-CONTEXT` substitute —
+     interim Path B on `terrahash-x402.*` is allowed (default-off) while MG is
+     closed beta; it does not mint MG JWTs for nexus entitlement.
      **MPP** is a **named** peer payment channel (not omitted from inventory):
      payment-method-specific settle (e.g. `tempo.charge`), one-way MPP→x402
      client compatibility; live `mppx` / mpp-proxy accept stays founder-gated

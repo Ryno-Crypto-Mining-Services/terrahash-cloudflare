@@ -1,37 +1,17 @@
 /**
- * TerraHash x402 gateway Worker — MG Path A health stub.
+ * TerraHash x402 gateway Worker — dual-mode.
  *
- * Monetization Gateway (zone Dashboard/API) owns 402 challenge/settle and
- * mints PAYMENT-CONTEXT. This Worker is not a facilitator, not Path B
- * x402-proxy, and never proxies unpaid traffic to a paid origin.
+ * Default: health stub (MG Path A placeholder; MONETIZATION_GATEWAY_MODE=stub).
+ * Interim: Coinbase CDP Path B when X402_SETTLE_MODE=cdp and Elvis sets secrets.
+ * Future: MG Path A remains the Phase B primary settle design.
  *
- * Billable settlement remains founder-gated: MONETIZATION_GATEWAY_MODE stays
- * stub until MG beta + wallet + allowlisted rule are explicitly enabled.
+ * Deployable without settling. No paid-origin proxy. No homemade facilitator.
  */
 
-const requestIdHeader = "X-Request-ID";
-
-type WorkerEnv = {
-  MONETIZATION_GATEWAY_MODE?: string;
-  SERVICE_NAME?: string;
-};
-
-function response(
-  body: BodyInit | null,
-  status: number,
-  requestId: string,
-  headers: HeadersInit = {},
-): Response {
-  const responseHeaders = new Headers(headers);
-  responseHeaders.set(requestIdHeader, requestId);
-  responseHeaders.set("X-Content-Type-Options", "nosniff");
-  return new Response(body, { status, headers: responseHeaders });
-}
-
-function serviceName(env: WorkerEnv): string {
-  const name = env.SERVICE_NAME?.trim();
-  return name && name.length > 0 ? name : "x402-gateway";
-}
+import { handleCdpRequest } from "./cdp";
+import { settleMode, type WorkerEnv } from "./env";
+import { healthPayload } from "./health";
+import { jsonResponse, textResponse } from "./response";
 
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
@@ -40,29 +20,20 @@ export default {
 
     if (url.pathname === "/healthz") {
       if (request.method !== "GET") {
-        return response(null, 405, requestId, { Allow: "GET" });
+        return textResponse("", 405, requestId, { Allow: "GET" });
       }
-      return response(
-        JSON.stringify({
-          status: "ok",
-          service: serviceName(env),
-          monetization_gateway_mode:
-            env.MONETIZATION_GATEWAY_MODE?.trim().toLowerCase() || "stub",
-        }),
-        200,
-        requestId,
-        {
-          "Cache-Control": "no-store",
-          "Content-Type": "application/json; charset=utf-8",
-        },
-      );
+      return jsonResponse(healthPayload(env), 200, requestId);
     }
 
-    // Payment and invoke paths stay closed. MG Path A prices resources at the
-    // zone edge later; this stub must not accept settle or forward unpaid
-    // traffic. Autopilot edge-gateway owns /v1/invocations.
-    return response("Not Found", 404, requestId, {
-      "Content-Type": "text/plain; charset=utf-8",
-    });
+    if (settleMode(env) === "cdp") {
+      const cdpResponse = await handleCdpRequest(request, env, requestId);
+      if (cdpResponse) {
+        return cdpResponse;
+      }
+    }
+
+    // Payment and invoke paths stay closed in stub mode. Autopilot
+    // edge-gateway owns /v1/invocations. MG Path A prices at the zone later.
+    return textResponse("Not Found", 404, requestId);
   },
 };
