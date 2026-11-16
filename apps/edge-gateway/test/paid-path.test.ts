@@ -32,14 +32,33 @@ describe("allowlisted monetization paid path", () => {
     expect(await response.json()).toEqual({
       error: "payment_context_required",
       detail:
-        "PAYMENT-CONTEXT is required when MONETIZATION_GATEWAY_MODE=allowlisted",
+        "PAYMENT-CONTEXT must be a compact JWT when MONETIZATION_GATEWAY_MODE=allowlisted",
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("forwards when PAYMENT-CONTEXT is present in allowlisted mode", async () => {
+  it("returns 402 for forged non-JWT PAYMENT-CONTEXT values", async () => {
+    const response = await SELF.fetch("https://worker.test/v1/invocations", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "PAYMENT-CONTEXT": "x",
+      },
+      body: JSON.stringify({
+        request_id: "req-forged",
+        agent_id: "profitability-advisor",
+        inputs: {},
+      }),
+    });
+
+    expect(response.status).toBe(402);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("forwards when PAYMENT-CONTEXT is a compact JWT in allowlisted mode", async () => {
+    const paymentJwt = "eyJhbGciOiJFZERTQSJ9.payload.sig";
     fetchMock.mockImplementation(async (input: Request) => {
-      expect(input.headers.get("PAYMENT-CONTEXT")).toBe("gateway-signed.jwt");
+      expect(input.headers.get("PAYMENT-CONTEXT")).toBe(paymentJwt);
       expect(input.headers.get("X-Autopilot-Gateway-Context")).toBe(
         "allowlisted",
       );
@@ -53,7 +72,7 @@ describe("allowlisted monetization paid path", () => {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "PAYMENT-CONTEXT": "gateway-signed.jwt",
+        "PAYMENT-CONTEXT": paymentJwt,
       },
       body: JSON.stringify({
         request_id: "req-paid",

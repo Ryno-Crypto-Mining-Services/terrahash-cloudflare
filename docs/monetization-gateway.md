@@ -51,15 +51,18 @@ Worker path allowlist remains `ORIGIN_PROXY_PATHS=/v1/invocations` (never an ope
 
 ## Worker configuration
 
-| Binding / var               | Default           | Role                                                                                           |
-| --------------------------- | ----------------- | ---------------------------------------------------------------------------------------------- |
-| `ORIGIN_BASE_URL`           | empty             | Autopilot base URL; empty keeps proxy off                                                      |
-| `ORIGIN_AUTH_SECRET`        | unset             | Shared secret → `X-Autopilot-Origin-Auth`                                                      |
-| `ORIGIN_PROXY_PATHS`        | `/v1/invocations` | Path allowlist                                                                                 |
-| `MONETIZATION_GATEWAY_MODE` | `stub`            | `stub` = do not require payment header; `allowlisted` = refuse proxy without `PAYMENT-CONTEXT` |
+| Binding / var               | Default           | Role                                                                                                         |
+| --------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------ |
+| `ORIGIN_BASE_URL`           | empty             | Autopilot base URL; empty keeps proxy off                                                                    |
+| `ORIGIN_AUTH_SECRET`        | unset             | Shared secret → `X-Autopilot-Origin-Auth`                                                                    |
+| `ORIGIN_PROXY_PATHS`        | `/v1/invocations` | Path allowlist                                                                                               |
+| `MONETIZATION_GATEWAY_MODE` | `stub`            | `stub` = do not require payment header; `allowlisted` = refuse proxy without a compact-JWT `PAYMENT-CONTEXT` |
 
 `allowlisted` is defense-in-depth for a zone where MG already sits in front of
-the Worker. It does **not** implement x402 challenge/settle inside the Worker.
+the Worker. It requires a compact JWT shape (three base64url segments) and does
+**not** cryptographically verify the JWT or implement x402 challenge/settle.
+Autopilot must enable `AUTOPILOT_REQUIRE_PAYMENT_CONTEXT` + JWKS admit before
+treating a public origin as paid.
 
 Example `.dev.vars` (local only; never commit secrets):
 

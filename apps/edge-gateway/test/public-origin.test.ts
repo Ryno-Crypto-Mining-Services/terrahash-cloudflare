@@ -32,14 +32,15 @@ describe("controlled public origin (S7)", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("forwards with public-edge principal when PAYMENT-CONTEXT is present", async () => {
+  it("forwards with public-edge principal when PAYMENT-CONTEXT is a compact JWT", async () => {
+    const paymentJwt = "eyJhbGciOiJFZERTQSJ9.payload.sig";
     fetchMock.mockImplementation(async (input: Request) => {
       expect(input.headers.get("X-Autopilot-Origin-Auth")).toBe(
         "test-origin-secret",
       );
       expect(input.headers.get("X-Autopilot-Principal-Id")).toBe("public-edge");
       expect(input.headers.get("X-Autopilot-Tenant-Id")).toBe("local");
-      expect(input.headers.get("PAYMENT-CONTEXT")).toBe("gateway-signed.jwt");
+      expect(input.headers.get("PAYMENT-CONTEXT")).toBe(paymentJwt);
       expect(input.headers.get("X-Autopilot-Gateway-Context")).toBe(
         "allowlisted",
       );
@@ -53,7 +54,7 @@ describe("controlled public origin (S7)", () => {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "PAYMENT-CONTEXT": "gateway-signed.jwt",
+        "PAYMENT-CONTEXT": paymentJwt,
         "X-Autopilot-Principal-Id": "attacker",
       },
       body: JSON.stringify({

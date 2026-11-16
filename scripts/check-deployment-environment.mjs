@@ -108,6 +108,17 @@ if (!reviewerRule) {
   );
 }
 
+// When the API exposes prevent_self_review, require it so the same account
+// cannot both push/merge to main and self-approve the production deploy.
+if (
+  Object.prototype.hasOwnProperty.call(environment, "prevent_self_review") &&
+  environment.prevent_self_review !== true
+) {
+  throw new Error(
+    `The ${DEPLOY_ENVIRONMENT} environment must set prevent_self_review=true.`,
+  );
+}
+
 const branchPolicy = environment.deployment_branch_policy;
 if (
   branchPolicy?.protected_branches !== true ||

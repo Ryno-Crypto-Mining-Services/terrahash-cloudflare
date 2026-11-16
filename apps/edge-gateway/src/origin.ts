@@ -88,6 +88,23 @@ export function requiresPaymentContext(env: OriginProxyEnv): boolean {
   return monetizationGatewayMode(env) === "allowlisted";
 }
 
+/**
+ * Structural PAYMENT-CONTEXT gate for allowlisted mode.
+ *
+ * Rejects trivial forgeries such as `PAYMENT-CONTEXT: x`. This is not
+ * cryptographic verification — MG (zone) and/or Autopilot JWKS admit remain
+ * the signature authorities. Compact JWT = three non-empty base64url segments.
+ */
+export function isPlausiblePaymentContextJwt(value: string): boolean {
+  const parts = value.split(".");
+  if (parts.length !== 3) {
+    return false;
+  }
+  return parts.every(
+    (part) => part.length > 0 && /^[A-Za-z0-9_-]+$/.test(part),
+  );
+}
+
 /** Paths the Worker may forward when ORIGIN_BASE_URL is configured. */
 export function parseProxyPaths(raw: string | undefined): ReadonlySet<string> {
   const defaults = ["/v1/invocations"];

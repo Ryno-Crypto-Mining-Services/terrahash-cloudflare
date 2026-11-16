@@ -66,14 +66,18 @@ verify:
 The workflow checks the repository activation variable
 `CLOUDFLARE_DEPLOYMENTS_ENABLED` is exactly `true`, and reads the GitHub
 environment to verify required reviewers and protected-branch restrictions
-before Cloudflare credentials are passed to Wrangler. Its preflight also refuses
-to proceed until the selected Wrangler environment has an explicitly configured
-Worker endpoint (`workers_dev` or a route); the checked-in templates intentionally
-have none. Selecting and configuring such an endpoint is a separate reviewed
-decision. The API read uses the
+before Cloudflare credentials are passed to Wrangler. When the Environments API
+returns `prevent_self_review`, preflight also requires it to be `true` (same
+account must not merge to `main` and self-approve production). Its preflight
+also refuses to proceed until the selected Wrangler environment has an
+explicitly configured Worker endpoint (`workers_dev` or a route); the
+checked-in templates intentionally have none. Selecting and configuring such
+an endpoint is a separate reviewed decision. The API read uses the
 workflow `GITHUB_TOKEN` with `actions: read`. Any unavailable/insufficient API
 permission fails closed. Recheck the currently documented API version and
-permissions before enabling.
+permissions before enabling. Preflight does **not** itself enforce `main`
+branch protection — Elvis must configure required PR reviews on `main`
+separately.
 
 ## Explicit activation checklist for Elvis
 
