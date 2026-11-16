@@ -2,17 +2,19 @@
   "name": "terrahash-cloudflare",
   "private": true,
   "workspaces": [
-    "apps/edge-gateway"
+    "apps/edge-gateway",
+    "apps/x402-gateway"
   ],
   "scripts": {
     "dev": "npm run dev -w @terrahash/edge-gateway",
+    "dev:x402": "npm run dev -w @terrahash/x402-gateway",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint scripts",
-    "typecheck": "npm run typecheck -w @terrahash/edge-gateway",
-    "test": "npm run test -w @terrahash/edge-gateway",
-    "build": "npm run build -w @terrahash/edge-gateway",
-    "validate:config": "node scripts/validate-config.mjs",
+    "typecheck": "npm run typecheck -w @terrahash/edge-gateway && npm run typecheck -w @terrahash/x402-gateway",
+    "test": "npm run test -w @terrahash/edge-gateway && npm run test -w @terrahash/x402-gateway",
+    "build": "npm run build -w @terrahash/edge-gateway && npm run build -w @terrahash/x402-gateway",
+    "validate:config": "node scripts/validate-config.mjs && node scripts/validate-x402-config.mjs",
     "validate:workflows": "node scripts/validate-workflows.mjs",
     "validate:copilot": "node scripts/validate-copilot.mjs",
     "skills:check": "node scripts/validate-skills.mjs",

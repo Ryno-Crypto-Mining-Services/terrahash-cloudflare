@@ -28,11 +28,12 @@ Channel listing ≠ live enablement.
 
 ## Ownership split
 
-| Component                       | Owns                                                                                                                                   | Does not own                      |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| Cloudflare Monetization Gateway | 402 challenge, buyer signature verify, facilitator settle, minting `PAYMENT-CONTEXT`                                                   | Autopilot policy / ledger         |
-| `edge-gateway` Worker           | Strip forged identity; attach origin auth; allowlisted forward; require `PAYMENT-CONTEXT` when `MONETIZATION_GATEWAY_MODE=allowlisted` | Being a facilitator; minting JWTs |
-| Autopilot `nexus-api`           | Origin auth; JWKS verify; entitlement debit; demo profitability invoke                                                                 | On-chain settlement               |
+| Component                       | Owns                                                                                                                                   | Does not own                                 |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Cloudflare Monetization Gateway | 402 challenge, buyer signature verify, facilitator settle, minting `PAYMENT-CONTEXT`                                                   | Autopilot policy / ledger                    |
+| `edge-gateway` Worker           | Strip forged identity; attach origin auth; allowlisted forward; require `PAYMENT-CONTEXT` when `MONETIZATION_GATEWAY_MODE=allowlisted` | Being a facilitator; minting JWTs            |
+| `x402-gateway` Worker           | Public health stub for `terrahash-x402.*` hostname; Path A placeholder until MG enabled                                                | Origin proxy; CDP facilitator; Path B settle |
+| Autopilot `nexus-api`           | Origin auth; JWKS verify; entitlement debit; demo profitability invoke                                                                 | On-chain settlement                          |
 
 ## Priced resource shape (S6 choice)
 

@@ -1,0 +1,31 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "terrahash-x402-gateway-local",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-07",
+  "workers_dev": false,
+  "vars": {
+    "MONETIZATION_GATEWAY_MODE": "stub",
+    "SERVICE_NAME": "x402-gateway"
+  },
+  "env": {
+    "staging": {
+      "name": "terrahash-x402-gateway-staging",
+      "account_id": "e6537b26b3f9444de8e670aa4442fd6e",
+      "workers_dev": true,
+      "vars": {
+        "MONETIZATION_GATEWAY_MODE": "stub",
+        "SERVICE_NAME": "x402-gateway"
+      }
+    },
+    "production": {
+      "name": "terrahash-x402-gateway-production",
+      "account_id": "e6537b26b3f9444de8e670aa4442fd6e",
+      "workers_dev": true,
+      "vars": {
+        "MONETIZATION_GATEWAY_MODE": "stub",
+        "SERVICE_NAME": "x402-gateway"
+      }
+    }
+  }
+}

@@ -1,6 +1,7 @@
 # Configuration boundary
 
-Worker-specific configuration belongs in `apps/edge-gateway/wrangler.json`.
+Worker-specific configuration belongs in each app's `wrangler.json`
+(`apps/edge-gateway`, `apps/x402-gateway`).
 Its staging/production names and account IDs are conspicuous placeholders;
 there are no active routes, domains, or service bindings.
 

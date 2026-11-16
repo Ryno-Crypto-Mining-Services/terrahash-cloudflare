@@ -1,5 +1,5 @@
 ---
-applyTo: "apps/edge-gateway/test/**/*.ts"
+applyTo: "apps/*/test/**/*.ts"
 ---
 
 Test behavior in the Cloudflare Workers runtime with the pinned Vitest

@@ -2,11 +2,14 @@
 
 ## Boundary
 
-The implemented service is a tiny Worker health/demo surface plus an **optional**
-allowlisted Autopilot origin proxy (S4). It does not orchestrate agents, execute
-MCP, authenticate end-user tenants via IdP, publish protocol metadata, mint
-payment proofs, or mutate mining/financial state. Worker health is not backend
-readiness. Monetization Gateway owns 402; see `docs/origin-proxy.md`.
+The implemented services are (1) a tiny Autopilot edge Worker health/demo
+surface plus an **optional** allowlisted origin proxy (S4), and (2) an x402
+MG Path A health stub (`apps/x402-gateway`) that replaces the legacy
+dashboard Worker. Neither orchestrates agents, executes MCP, authenticates
+end-user tenants via IdP, publishes protocol metadata, mints payment proofs,
+or mutates mining/financial state. Worker health is not backend readiness.
+Monetization Gateway owns 402; see `docs/origin-proxy.md` and
+`docs/x402-gateway.md`.
 
 ## Proposed ownership/interface matrix
 
