@@ -1,13 +1,21 @@
 # x402 Worker cutover and legacy retirement
 
 **Goal:** Replace live legacy `terrahash-x402-worker-production` with repo-owned
-`terrahash-x402-gateway-production`, then delete the legacy Worker and its CDP
-secrets. Elvis authorized retirement (legacy not in use).
+`terrahash-x402-gateway-production`, then delete the legacy Worker and complete
+CDP key revocation (Elvis-only). Elvis authorized retirement (legacy not in use).
 
-**Live cutover (2026-11-16):** Replacement deployed, DNS CNAME retargeted, legacy
+## Attribution (live cutover)
+
+| Who                           | Action                                                                                                                        | When                                                        |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| **Elvis**                     | Authorized replace + remove of unused legacy Worker                                                                           | 2026-11-15 (task auth)                                      |
+| **Cloud agent** `bc-1f4205ed` | Deployed `terrahash-x402-gateway-production`, retargeted DNS CNAME, deleted legacy script via Cloudflare MCP (Proton account) | **2026-11-15 ~19:37 America/Denver** (2026-11-16 02:37 UTC) |
+
+**Live cutover record:** Replacement deployed, DNS CNAME retargeted, legacy
 script deleted. workers.dev `/healthz` verified. Proxied custom-hostname curl may
 still see Bot Fight Mode challenges — browser check if needed. Steps below remain
-as the operator record / re-run guide.
+as the operator record / re-run guide. **CDP console revocation remains open for
+Elvis** (step 4) — agents must not revoke.
 
 **Do not touch:**
 
@@ -20,7 +28,8 @@ as the operator record / re-run guide.
 
 **MG note:** Cutover deploys a **health stub** only.
 `MONETIZATION_GATEWAY_MODE=stub`. Billable settlement stays gated until MG beta,
-US wallet, and an allowlisted rule are founder-approved separately.
+US wallet, and an allowlisted rule are founder-approved separately. Path B / CDP
+facilitator is retired for this hostname.
 
 ## Preflight
 
@@ -110,24 +119,65 @@ curl -X DELETE \
   "https://api.cloudflare.com/client/v4/accounts/e6537b26b3f9444de8e670aa4442fd6e/workers/scripts/terrahash-x402-worker-production"
 ```
 
-Deleting the script removes its bindings (`CDP_API_KEY`, `CDP_API_SECRET`,
-`CDP_FACILITATOR_ENDPOINT`, `PAY_TO_ADDRESS`, etc.). Rotate those CDP
-credentials in the issuer console if they may have been exposed historically.
+Deleting the script removes its Cloudflare bindings
+(`CDP_API_KEY`, `CDP_API_SECRET`, `CDP_FACILITATOR_ENDPOINT`, `PAY_TO_ADDRESS`).
+That does **not** revoke the key at the CDP issuer — continue to step 4.
 
-## 4) Optional: remove the DNS name entirely
+## 4) Revoke legacy CDP credentials (Elvis only — required)
+
+Path B is retired for this surface. **Revoke** the Coinbase Developer Platform
+API key that backed the deleted Worker. Do **not** leave revocation optional.
+
+| Binding name on deleted Worker | Role                                                         |
+| ------------------------------ | ------------------------------------------------------------ |
+| `CDP_API_KEY`                  | CDP API key id                                               |
+| `CDP_API_SECRET`               | CDP API key secret                                           |
+| `CDP_FACILITATOR_ENDPOINT`     | Facilitator URL binding (not a key; discard)                 |
+| `PAY_TO_ADDRESS`               | Receiving address binding (not a CDP key; review separately) |
+
+**Operator (Elvis):**
+
+1. Open the CDP / Coinbase developer console for the project that issued the key.
+2. Locate the API key that matched the deleted Worker’s `CDP_API_KEY` /
+   `CDP_API_SECRET` pair.
+3. **Revoke / delete** that API key.
+4. Confirm no other live consumer still needs it (inventory below).
+5. Record date/time of revocation in this runbook or the Project status doc.
+
+**Agents must not revoke.** Console access and revocation are Elvis-only.
+
+### Inventory — other places that might still hold that CDP key
+
+Checked 2026-11-16 (names only; no secret values read beyond prior Worker
+binding names):
+
+| Surface                                                                                                      | Finding                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| Cloudflare Workers (Proton account)                                                                          | Legacy script deleted; replacement `terrahash-x402-gateway-production` has **no** CDP bindings                              |
+| `terrahash-cloudflare` source / Wrangler / `.github` workflows                                               | **No** `CDP_*` / Coinbase API secrets referenced                                                                            |
+| GitHub Actions secrets (this repo)                                                                           | Deploy path uses Cloudflare API token via BWS / env — **not** CDP                                                           |
+| Bitwarden Secrets projects (`terrahash-terraform`, `terrahash-autopilot`, `terrahash-prod`, `terrahash-dev`) | **No** secret keys named CDP / Coinbase / `PAY_TO` / facilitator (list-by-name)                                             |
+| `terrahash-autopilot`                                                                                        | Path A MG + entitlement only; `apps/x402-gateway` health stub; **no** CDP env wiring found                                  |
+| Other Workers on the account                                                                                 | Unrelated scripts remain; none were the legacy x402 Path B host — spot-check if any personal Worker reused the same CDP key |
+
+If Elvis finds the same CDP key reused outside this legacy Worker, revoke only
+after confirming those consumers are retired or re-keyed.
+
+## 5) Optional: remove the DNS name entirely
 
 If the hostname is unused and should disappear (Elvis may choose this instead
 of retarget):
 
 1. Delete DNS record `terrahash-x402.rynocrypto.com`
-2. Delete legacy Worker as above
-3. Keep the new `terrahash-x402-gateway-production` script for later MG attach,
+2. Delete legacy Worker as above (if not already)
+3. Complete step 4 (CDP revoke)
+4. Keep the new `terrahash-x402-gateway-production` script for later MG attach,
    or delete it too if unused
 
 ## Rollback
 
-1. Re-deploy or restore `terrahash-x402-worker-production` only if still needed
-   (prefer **not** — Path B / CDP facilitator is retired)
+1. Do **not** restore `terrahash-x402-worker-production` / Path B CDP facilitator
+   unless Elvis explicitly re-approves Path B
 2. Or point DNS back only if a previous workers.dev target still exists
 3. Never retarget apex / www / Autopilot Tunnel hostnames as part of rollback
 
@@ -137,3 +187,4 @@ of retarget):
 - No Autopilot Tunnel hostname changes
 - No apex / www DNS changes
 - No edge-gateway `ORIGIN_BASE_URL` changes
+- No CDP key revocation by agents (Elvis-only console step)

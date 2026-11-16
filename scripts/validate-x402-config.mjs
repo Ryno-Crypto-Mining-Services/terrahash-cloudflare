@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { assertNoOutboundFetch } from "./lib/forbid-outbound-fetch.mjs";
 
 const configPath = new URL(
   "../apps/x402-gateway/wrangler.json",
@@ -84,12 +85,7 @@ const worker = await readFile(
   "utf8",
 );
 
-// Allow the required Worker handler `async fetch(`; forbid outbound calls.
-if (/\bawait\s+fetch\s*\(|(?<!async\s)\bfetch\s*\(\s*['"`]/.test(worker)) {
-  throw new Error(
-    "x402 Worker must not call fetch (no origin proxy / facilitator).",
-  );
-}
+assertNoOutboundFetch(worker, "apps/x402-gateway/src/index.ts");
 
 for (const forbidden of [
   "Access-Control-Allow-Origin",
