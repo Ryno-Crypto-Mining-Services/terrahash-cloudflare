@@ -77,6 +77,31 @@ describe("authenticated origin proxy", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("does not forward upstream Access Set-Cookie to the client", async () => {
+    fetchMock.mockImplementation(async () => {
+      return new Response(JSON.stringify({ status: "ok" }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Set-Cookie": "CF_Authorization=x; Path=/; HttpOnly",
+          "Cf-Access-Jwt-Assertion": "should-not-leak",
+        },
+      });
+    });
+
+    const response = await SELF.fetch("https://worker.test/v1/invocations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Set-Cookie")).toBeNull();
+    expect(response.headers.get("Cf-Access-Jwt-Assertion")).toBeNull();
+    expect(response.headers.get("Content-Type")).toBe("application/json");
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  });
+
   it("preserves bodyless upstream responses", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
 

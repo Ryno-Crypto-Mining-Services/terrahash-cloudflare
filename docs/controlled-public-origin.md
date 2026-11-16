@@ -40,8 +40,11 @@ unless secrets and origin URL are explicitly configured.
    from this prepare PR). DNS is provisional until Elvis authorizes retarget.
 2. Set Worker secrets (never commit):
    - `ORIGIN_AUTH_SECRET` — matches Autopilot `AUTOPILOT_ORIGIN_AUTH_SECRET`
-   - `ORIGIN_BASE_URL` — **leave empty until** Tunnel
-     `https://origin.api.rynocrypto.com` is verified (Wave 0). Never LB11.
+   - `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` — Access service token
+     for `origin.api.rynocrypto.com` (Service Auth policy must include the
+     token). Omit both only for loopback; Access-gated origins need both.
+   - `ORIGIN_BASE_URL` — **leave empty until** Tunnel origin is verified
+     **and** Access service-token path returns non-login responses. Never LB11.
    - `EDGE_PRINCIPAL_ID=public-edge` (already committed for `public-staging`)
    - `MONETIZATION_GATEWAY_MODE=allowlisted` (already committed for `public-staging`)
 3. Align Autopilot payment audience to the **exact** public resource URL
@@ -54,9 +57,11 @@ unless secrets and origin URL are explicitly configured.
 Illustrative staging vars (names only; `ORIGIN_BASE_URL` stays empty in git):
 
 ```text
-# After Tunnel verify only:
+# After Tunnel + Access service-token verify only:
 ORIGIN_BASE_URL=https://origin.api.rynocrypto.com
 ORIGIN_AUTH_SECRET=replace-with-shared-secret
+CF_ACCESS_CLIENT_ID=replace-with-access-service-token-client-id
+CF_ACCESS_CLIENT_SECRET=replace-with-access-service-token-client-secret
 ORIGIN_PROXY_PATHS=/v1/invocations
 EDGE_TENANT_ID=local
 EDGE_PRINCIPAL_ID=public-edge

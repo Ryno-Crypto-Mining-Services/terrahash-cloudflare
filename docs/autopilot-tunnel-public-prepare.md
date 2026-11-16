@@ -61,6 +61,7 @@ Canonical hostname lock: Project store
 | C4  | Tunnel origin verified                                                                | Setting `ORIGIN_BASE_URL`          |
 | C5  | `ORIGIN_AUTH_SECRET` in Worker secrets (BWS)                                          | End-to-end origin auth             |
 | C6  | Access emails before Access enable (keep Access off until then)                       | Apply Access                       |
+| C7  | Access service token + Service Auth on `origin.api` + Worker `CF_ACCESS_*` secrets    | Worker→origin past Access (E7)     |
 
 ## Related
 

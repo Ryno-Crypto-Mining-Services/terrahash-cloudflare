@@ -1,7 +1,9 @@
 # Secrets handling
 
 - Local development currently needs no credentials. Keep any future local
-  secrets in ignored `.dev.vars`; never commit that file.
+  secrets in ignored `.dev.vars`; never commit that file. Optional S4/E7
+  names: `ORIGIN_AUTH_SECRET`, `CF_ACCESS_CLIENT_ID`,
+  `CF_ACCESS_CLIENT_SECRET` (Access service token — both or neither).
 - For a separately approved deployment, prefer Bitwarden Secrets Manager via
   `bitwarden/sm-action` (see [github-actions-bitwarden.md](../github-actions-bitwarden.md)).
   Org/repo GitHub secret: `HCP_BWS_ACCESS_TOKEN`. BWS key
