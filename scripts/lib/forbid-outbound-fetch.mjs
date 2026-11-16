@@ -13,7 +13,16 @@ export function findOutboundFetchCalls(source) {
   while ((match = pattern.exec(source)) !== null) {
     const index = match.index;
     const before = source.slice(Math.max(0, index - 32), index);
+    // Workers handler definition: `async fetch(`
     if (/\basync\s+$/.test(before)) {
+      continue;
+    }
+    // Method call on an app object (e.g. Hono `app.fetch(`) — not global outbound
+    // fetch. Still flag globalThis.fetch / self.fetch / window.fetch.
+    if (
+      /\.\s*$/.test(before) &&
+      !/(?:globalThis|global|window|self)\s*\.\s*$/.test(before)
+    ) {
       continue;
     }
     findings.push({

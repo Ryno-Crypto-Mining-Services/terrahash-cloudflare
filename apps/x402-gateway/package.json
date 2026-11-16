@@ -8,5 +8,12 @@
     "typecheck": "node ../../scripts/wrangler.mjs types --config wrangler.json && tsc -p tsconfig.json",
     "build": "node ../../scripts/wrangler.mjs deploy --dry-run --config wrangler.json --env= --outdir /tmp/terrahash-x402-gateway-build",
     "deploy": "node ../../scripts/wrangler.mjs deploy --config wrangler.json"
+  },
+  "dependencies": {
+    "@coinbase/x402": "2.1.0",
+    "@x402/core": "2.31.0",
+    "@x402/evm": "2.31.0",
+    "@x402/hono": "2.31.0",
+    "hono": "4.13.18"
   }
 }

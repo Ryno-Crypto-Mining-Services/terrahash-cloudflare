@@ -1,7 +1,7 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-describe("x402 gateway Worker", () => {
+describe("x402 gateway Worker (stub default)", () => {
   it("reports health stub without claiming settle readiness", async () => {
     const response = await SELF.fetch("https://worker.test/healthz", {
       headers: { "X-Request-ID": "caller-controlled" },
@@ -12,6 +12,9 @@ describe("x402 gateway Worker", () => {
       status: "ok",
       service: "x402-gateway",
       monetization_gateway_mode: "stub",
+      x402_settle_mode: "stub",
+      path_b_armed: false,
+      cdp_credentials_present: false,
     });
     expect(response.headers.get("X-Request-ID")).not.toBe("caller-controlled");
     expect(response.headers.get("X-Request-ID")).toMatch(
@@ -44,9 +47,10 @@ describe("x402 gateway Worker", () => {
     "/",
     "/payments",
     "/v1/invocations",
+    "/v1/paid/ping",
     "/.well-known/agent-card.json",
     "/unknown",
-  ])("denies unconfigured path %s", async (path) => {
+  ])("denies unconfigured path %s in stub mode", async (path) => {
     const response = await SELF.fetch(`https://worker.test${path}`, {
       method:
         path === "/v1/invocations" || path === "/payments" ? "POST" : "GET",

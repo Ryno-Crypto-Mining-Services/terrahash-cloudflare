@@ -57,13 +57,25 @@ export default {
     assert.equal(findOutboundFetchCalls(globaled).length, 1);
   });
 
-  it("passes the checked-in x402-gateway Worker source", async () => {
-    const worker = await readFile(
-      new URL("../apps/x402-gateway/src/index.ts", import.meta.url),
-      "utf8",
-    );
-    assert.doesNotThrow(() =>
-      assertNoOutboundFetch(worker, "apps/x402-gateway/src/index.ts"),
-    );
+  it("allows Hono app.fetch method calls", () => {
+    const source = `
+export async function handle(app, request, env) {
+  return app.fetch(request, env);
+}
+`;
+    assert.deepEqual(findOutboundFetchCalls(source), []);
+  });
+
+  it("passes the checked-in x402-gateway Worker sources", async () => {
+    const files = ["index.ts", "cdp.ts", "env.ts", "health.ts", "response.ts"];
+    for (const name of files) {
+      const worker = await readFile(
+        new URL(`../apps/x402-gateway/src/${name}`, import.meta.url),
+        "utf8",
+      );
+      assert.doesNotThrow(() =>
+        assertNoOutboundFetch(worker, `apps/x402-gateway/src/${name}`),
+      );
+    }
   });
 });

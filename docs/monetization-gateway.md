@@ -9,11 +9,11 @@ receiving wallet. Do not treat offline Worker tests as live settle proof.
 Per Cloudflare [Agentic Payments](https://developers.cloudflare.com/agents/tools/payments/)
 (x402 + MPP), sellers can charge via:
 
-| Path                                                                                                                      | Mechanism                                                                                                                                                                    | This repo                                                                                                                     |
-| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| **A — Monetization Gateway**                                                                                              | Zone Dashboard/API rule; MG mints `PAYMENT-CONTEXT` for origin                                                                                                               | **Phase B primary** — Worker only forwards + defense-in-depth                                                                 |
-| **B — `x402-hono` / [x402-proxy](https://developers.cloudflare.com/agents/tools/payments/x402/charge-for-http-content/)** | Worker is the **resource server**: gates 402 and calls an **existing** facilitator (`https://x402.org/facilitator`) for verify/settle — Worker is not itself the facilitator | **Out of scope** for Autopilot primary — no MG-issued `PAYMENT-CONTEXT`, so Autopilot origin lacks the required payment proof |
-| **C — Agents SDK [`paidTool`](https://developers.cloudflare.com/agents/tools/payments/x402/charge-for-mcp-tools/)**       | MCP tool pricing on Workers                                                                                                                                                  | **Deferred** (Autopilot HTTP invoke first)                                                                                    |
+| Path                                                                                                                | Mechanism                                                                                                                                           | This repo                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A — Monetization Gateway**                                                                                        | Zone Dashboard/API rule; MG mints `PAYMENT-CONTEXT` for origin                                                                                      | **Phase B primary** — Worker only forwards + defense-in-depth                                                                                           |
+| **B — `x402-hono` / CDP facilitator on `apps/x402-gateway`**                                                        | Worker is the **resource server**: gates 402 and calls **Coinbase CDP** hosted facilitator for verify/settle — Worker is not itself the facilitator | **Interim** on `terrahash-x402.*` while MG is closed beta (`X402_SETTLE_MODE`, default-off). Not a substitute for Autopilot origin MG `PAYMENT-CONTEXT` |
+| **C — Agents SDK [`paidTool`](https://developers.cloudflare.com/agents/tools/payments/x402/charge-for-mcp-tools/)** | MCP tool pricing on Workers                                                                                                                         | **Deferred** (Autopilot HTTP invoke first)                                                                                                              |
 
 ### Payment channels inventory (docs; not live)
 
@@ -28,12 +28,12 @@ Channel listing ≠ live enablement.
 
 ## Ownership split
 
-| Component                       | Owns                                                                                                                                   | Does not own                                 |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| Cloudflare Monetization Gateway | 402 challenge, buyer signature verify, facilitator settle, minting `PAYMENT-CONTEXT`                                                   | Autopilot policy / ledger                    |
-| `edge-gateway` Worker           | Strip forged identity; attach origin auth; allowlisted forward; require `PAYMENT-CONTEXT` when `MONETIZATION_GATEWAY_MODE=allowlisted` | Being a facilitator; minting JWTs            |
-| `x402-gateway` Worker           | Public health stub for `terrahash-x402.*` hostname; Path A placeholder until MG enabled                                                | Origin proxy; CDP facilitator; Path B settle |
-| Autopilot `nexus-api`           | Origin auth; JWKS verify; entitlement debit; demo profitability invoke                                                                 | On-chain settlement                          |
+| Component                       | Owns                                                                                                                                   | Does not own                                    |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Cloudflare Monetization Gateway | 402 challenge, buyer signature verify, facilitator settle, minting `PAYMENT-CONTEXT`                                                   | Autopilot policy / ledger                       |
+| `edge-gateway` Worker           | Strip forged identity; attach origin auth; allowlisted forward; require `PAYMENT-CONTEXT` when `MONETIZATION_GATEWAY_MODE=allowlisted` | Being a facilitator; minting JWTs               |
+| `x402-gateway` Worker           | `terrahash-x402.*` health + optional CDP Path B resource server (default-off); MG Path A remains future                                | Origin proxy; homemade facilitator; MG JWT mint |
+| Autopilot `nexus-api`           | Origin auth; JWKS verify; entitlement debit; demo profitability invoke                                                                 | On-chain settlement                             |
 
 ## Priced resource shape (S6 choice)
 
@@ -113,13 +113,13 @@ Public JWKS fetchability does **not** unlock settle.
 
 ## Related payment rails (planning; not implemented here)
 
-| Rail                            | Edge ownership                                                                                                                                             | Notes                                                               |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| **x402 / Monetization Gateway** | MG owns 402 + settle; Worker forwards `PAYMENT-CONTEXT`                                                                                                    | Founder Phase B primary                                             |
-| **x402-hono / x402-proxy**      | Worker gates payment and calls existing facilitator (resource server, not facilitator)                                                                     | Rejected as Autopilot primary (missing MG-issued `PAYMENT-CONTEXT`) |
-| **MPP (`mppx` / mpp-proxy)**    | Named peer channel; Worker/MCP tool gates payment; verify/settle is **payment-method-specific** (e.g. `tempo.charge`) — not Path B’s x402 facilitator call | Channel-listed; live accept founder-gated; not Phase B primary      |
-| **Stripe**                      | Typically Autopilot origin / webhook — not this Worker                                                                                                     | Autopilot WP-23                                                     |
-| **Google AP2**                  | May later validate or forward mandate/receipt proofs into origin admission; Worker must **not** become an AP2 facilitator                                  | Autopilot WP-54; client admission only; not autonomous treasury     |
+| Rail                            | Edge ownership                                                                                                                                             | Notes                                                                      |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| **x402 / Monetization Gateway** | MG owns 402 + settle; Worker forwards `PAYMENT-CONTEXT`                                                                                                    | Founder Phase B primary                                                    |
+| **x402-hono / CDP Path B**      | Worker gates payment and calls CDP facilitator (resource server, not facilitator)                                                                          | Interim on x402 hostname while MG closed beta; not Autopilot origin MG JWT |
+| **MPP (`mppx` / mpp-proxy)**    | Named peer channel; Worker/MCP tool gates payment; verify/settle is **payment-method-specific** (e.g. `tempo.charge`) — not Path B’s x402 facilitator call | Channel-listed; live accept founder-gated; not Phase B primary             |
+| **Stripe**                      | Typically Autopilot origin / webhook — not this Worker                                                                                                     | Autopilot WP-23                                                            |
+| **Google AP2**                  | May later validate or forward mandate/receipt proofs into origin admission; Worker must **not** become an AP2 facilitator                                  | Autopilot WP-54; client admission only; not autonomous treasury            |
 
 Live Stripe/AP2/MPP/x402 settlement remains founder-gated. Entitlement ledger lives in
 Autopilot (`packages/entitlement`), not in this Worker.
@@ -127,10 +127,9 @@ Autopilot (`packages/entitlement`), not in this Worker.
 ## Explicit non-goals
 
 - Homemade on-chain facilitator in the Worker (or inventing AP2 facilitation)
-- Adopting Path B (`x402-hono` / x402-proxy) as Autopilot’s primary seller path
-  (Path B is a resource server that delegates verify/settle to an **existing
-  x402 facilitator** — still excluded because it does not mint MG
-  `PAYMENT-CONTEXT`)
+- Treating Path B as Autopilot origin MG `PAYMENT-CONTEXT` (Path B is an
+  interim resource server on `terrahash-x402.*` that delegates verify/settle to
+  **Coinbase CDP**; it does not mint MG JWTs for nexus entitlement)
 - Enabling live MPP `mppx` / mpp-proxy accept in this Worker without founder
   approval, or treating MPP as Autopilot’s Phase B primary seller path (MPP is
   a **named** payment channel; verify/settle is **payment-method-specific**,
