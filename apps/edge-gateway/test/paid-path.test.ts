@@ -55,6 +55,35 @@ describe("allowlisted monetization paid path", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("still forwards JWT-shaped forgeries (a.b.c) — residual until JWKS/origin admit", async () => {
+    fetchMock.mockImplementation(async (input: Request) => {
+      expect(input.headers.get("PAYMENT-CONTEXT")).toBe("a.b.c");
+      expect(input.headers.get("X-Autopilot-Origin-Auth")).toBe(
+        "test-origin-secret",
+      );
+      return new Response(JSON.stringify({ status: "complete" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const response = await SELF.fetch("https://worker.test/v1/invocations", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "PAYMENT-CONTEXT": "a.b.c",
+      },
+      body: JSON.stringify({
+        request_id: "req-shaped-forge",
+        agent_id: "profitability-advisor",
+        inputs: {},
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("forwards when PAYMENT-CONTEXT is a compact JWT in allowlisted mode", async () => {
     const paymentJwt = "eyJhbGciOiJFZERTQSJ9.payload.sig";
     fetchMock.mockImplementation(async (input: Request) => {

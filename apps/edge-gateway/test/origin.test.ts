@@ -228,6 +228,7 @@ describe("origin proxy helpers", () => {
     ).toBe(true);
     expect(isPlausiblePaymentContextJwt("x")).toBe(false);
     expect(isPlausiblePaymentContextJwt("gateway-signed.jwt")).toBe(false);
+    expect(isPlausiblePaymentContextJwt("a.b.c")).toBe(true);
     expect(
       isPlausiblePaymentContextJwt("eyJhbGciOiJFZERTQSJ9.payload.sig"),
     ).toBe(true);
