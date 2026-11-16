@@ -46,3 +46,22 @@ export function isUntrustedIdentityHeader(name: string): boolean {
   }
   return (UNTRUSTED_IDENTITY_HEADERS as readonly string[]).includes(lower);
 }
+
+/**
+ * Copy upstream origin/Access response headers for the public client.
+ *
+ * Drops Set-Cookie (Access may mint CF_Authorization when strict service
+ * token auth is off) and any cf-access-* response headers so callers cannot
+ * reuse an Access session against the Tunnel hostname directly.
+ */
+export function sanitizeUpstreamResponseHeaders(source: Headers): Headers {
+  const headers = new Headers();
+  source.forEach((value, name) => {
+    const lower = name.toLowerCase();
+    if (lower === "set-cookie" || lower.startsWith("cf-access-")) {
+      return;
+    }
+    headers.append(name, value);
+  });
+  return headers;
+}

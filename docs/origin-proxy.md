@@ -31,6 +31,12 @@ Access-gated Tunnel origins (E7 `origin.api.rynocrypto.com`) need an Access
 **service token** on the Worker — not an Access Bypass. Design and Elvis
 steps live in the Project store doc `e7-worker-access-origin-design.md`.
 
+The Worker strips `Set-Cookie` and `cf-access-*` from upstream responses so
+Access session cookies cannot leak to public clients. Elvis should also
+enable Zero Trust **Strict service token authentication** (Dashboard only;
+agents do not flip org settings) so Access itself does not mint
+`CF_Authorization` on service-token success for pre-2026-10-05 orgs.
+
 ## Configuration (names only)
 
 | Binding / var                          | Default             | Role                                                                                                                                                             |

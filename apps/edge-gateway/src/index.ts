@@ -1,3 +1,4 @@
+import { sanitizeUpstreamResponseHeaders } from "./headers";
 import {
   buildOriginRequest,
   OriginRequestBodyTooLargeError,
@@ -24,7 +25,7 @@ function response(
 }
 
 function withRequestId(upstream: Response, requestId: string): Response {
-  const headers = new Headers(upstream.headers);
+  const headers = sanitizeUpstreamResponseHeaders(upstream.headers);
   headers.set(requestIdHeader, requestId);
   headers.set("X-Content-Type-Options", "nosniff");
   return new Response(upstream.body, {
