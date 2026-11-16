@@ -10,6 +10,8 @@ const UNTRUSTED_IDENTITY_HEADERS = [
   "x-real-ip",
   "cf-access-authenticated-user-email",
   "cf-access-jwt-assertion",
+  "cf-access-client-id",
+  "cf-access-client-secret",
 ] as const;
 
 const AUTOPILOT_PREFIX = "x-autopilot-";

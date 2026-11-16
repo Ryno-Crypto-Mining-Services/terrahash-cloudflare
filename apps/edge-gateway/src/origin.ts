@@ -4,6 +4,9 @@ export const ORIGIN_AUTH_HEADER = "X-Autopilot-Origin-Auth";
 export const EDGE_TENANT_HEADER = "X-Autopilot-Tenant-Id";
 export const EDGE_PRINCIPAL_HEADER = "X-Autopilot-Principal-Id";
 export const EDGE_GATEWAY_HEADER = "X-Autopilot-Gateway-Context";
+/** Access service-token headers for Access-protected Tunnel origins. */
+export const CF_ACCESS_CLIENT_ID_HEADER = "CF-Access-Client-Id";
+export const CF_ACCESS_CLIENT_SECRET_HEADER = "CF-Access-Client-Secret";
 export const MAX_ORIGIN_REQUEST_BODY_BYTES = 1_048_576;
 
 export class OriginRequestBodyTooLargeError extends Error {
@@ -16,6 +19,16 @@ export class OriginRequestBodyTooLargeError extends Error {
 export type OriginProxyEnv = {
   ORIGIN_BASE_URL?: string;
   ORIGIN_AUTH_SECRET?: string;
+  /**
+   * Access service-token Client ID for Access-gated origins (Tunnel hostnames).
+   * Pair with CF_ACCESS_CLIENT_SECRET; both or neither — never one alone.
+   */
+  CF_ACCESS_CLIENT_ID?: string;
+  /**
+   * Access service-token Client Secret. Sent as CF-Access-Client-Secret.
+   * Never commit; Dashboard/Wrangler secret only.
+   */
+  CF_ACCESS_CLIENT_SECRET?: string;
   ORIGIN_PROXY_PATHS?: string;
   EDGE_TENANT_ID?: string;
   EDGE_PRINCIPAL_ID?: string;
@@ -27,6 +40,35 @@ export type OriginProxyEnv = {
    */
   MONETIZATION_GATEWAY_MODE?: string;
 };
+
+export type AccessServiceTokenHeaders =
+  | { readonly kind: "none" }
+  | {
+      readonly kind: "pair";
+      readonly clientId: string;
+      readonly clientSecret: string;
+    }
+  | { readonly kind: "incomplete" };
+
+/**
+ * Resolve Access service-token credentials for the origin forward.
+ *
+ * Both secrets → attach headers. Neither → local/Access-off origins.
+ * Exactly one → misconfiguration (caller must refuse the proxy).
+ */
+export function accessServiceTokenHeaders(
+  env: OriginProxyEnv,
+): AccessServiceTokenHeaders {
+  const clientId = env.CF_ACCESS_CLIENT_ID?.trim() ?? "";
+  const clientSecret = env.CF_ACCESS_CLIENT_SECRET?.trim() ?? "";
+  if (!clientId && !clientSecret) {
+    return { kind: "none" };
+  }
+  if (!clientId || !clientSecret) {
+    return { kind: "incomplete" };
+  }
+  return { kind: "pair", clientId, clientSecret };
+}
 
 export const PAYMENT_CONTEXT_HEADER = "PAYMENT-CONTEXT";
 
@@ -106,9 +148,10 @@ export function shouldProxyPath(
 /**
  * Build the authenticated origin Request.
  *
- * Attaches the shared-secret origin auth header and optional edge tenant
- * stubs. Does not mint PAYMENT-CONTEXT (Monetization Gateway owns 402).
- * Buffers the inbound body only after enforcing the configured byte limit.
+ * Attaches the shared-secret origin auth header, optional Access service-token
+ * headers for Access-gated Tunnel origins, and edge tenant stubs. Does not
+ * mint PAYMENT-CONTEXT (Monetization Gateway owns 402). Buffers the inbound
+ * body only after enforcing the configured byte limit.
  */
 export async function buildOriginRequest(
   request: Request,
@@ -117,7 +160,8 @@ export async function buildOriginRequest(
 ): Promise<Request | null> {
   const base = originBaseUrl(env);
   const secret = env.ORIGIN_AUTH_SECRET?.trim();
-  if (base === null || !secret) {
+  const accessToken = accessServiceTokenHeaders(env);
+  if (base === null || !secret || accessToken.kind === "incomplete") {
     return null;
   }
 
@@ -160,6 +204,18 @@ export async function buildOriginRequest(
   headers.set(EDGE_PRINCIPAL_HEADER, env.EDGE_PRINCIPAL_ID?.trim() || "local");
   headers.set(EDGE_GATEWAY_HEADER, monetizationGatewayMode(env));
   headers.set("X-Request-ID", requestId);
+  switch (accessToken.kind) {
+    case "none":
+      break;
+    case "pair":
+      headers.set(CF_ACCESS_CLIENT_ID_HEADER, accessToken.clientId);
+      headers.set(CF_ACCESS_CLIENT_SECRET_HEADER, accessToken.clientSecret);
+      break;
+    default: {
+      const _exhaustive: never = accessToken;
+      return _exhaustive;
+    }
+  }
   // Hop-by-hop / compression noise from the client edge path.
   headers.delete("host");
   headers.delete("cf-connecting-ip");

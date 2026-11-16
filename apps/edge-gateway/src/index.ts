@@ -83,12 +83,13 @@ async function proxyAuthenticatedOrigin(
   }
 
   if (originRequest === null) {
-    // Proxy path matched but origin URL or shared secret is not configured.
+    // Proxy path matched but origin URL, shared secret, or Access token
+    // pair is missing/incomplete.
     return response(
       JSON.stringify({
         error: "origin_proxy_unconfigured",
         detail:
-          "ORIGIN_BASE_URL and ORIGIN_AUTH_SECRET are required to forward",
+          "ORIGIN_BASE_URL and ORIGIN_AUTH_SECRET are required; CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET must both be set or both omitted",
       }),
       503,
       requestId,

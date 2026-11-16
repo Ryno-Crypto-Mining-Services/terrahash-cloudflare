@@ -15,6 +15,12 @@
 # before proxy (defense-in-depth). Live MG settle still needs closed beta.
 # MONETIZATION_GATEWAY_MODE=stub
 #
+# Access service token for Access-gated Tunnel origins (E7). Omit both for
+# loopback. For https://origin.api.rynocrypto.com set BOTH secrets after Elvis
+# mints the token and adds a Service Auth policy — never commit real values.
+# CF_ACCESS_CLIENT_ID=replace-with-access-service-token-client-id
+# CF_ACCESS_CLIENT_SECRET=replace-with-access-service-token-client-secret
+#
 # S7 controlled public origin (staging). Keep workers_dev=false; attach a
 # custom hostname deliberately. Prefer public-edge so Autopilot policy uses
 # the S7 principal allow (profitability-advisor only). See

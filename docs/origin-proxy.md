@@ -9,10 +9,14 @@ Client
 terrahash-cloudflare edge-gateway Worker
   • serves /healthz and /demo.json locally
   • optional allowlisted proxy to Autopilot nexus-api
-  • strips untrusted identity headers
+  • strips untrusted identity headers (incl. client CF-Access-*)
   • attaches X-Autopilot-Origin-Auth (shared secret)
+  • optionally attaches CF-Access-Client-Id / CF-Access-Client-Secret
   • may forward PAYMENT-CONTEXT unchanged (origin verifies JWT)
   • does NOT implement x402 challenge/verify/settle
+  ▼
+Access (when ORIGIN_BASE_URL is an Access-gated Tunnel hostname)
+  • Service Auth policy must include the Worker service token
   ▼
 Autopilot nexus-api (authenticated origin)
   • loopback → local TrustedContext demos
@@ -23,12 +27,18 @@ Cloudflare **Monetization Gateway** owns 402 + facilitator settlement.
 This Worker is a thin admission/routing edge, not a homemade facilitator.
 See [`monetization-gateway.md`](./monetization-gateway.md) for the S6 paid path.
 
+Access-gated Tunnel origins (E7 `origin.api.rynocrypto.com`) need an Access
+**service token** on the Worker — not an Access Bypass. Design and Elvis
+steps live in the Project store doc `e7-worker-access-origin-design.md`.
+
 ## Configuration (names only)
 
 | Binding / var                          | Default             | Role                                                                                                                                                             |
 | -------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ORIGIN_BASE_URL`                      | empty               | When empty, proxy is off (404). Set to Autopilot base URL to enable.                                                                                             |
 | `ORIGIN_AUTH_SECRET`                   | unset (`.dev.vars`) | Shared secret sent as `X-Autopilot-Origin-Auth`.                                                                                                                 |
+| `CF_ACCESS_CLIENT_ID`                  | unset (secret)      | Access service-token Client ID → `CF-Access-Client-Id`. Pair with secret; both or neither.                                                                       |
+| `CF_ACCESS_CLIENT_SECRET`              | unset (secret)      | Access service-token Client Secret → `CF-Access-Client-Secret`. Required with Client ID for Access-gated origins.                                                |
 | `ORIGIN_PROXY_PATHS`                   | `/v1/invocations`   | Comma-separated allowlist; never an open proxy.                                                                                                                  |
 | `EDGE_TENANT_ID` / `EDGE_PRINCIPAL_ID` | `local`             | Stub claims attached only after strip (Phase 1 policy).                                                                                                          |
 | `MONETIZATION_GATEWAY_MODE`            | `stub`              | `stub` forwards optional `PAYMENT-CONTEXT`; `allowlisted` refuses proxy without it (defense-in-depth). Live MG rules are Dashboard/zone config, not Worker code. |

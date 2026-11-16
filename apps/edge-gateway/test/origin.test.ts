@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  CF_ACCESS_CLIENT_ID_HEADER,
+  CF_ACCESS_CLIENT_SECRET_HEADER,
   EDGE_GATEWAY_HEADER,
   EDGE_PRINCIPAL_HEADER,
   EDGE_TENANT_HEADER,
   MAX_ORIGIN_REQUEST_BODY_BYTES,
   ORIGIN_AUTH_HEADER,
   OriginRequestBodyTooLargeError,
+  accessServiceTokenHeaders,
   buildOriginRequest,
   monetizationGatewayMode,
   originBaseUrl,
@@ -64,6 +67,8 @@ describe("origin proxy helpers", () => {
         "X-Autopilot-Origin-Auth": "forged",
         "X-Autopilot-Tenant-Id": "attacker",
         Authorization: "Bearer stolen",
+        "CF-Access-Client-Id": "forged-client-id",
+        "CF-Access-Client-Secret": "forged-client-secret",
         "PAYMENT-CONTEXT": "signed.jwt.here",
       },
       body: '{"request_id":"r1"}',
@@ -92,6 +97,39 @@ describe("origin proxy helpers", () => {
       "signed.jwt.here",
     );
     expect(originRequest!.headers.get("Authorization")).toBeNull();
+    expect(originRequest!.headers.get(CF_ACCESS_CLIENT_ID_HEADER)).toBeNull();
+    expect(
+      originRequest!.headers.get(CF_ACCESS_CLIENT_SECRET_HEADER),
+    ).toBeNull();
+  });
+
+  it("attaches Access service-token headers when both secrets are set", async () => {
+    const inbound = new Request("https://worker.test/v1/invocations", {
+      method: "POST",
+      headers: {
+        "CF-Access-Client-Id": "client-forged",
+        "CF-Access-Client-Secret": "secret-forged",
+      },
+      body: "{}",
+    });
+    const originRequest = await buildOriginRequest(
+      inbound,
+      {
+        ORIGIN_BASE_URL: "https://origin.api.rynocrypto.com",
+        ORIGIN_AUTH_SECRET: "real-secret",
+        CF_ACCESS_CLIENT_ID: "edge-gateway-client-id",
+        CF_ACCESS_CLIENT_SECRET: "edge-gateway-client-secret",
+      },
+      "req-access",
+    );
+    expect(originRequest).not.toBeNull();
+    expect(originRequest!.headers.get(CF_ACCESS_CLIENT_ID_HEADER)).toBe(
+      "edge-gateway-client-id",
+    );
+    expect(originRequest!.headers.get(CF_ACCESS_CLIENT_SECRET_HEADER)).toBe(
+      "edge-gateway-client-secret",
+    );
+    expect(originRequest!.headers.get(ORIGIN_AUTH_HEADER)).toBe("real-secret");
   });
 
   it("refuses to build an origin request without a shared secret", async () => {
@@ -106,6 +144,52 @@ describe("origin proxy helpers", () => {
         "req",
       ),
     ).toBeNull();
+  });
+
+  it("refuses an incomplete Access service-token pair", async () => {
+    const inbound = new Request("https://worker.test/v1/invocations", {
+      method: "POST",
+      body: "{}",
+    });
+    expect(
+      await buildOriginRequest(
+        inbound,
+        {
+          ORIGIN_BASE_URL: "https://origin.test",
+          ORIGIN_AUTH_SECRET: "real-secret",
+          CF_ACCESS_CLIENT_ID: "only-id",
+        },
+        "req",
+      ),
+    ).toBeNull();
+    expect(
+      await buildOriginRequest(
+        inbound,
+        {
+          ORIGIN_BASE_URL: "https://origin.test",
+          ORIGIN_AUTH_SECRET: "real-secret",
+          CF_ACCESS_CLIENT_SECRET: "only-secret",
+        },
+        "req",
+      ),
+    ).toBeNull();
+  });
+
+  it("classifies Access service-token env as none, pair, or incomplete", () => {
+    expect(accessServiceTokenHeaders({})).toEqual({ kind: "none" });
+    expect(
+      accessServiceTokenHeaders({
+        CF_ACCESS_CLIENT_ID: "id",
+        CF_ACCESS_CLIENT_SECRET: "secret",
+      }),
+    ).toEqual({
+      kind: "pair",
+      clientId: "id",
+      clientSecret: "secret",
+    });
+    expect(accessServiceTokenHeaders({ CF_ACCESS_CLIENT_ID: "id" })).toEqual({
+      kind: "incomplete",
+    });
   });
 
   it("rejects request bodies larger than the byte-counted limit", async () => {
