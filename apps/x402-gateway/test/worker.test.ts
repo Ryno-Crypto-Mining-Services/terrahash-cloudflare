@@ -2,7 +2,7 @@ import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 describe("x402 gateway Worker (stub default)", () => {
-  it("reports health stub without claiming settle readiness", async () => {
+  it("reports health stub without credential/arming booleans", async () => {
     const response = await SELF.fetch("https://worker.test/healthz", {
       headers: { "X-Request-ID": "caller-controlled" },
     });
@@ -13,8 +13,6 @@ describe("x402 gateway Worker (stub default)", () => {
       service: "x402-gateway",
       monetization_gateway_mode: "stub",
       x402_settle_mode: "stub",
-      path_b_armed: false,
-      cdp_credentials_present: false,
     });
     expect(response.headers.get("X-Request-ID")).not.toBe("caller-controlled");
     expect(response.headers.get("X-Request-ID")).toMatch(

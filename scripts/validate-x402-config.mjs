@@ -132,18 +132,36 @@ for (const [name, source] of sources) {
   assertNoOutboundFetch(source, `apps/x402-gateway/src/${name}`);
 }
 
-for (const forbidden of [
+const universalForbidden = [
   "Access-Control-Allow-Origin",
   "ORIGIN_BASE_URL",
   "ORIGIN_AUTH_SECRET",
   "buildOriginRequest",
   "return fetch(request)",
   "return fetch(url",
-]) {
+  "x402.org/facilitator",
+];
+
+for (const forbidden of universalForbidden) {
   for (const [name, source] of sources) {
     if (source.includes(forbidden)) {
       throw new Error(
         `x402 Worker must not include facilitator/proxy/CORS surface: ${forbidden} in ${name}`,
+      );
+    }
+  }
+}
+
+// Binding names / CDP tokens belong only in Path B modules — not entry/health/response.
+const cdpOnlyFiles = new Set(["cdp.ts", "env.ts"]);
+for (const token of ["CDP_", "PAY_TO_ADDRESS"]) {
+  for (const [name, source] of sources) {
+    if (cdpOnlyFiles.has(name)) {
+      continue;
+    }
+    if (source.includes(token)) {
+      throw new Error(
+        `x402 non-CDP source ${name} must not reference ${token} (keep binding names in env.ts/cdp.ts).`,
       );
     }
   }
@@ -178,6 +196,11 @@ if (
 ) {
   throw new Error(
     "x402 Path B routes must use method-prefixed PAID_PING_ROUTE (GET /path).",
+  );
+}
+if (!sources.get("cdp.ts")?.includes("initialize(")) {
+  throw new Error(
+    "x402 Path B must initialize the resource server once before serving.",
   );
 }
 

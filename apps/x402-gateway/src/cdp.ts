@@ -1,8 +1,9 @@
 /**
  * Coinbase CDP Path B — Worker is the resource server; CDP hosts the facilitator.
  *
- * Armed only when X402_SETTLE_MODE=cdp and secrets resolve. No origin proxy,
- * no CORS, no homemade settle.
+ * Armed only when X402_SETTLE_MODE=cdp and secrets resolve. Memoizes one
+ * initialized resource server per isolate so unpaid challenges return 402
+ * without re-hitting CDP /supported on every request.
  */
 
 import { Hono } from "hono";
@@ -15,6 +16,14 @@ import { PAID_PING_PATH, PAID_PING_ROUTE, resolveCdpConfig } from "./env";
 import { jsonResponse, withRequestId } from "./response";
 
 type Bindings = WorkerEnv;
+
+type PaidAppCache = {
+  fingerprint: string;
+  app: Hono<{ Bindings: Bindings }>;
+  ready: Promise<void>;
+};
+
+let paidAppCache: PaidAppCache | null = null;
 
 export function buildPaidRoutes(config: CdpRuntimeConfig) {
   return {
@@ -31,7 +40,20 @@ export function buildPaidRoutes(config: CdpRuntimeConfig) {
   };
 }
 
-function buildPaidApp(config: CdpRuntimeConfig): Hono<{ Bindings: Bindings }> {
+function configFingerprint(config: CdpRuntimeConfig): string {
+  return [
+    config.apiKeyId,
+    config.payToAddress,
+    config.network,
+    config.price,
+    config.facilitatorEndpoint,
+  ].join("|");
+}
+
+function buildPaidApp(config: CdpRuntimeConfig): {
+  app: Hono<{ Bindings: Bindings }>;
+  resourceServer: x402ResourceServer;
+} {
   const facilitatorConfig = createFacilitatorConfig(
     config.apiKeyId,
     config.apiKeySecret,
@@ -48,6 +70,8 @@ function buildPaidApp(config: CdpRuntimeConfig): Hono<{ Bindings: Bindings }> {
   const routes = buildPaidRoutes(config);
 
   const app = new Hono<{ Bindings: Bindings }>();
+  // Initialize once via getOrCreatePaidApp; syncFacilitatorOnStart=false avoids
+  // a second /supported round-trip on the memoized instance.
   app.use(
     PAID_PING_PATH,
     paymentMiddleware(routes, resourceServer, undefined, undefined, false),
@@ -61,7 +85,33 @@ function buildPaidApp(config: CdpRuntimeConfig): Hono<{ Bindings: Bindings }> {
       note: "Payment verified and settled via Coinbase CDP facilitator",
     }),
   );
+  return { app, resourceServer };
+}
+
+async function getOrCreatePaidApp(
+  config: CdpRuntimeConfig,
+): Promise<Hono<{ Bindings: Bindings }>> {
+  const fingerprint = configFingerprint(config);
+  if (paidAppCache?.fingerprint === fingerprint) {
+    await paidAppCache.ready;
+    return paidAppCache.app;
+  }
+
+  const { app, resourceServer } = buildPaidApp(config);
+  const ready = resourceServer.initialize();
+  paidAppCache = { fingerprint, app, ready };
+  try {
+    await ready;
+  } catch (error) {
+    paidAppCache = null;
+    throw error;
+  }
   return app;
+}
+
+/** Test-only: clear the isolate memo (not used in production paths). */
+export function resetPaidAppCacheForTests(): void {
+  paidAppCache = null;
 }
 
 /**
@@ -82,10 +132,8 @@ export async function handleCdpRequest(
   if (!resolved.ok) {
     return jsonResponse(
       {
-        error: "cdp_not_configured",
-        message:
-          "Path B settle mode is cdp but Worker secrets are incomplete. Elvis must set CDP_API_KEY, CDP_API_SECRET, PAY_TO_ADDRESS (and optional CDP_FACILITATOR_ENDPOINT).",
-        detail: resolved.reason,
+        error: "service_unavailable",
+        message: "Payment path is not available.",
       },
       503,
       requestId,
@@ -98,7 +146,18 @@ export async function handleCdpRequest(
     });
   }
 
-  const app = buildPaidApp(resolved.config);
-  const upstream = await app.fetch(request, env);
-  return withRequestId(upstream, requestId);
+  try {
+    const app = await getOrCreatePaidApp(resolved.config);
+    const upstream = await app.fetch(request, env);
+    return withRequestId(upstream, requestId);
+  } catch {
+    return jsonResponse(
+      {
+        error: "service_unavailable",
+        message: "Payment path is not available.",
+      },
+      503,
+      requestId,
+    );
+  }
 }

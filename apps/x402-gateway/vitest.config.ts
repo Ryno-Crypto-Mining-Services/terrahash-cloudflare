@@ -1,6 +1,12 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
+const dummyPayTo = "0x00000000000000000000000000000000000000aA";
+// Throwaway 64-byte Ed25519 key material (base64) for local JWT signing only.
+// Not a real CDP credential; facilitator /supported is mocked in the test.
+const dummyCdpSecret =
+  "z3s4WbEXpCRXRDuPhKCAiFUM0WuH7yo8e2f6dLg7glbWWIeJQfMAjjeCYRear2OXeaP7QPivg2De/9g6tm1axw==";
+
 export default defineConfig({
   test: {
     projects: [
@@ -42,6 +48,31 @@ export default defineConfig({
         test: {
           name: "cdp-unconfigured",
           include: ["test/cdp-unconfigured.test.ts"],
+        },
+      },
+      {
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.json",
+            },
+            miniflare: {
+              bindings: {
+                X402_SETTLE_MODE: "cdp",
+                MONETIZATION_GATEWAY_MODE: "stub",
+                SERVICE_NAME: "x402-gateway",
+                X402_NETWORK: "eip155:8453",
+                X402_PRICE: "$0.01",
+                CDP_API_KEY: "organizations/test/apiKeys/test-key-id",
+                CDP_API_SECRET: dummyCdpSecret,
+                PAY_TO_ADDRESS: dummyPayTo,
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "cdp-armed",
+          include: ["test/cdp-armed.test.ts"],
         },
       },
     ],
