@@ -14,6 +14,8 @@ export const DEFAULT_CDP_FACILITATOR_ENDPOINT =
 export const DEFAULT_PAID_PRICE = "$0.01";
 export const DEFAULT_NETWORK: Caip2Network = "eip155:8453";
 export const PAID_PING_PATH = "/v1/paid/ping";
+/** @x402/hono v2 route key — method + path (path-only becomes verb `*`). */
+export const PAID_PING_ROUTE = `GET ${PAID_PING_PATH}` as const;
 
 export type WorkerEnv = {
   MONETIZATION_GATEWAY_MODE?: string;

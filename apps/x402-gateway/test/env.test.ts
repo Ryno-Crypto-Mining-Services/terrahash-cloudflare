@@ -3,6 +3,8 @@ import {
   cdpCredentialsPresent,
   isAllowedFacilitatorEndpoint,
   isValidPayToAddress,
+  PAID_PING_PATH,
+  PAID_PING_ROUTE,
   pathBArmed,
   resolveCdpConfig,
   settleMode,
@@ -54,6 +56,11 @@ describe("x402 env resolution", () => {
     expect(isAllowedFacilitatorEndpoint("https://x402.org/facilitator")).toBe(
       false,
     );
+  });
+
+  it("defines method-prefixed @x402 route key", () => {
+    expect(PAID_PING_ROUTE).toBe(`GET ${PAID_PING_PATH}`);
+    expect(PAID_PING_ROUTE.startsWith("GET ")).toBe(true);
   });
 
   it("arms Path B only when mode is cdp and secrets resolve", () => {

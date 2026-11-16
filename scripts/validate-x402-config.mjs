@@ -172,6 +172,14 @@ if (!sources.get("env.ts")?.includes("api.cdp.coinbase.com/platform/v2/x402")) {
 if (!sources.get("cdp.ts")?.includes("@coinbase/x402")) {
   throw new Error("x402 Path B must use @coinbase/x402 facilitator config.");
 }
+if (
+  !sources.get("env.ts")?.includes("PAID_PING_ROUTE") ||
+  !sources.get("cdp.ts")?.includes("PAID_PING_ROUTE")
+) {
+  throw new Error(
+    "x402 Path B routes must use method-prefixed PAID_PING_ROUTE (GET /path).",
+  );
+}
 
 console.log(
   "x402 gateway Worker configuration and Path B default-off invariants are valid.",

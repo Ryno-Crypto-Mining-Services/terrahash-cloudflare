@@ -11,10 +11,25 @@ import { HTTPFacilitatorClient, x402ResourceServer } from "@x402/core/server";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { paymentMiddleware } from "@x402/hono";
 import type { CdpRuntimeConfig, WorkerEnv } from "./env";
-import { PAID_PING_PATH, resolveCdpConfig } from "./env";
+import { PAID_PING_PATH, PAID_PING_ROUTE, resolveCdpConfig } from "./env";
 import { jsonResponse, withRequestId } from "./response";
 
 type Bindings = WorkerEnv;
+
+export function buildPaidRoutes(config: CdpRuntimeConfig) {
+  return {
+    [PAID_PING_ROUTE]: {
+      accepts: {
+        scheme: "exact" as const,
+        price: config.price,
+        network: config.network,
+        payTo: config.payToAddress,
+      },
+      description: "Autopilot x402 Path B paid ping (USDC on Base via CDP)",
+      mimeType: "application/json",
+    },
+  };
+}
 
 function buildPaidApp(config: CdpRuntimeConfig): Hono<{ Bindings: Bindings }> {
   const facilitatorConfig = createFacilitatorConfig(
@@ -30,18 +45,7 @@ function buildPaidApp(config: CdpRuntimeConfig): Hono<{ Bindings: Bindings }> {
     new ExactEvmScheme(),
   );
 
-  const routes = {
-    [PAID_PING_PATH]: {
-      accepts: {
-        scheme: "exact" as const,
-        price: config.price,
-        network: config.network,
-        payTo: config.payToAddress,
-      },
-      description: "Autopilot x402 Path B paid ping (USDC on Base via CDP)",
-      mimeType: "application/json",
-    },
-  };
+  const routes = buildPaidRoutes(config);
 
   const app = new Hono<{ Bindings: Bindings }>();
   app.use(
