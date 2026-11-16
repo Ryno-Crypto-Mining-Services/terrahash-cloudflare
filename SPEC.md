@@ -2,8 +2,14 @@
 
 ## Current behavior
 
-The only application is `apps/edge-gateway`, configured with Wrangler and
-Worker-first asset routing.
+Applications:
+
+| App                 | Role                                                                            |
+| ------------------- | ------------------------------------------------------------------------------- |
+| `apps/edge-gateway` | Autopilot edge gateway — Wrangler + Worker-first asset routing                  |
+| `apps/x402-gateway` | MG Path A x402 health stub — replaces legacy `terrahash-x402-worker-production` |
+
+### edge-gateway
 
 | Request                       | Behavior                                                                |
 | ----------------------------- | ----------------------------------------------------------------------- |
@@ -18,6 +24,17 @@ Every response has a server-generated `X-Request-ID` and
 used as identity or trusted state. The Worker emits no request logs and makes
 no network calls. CORS is not enabled. Static assets do not bypass the Worker:
 `run_worker_first` is on and the code exposes only the exact demo path.
+
+### x402-gateway
+
+| Request                                                 | Behavior                                                                                               |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `GET /healthz`                                          | `200` with `status`, `service: x402-gateway`, and `monetization_gateway_mode` (stub until MG enabled). |
+| Other methods on `/healthz`                             | `405`, `Allow: GET`.                                                                                   |
+| Every other path (incl. `/payments`, `/v1/invocations`) | Consistent `404`.                                                                                      |
+
+No static assets, no origin proxy, no facilitator calls, no CORS. MG settle
+remains founder-gated (`docs/x402-gateway.md`, `docs/runbooks/x402-cutover.md`).
 
 ## Configuration and boundaries
 

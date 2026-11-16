@@ -13,10 +13,12 @@ contracts, and durable application state remain with their existing owners;
 those sibling repositories were not accessible during discovery. Host and
 cluster infrastructure remains outside this repository.
 
-The Worker currently implements only `GET /healthz` and a harmless
-`GET /demo.json` example. Unknown paths are denied. There is no backend proxy,
-authentication, tenant access, payments, discovery metadata, or outbound
-service integration.
+`apps/edge-gateway` implements `GET /healthz` and a harmless `GET /demo.json`
+example, plus an optional allowlisted Autopilot origin proxy when configured.
+`apps/x402-gateway` is a Monetization Gateway Path A health stub
+(`GET /healthz` only) that replaces the legacy
+`terrahash-x402-worker-production` Worker. Unknown paths are denied. Billable
+MG settle stays founder-gated. See [`docs/x402-gateway.md`](docs/x402-gateway.md).
 
 ## Local quickstart
 

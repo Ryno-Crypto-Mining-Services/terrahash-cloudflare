@@ -1,5 +1,5 @@
 ---
-applyTo: "apps/edge-gateway/wrangler.json"
+applyTo: "apps/*/wrangler.json"
 ---
 
 Keep credentials out of source, arguments, logs, examples, and client-visible

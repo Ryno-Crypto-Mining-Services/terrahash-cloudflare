@@ -1,0 +1,12 @@
+{
+  "name": "@terrahash/x402-gateway",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node ../../scripts/wrangler.mjs dev --config wrangler.json",
+    "test": "vitest run --config vitest.config.ts",
+    "typecheck": "node ../../scripts/wrangler.mjs types --config wrangler.json && tsc -p tsconfig.json",
+    "build": "node ../../scripts/wrangler.mjs deploy --dry-run --config wrangler.json --env= --outdir /tmp/terrahash-x402-gateway-build",
+    "deploy": "node ../../scripts/wrangler.mjs deploy --config wrangler.json"
+  }
+}

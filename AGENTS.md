@@ -16,7 +16,8 @@ contracts.
 
 ## Layout
 
-- `apps/edge-gateway/`: only Worker application, public demo asset, and tests.
+- `apps/edge-gateway/`: Autopilot edge gateway Worker (health, demo asset, optional origin proxy).
+- `apps/x402-gateway/`: MG Path A x402 health stub Worker (replaces legacy `terrahash-x402-worker-production`).
 - `.agents/skills/`: canonical project skills; inspect `SKILL.md` before use.
 - `.github/`: Copilot instructions, prompts, and Actions workflows.
 - `docs/`: discovery, architecture, setup, and operational procedures.
@@ -27,9 +28,10 @@ contracts.
 
 - Local development, tests, and CI must not need Cloudflare credentials or an
   account. Do not deploy, provision, or change account/repository settings.
-- The Worker is default-deny outside its documented demo routes and the
+- Workers are default-deny outside documented routes. `edge-gateway` may use the
   optional Autopilot origin allowlist (`docs/origin-proxy.md`) and S6
-  allowlisted paid-path mode (`docs/monetization-gateway.md`). Do not widen
+  allowlisted paid-path mode (`docs/monetization-gateway.md`). `x402-gateway` is
+  a health stub only (`docs/x402-gateway.md`) — no origin proxy. Do not widen
   proxy paths, add permissive CORS, authentication bypass, client-trusted
   tenant assertions, or open URL forwarding without approved contracts and
   security review. Monetization Gateway owns 402 — do not build a facilitator.
