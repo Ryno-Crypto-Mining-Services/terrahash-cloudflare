@@ -4,14 +4,77 @@ This is a disabled-by-default procedure. Creating the workflow does not
 authorize a run, and the workflow fails closed until setup and approval
 requirements in `docs/github-setup.md` are complete.
 
+## What CI deploys
+
+| GitHub Environment | Wrangler `--env` | Worker script name                         |
+| ------------------ | ---------------- | ------------------------------------------ |
+| `production`       | `production`     | `terrahash-edge-gateway-public-staging`    |
+| `staging`          | `staging`        | still `setup-required-…` (not go-live yet) |
+
+Production targets the **existing** public edge Worker already bound to
+`api.rynocrypto.com`. Custom domain / routes stay Dashboard-managed; Wrangler
+does not declare `routes` for production.
+
+## Preserve Dashboard vars and secrets
+
+- Top-level `keep_vars: true` so Dashboard-only vars are not deleted on deploy.
+- Production wrangler vars **omit** `ORIGIN_BASE_URL` so an empty git value
+  cannot overwrite the live origin URL.
+- Runtime secrets (`ORIGIN_AUTH_SECRET`, `CF_ACCESS_CLIENT_ID`,
+  `CF_ACCESS_CLIENT_SECRET`) stay in Cloudflare Dashboard / BWS — never git.
+- Wrangler never deletes Worker secrets unless `wrangler secret delete` is run.
+
+## Triggers
+
+1. **Push to `main`** → deploys GitHub Environment `production` (public edge
+   Worker), still gated by `CLOUDFLARE_DEPLOYMENTS_ENABLED` and
+   `check-deployment-environment.mjs`.
+2. **`workflow_dispatch`** → choose `staging` or `production` manually.
+
+Both paths require the fail-closed gate: activation variable, protected default
+branch, environment required reviewers, and protected-branch deployment policy.
+
+## Operator steps (Elvis) — first production ship of #19 code
+
+Do **not** paste secret values into chat or git.
+
+1. Confirm GitHub Environment **`production`** secrets exist (names only):
+   - `CLOUDFLARE_API_TOKEN` (Workers deploy scope)
+   - `CLOUDFLARE_ACCOUNT_ID` (same account as the live Worker; wrangler also
+     reads this env var)
+2. Confirm Environment **variable** `CLOUDFLARE_WORKER_URL` is the approved
+   HTTPS smoke URL (for example `https://api.rynocrypto.com`).
+3. Confirm Environment protection: required reviewers + deployment restricted
+   to protected branches.
+4. Set repository variable `CLOUDFLARE_DEPLOYMENTS_ENABLED` to exactly `true`
+   (**Settings → Secrets and variables → Actions → Variables**). Leave it
+   unset/false until the above are verified — the workflow fails closed.
+5. Run the first deploy:
+   - **Actions → Deploy Cloudflare Worker → Run workflow**
+   - Branch: `main`
+   - Environment: `production`
+   - Approve the environment reviewer gate when prompted
+6. After success, later merges to `main` auto-run the same production path
+   (still reviewer-gated). Optional: keep using `workflow_dispatch` for
+   deliberate re-ships.
+7. Smoke: `GET https://api.rynocrypto.com/healthz` and confirm Dashboard
+   Production still shows the existing `ORIGIN_*` / `CF_ACCESS_*` bindings.
+
+If the activation variable or protection rules block the run, fix those GitHub
+settings and re-run `workflow_dispatch`; do not bypass the gate in workflow
+YAML.
+
+## Checklist (every deploy)
+
 1. Confirm a separately approved staging or production deployment and the
    target exact commit. Production and this template's staging deployment are
    limited to the verified default branch.
 2. Verify pre-created environment reviewers and protected-branch rules,
-   activation variable, environment secret, Worker name/account ID, and
-   configured `CLOUDFLARE_WORKER_URL`.
-3. Manually dispatch **Deploy Cloudflare Worker**, select the intended
-   environment, and allow its GitHub environment reviewer gate to operate.
+   activation variable, environment secrets (`CLOUDFLARE_API_TOKEN`,
+   `CLOUDFLARE_ACCOUNT_ID`), Worker name/account ID, and configured
+   `CLOUDFLARE_WORKER_URL`.
+3. Dispatch **Deploy Cloudflare Worker** (or push to `main` for production),
+   and allow its GitHub environment reviewer gate to operate.
 4. The workflow re-checks activation/protection and reruns the lockfile-based
    CI checks on the selected commit before passing the scoped token to Wrangler.
    It deploys only the configured Worker, then checks only its configured
@@ -22,5 +85,5 @@ requirements in `docs/github-setup.md` are complete.
 
 Do not manually enter arbitrary URLs or account identifiers. The URL is
 environment configuration, not a workflow input. No deployment has been run or
-tested; confirm current Wrangler CLI behavior and Cloudflare token scopes before
-enabling this template.
+tested by this documentation change; confirm current Wrangler CLI behavior and
+Cloudflare token scopes before enabling this template.

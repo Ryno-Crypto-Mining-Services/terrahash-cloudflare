@@ -4,6 +4,7 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-07",
   "workers_dev": false,
+  "keep_vars": true,
   "vars": {
     "ORIGIN_BASE_URL": "",
     "ORIGIN_PROXY_PATHS": "/v1/invocations",
@@ -52,15 +53,14 @@
       }
     },
     "production": {
-      "name": "setup-required-production-terrahash-edge-gateway",
-      "account_id": "REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID",
+      "name": "terrahash-edge-gateway-public-staging",
+      "account_id": "e6537b26b3f9444de8e670aa4442fd6e",
       "workers_dev": false,
       "vars": {
-        "ORIGIN_BASE_URL": "",
         "ORIGIN_PROXY_PATHS": "/v1/invocations",
         "EDGE_TENANT_ID": "local",
-        "EDGE_PRINCIPAL_ID": "local",
-        "MONETIZATION_GATEWAY_MODE": "stub"
+        "EDGE_PRINCIPAL_ID": "public-edge",
+        "MONETIZATION_GATEWAY_MODE": "allowlisted"
       },
       "assets": {
         "directory": "./public",

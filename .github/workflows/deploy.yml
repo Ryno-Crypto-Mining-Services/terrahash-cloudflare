@@ -10,13 +10,16 @@ on:
         options:
           - staging
           - production
+  push:
+    branches:
+      - main
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: deploy-${{ inputs.environment }}
+  group: deploy-${{ inputs.environment || 'production' }}
   cancel-in-progress: false
 
 jobs:
@@ -26,7 +29,7 @@ jobs:
     timeout-minutes: 10
     env:
       CLOUDFLARE_DEPLOYMENTS_ENABLED: ${{ vars.CLOUDFLARE_DEPLOYMENTS_ENABLED }}
-      DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+      DEPLOY_ENVIRONMENT: ${{ inputs.environment || 'production' }}
       GITHUB_TOKEN: ${{ github.token }}
     steps:
       - name: Check out selected commit
@@ -35,16 +38,17 @@ jobs:
         run: node scripts/check-deployment-environment.mjs
 
   deploy:
-    name: deploy ${{ inputs.environment }}
+    name: deploy ${{ inputs.environment || 'production' }}
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: ${{ inputs.environment }}
+    environment: ${{ inputs.environment || 'production' }}
     env:
       CLOUDFLARE_DEPLOYMENTS_ENABLED: ${{ vars.CLOUDFLARE_DEPLOYMENTS_ENABLED }}
-      DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+      DEPLOY_ENVIRONMENT: ${{ inputs.environment || 'production' }}
       GITHUB_TOKEN: ${{ github.token }}
       CLOUDFLARE_WORKER_URL: ${{ vars.CLOUDFLARE_WORKER_URL }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       REQUIRE_DEPLOYMENT_URL: "true"
       WRANGLER_SEND_METRICS: "false"
     steps:
@@ -77,6 +81,7 @@ jobs:
         run: npm run deploy -w @terrahash/edge-gateway -- --env "${DEPLOY_ENVIRONMENT}"
         env:
           CLOUDFLARE_API_TOKEN: ${{ env.CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Smoke check configured Worker URL
         run: node scripts/smoke-check.mjs
         env:

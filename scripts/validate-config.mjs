@@ -1,5 +1,8 @@
 import { readFile } from "node:fs/promises";
 
+const LIVE_PUBLIC_EDGE_WORKER = "terrahash-edge-gateway-public-staging";
+const EXPECTED_ACCOUNT_ID = "e6537b26b3f9444de8e670aa4442fd6e";
+
 const configPath = new URL(
   "../apps/edge-gateway/wrangler.json",
   import.meta.url,
@@ -30,8 +33,13 @@ if (config.routes || config.workers_dev !== false) {
     "Routes and workers.dev must remain disabled in the default config.",
   );
 }
+if (config.keep_vars !== true) {
+  throw new Error(
+    "keep_vars must be true so Dashboard-managed ORIGIN_* vars survive deploy.",
+  );
+}
 
-for (const environment of ["staging", "production", "public-staging"]) {
+for (const environment of ["staging", "public-staging"]) {
   const selected = config.env?.[environment];
   const accountPlaceholder =
     selected?.account_id === "REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID";
@@ -77,6 +85,44 @@ if (publicStaging.vars?.MONETIZATION_GATEWAY_MODE !== "allowlisted") {
 }
 if (publicStaging.workers_dev !== false) {
   throw new Error("public-staging must keep workers_dev=false.");
+}
+
+const production = config.env?.production;
+if (!production) {
+  throw new Error("production env is required for public edge deploy.");
+}
+if (production.name !== LIVE_PUBLIC_EDGE_WORKER) {
+  throw new Error(
+    `production must target live Worker ${LIVE_PUBLIC_EDGE_WORKER}.`,
+  );
+}
+if (production.account_id !== EXPECTED_ACCOUNT_ID) {
+  throw new Error(
+    "production must target the rynocrypto.com zone account already used by x402.",
+  );
+}
+if (production.workers_dev !== false) {
+  throw new Error("production must keep workers_dev=false.");
+}
+if (production.routes) {
+  throw new Error(
+    "production must not declare routes; api.rynocrypto.com stays Dashboard-managed.",
+  );
+}
+if (production.vars && "ORIGIN_BASE_URL" in production.vars) {
+  throw new Error(
+    "production must not ship ORIGIN_BASE_URL; Dashboard/BWS owns live origin config.",
+  );
+}
+if (production.vars?.EDGE_PRINCIPAL_ID !== "public-edge") {
+  throw new Error(
+    "production must advertise EDGE_PRINCIPAL_ID=public-edge for S7 policy.",
+  );
+}
+if (production.vars?.MONETIZATION_GATEWAY_MODE !== "allowlisted") {
+  throw new Error(
+    "production must default MONETIZATION_GATEWAY_MODE=allowlisted.",
+  );
 }
 
 const worker = await readFile(

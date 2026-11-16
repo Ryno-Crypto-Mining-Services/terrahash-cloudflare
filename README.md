@@ -63,8 +63,11 @@ configuration, examples, or logs.
 Deployment workflow definitions are present but fail closed until the
 repository variable `CLOUDFLARE_DEPLOYMENTS_ENABLED` is explicitly configured
 and staging/production environments are pre-created with reviewer and
-protected-branch gates. Merely referencing a GitHub environment does not
-configure those protections. No account or repository settings were changed.
+protected-branch gates. Push to `main` and `workflow_dispatch` both target
+production for the live public-edge Worker
+(`terrahash-edge-gateway-public-staging`) when the gate is open. Merely
+referencing a GitHub environment does not configure those protections. No
+account or repository settings were changed by this repository alone.
 See [GitHub setup](docs/github-setup.md) and the [deployment runbook](docs/runbooks/deployment.md).
 
 ## Copilot and vendored skills

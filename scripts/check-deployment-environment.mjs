@@ -1,9 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { assertEnvironmentProtection } from "./lib/deployment-environment.mjs";
 
+const LIVE_PUBLIC_EDGE_WORKER = "terrahash-edge-gateway-public-staging";
+const EXPECTED_ACCOUNT_ID = "e6537b26b3f9444de8e670aa4442fd6e";
+
 const {
   CLOUDFLARE_DEPLOYMENTS_ENABLED,
   CLOUDFLARE_WORKER_URL,
+  CLOUDFLARE_ACCOUNT_ID,
   DEPLOY_ENVIRONMENT,
   GITHUB_API_URL = "https://api.github.com",
   GITHUB_REF_NAME,
@@ -41,18 +45,56 @@ const config = JSON.parse(
   ),
 );
 const workerConfig = config.env?.[DEPLOY_ENVIRONMENT];
+const resolvedAccountId =
+  workerConfig?.account_id &&
+  workerConfig.account_id !== "REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID"
+    ? workerConfig.account_id
+    : CLOUDFLARE_ACCOUNT_ID;
 if (
-  !/^[a-f0-9]{32}$/i.test(workerConfig?.account_id ?? "") ||
+  !/^[a-f0-9]{32}$/i.test(resolvedAccountId ?? "") ||
   workerConfig?.name?.startsWith("setup-required-")
 ) {
   throw new Error(
     `The ${DEPLOY_ENVIRONMENT} Worker account/name placeholders must be replaced.`,
   );
 }
-const hasConfiguredEndpoint =
-  workerConfig?.workers_dev === true ||
+if (
+  DEPLOY_ENVIRONMENT === "production" &&
+  resolvedAccountId.toLowerCase() !== EXPECTED_ACCOUNT_ID
+) {
+  throw new Error(
+    "production must target the rynocrypto.com zone account (wrangler account_id or CLOUDFLARE_ACCOUNT_ID).",
+  );
+}
+if (
+  DEPLOY_ENVIRONMENT === "production" &&
+  workerConfig?.name !== LIVE_PUBLIC_EDGE_WORKER
+) {
+  throw new Error(`production must deploy Worker ${LIVE_PUBLIC_EDGE_WORKER}.`);
+}
+if (config.keep_vars !== true) {
+  throw new Error(
+    "keep_vars must be true so Dashboard ORIGIN_* / CF_ACCESS_* vars are not wiped on deploy.",
+  );
+}
+if (
+  DEPLOY_ENVIRONMENT === "production" &&
+  workerConfig?.vars &&
+  "ORIGIN_BASE_URL" in workerConfig.vars
+) {
+  throw new Error(
+    "production must not ship ORIGIN_BASE_URL in wrangler vars; Dashboard owns live origin config.",
+  );
+}
+const hasRoutes =
   (Array.isArray(workerConfig?.routes) && workerConfig.routes.length > 0) ||
   (typeof workerConfig?.routes === "string" && workerConfig.routes.length > 0);
+const dashboardManagedPublicEdge =
+  workerConfig?.name === LIVE_PUBLIC_EDGE_WORKER &&
+  workerConfig?.workers_dev === false &&
+  !hasRoutes;
+const hasConfiguredEndpoint =
+  workerConfig?.workers_dev === true || hasRoutes || dashboardManagedPublicEdge;
 if (!hasConfiguredEndpoint) {
   throw new Error(
     `The ${DEPLOY_ENVIRONMENT} Worker has no explicitly approved public endpoint.`,
