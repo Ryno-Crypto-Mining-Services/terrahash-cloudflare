@@ -1,7 +1,8 @@
 /**
- * GitHub Environments GET returns `prevent_self_review` on the
- * `required_reviewers` protection rule — not as a top-level environment field
- * (OpenAPI: Environment.protection_rules[] required_reviewers variant).
+ * Environment protection for deploy preflight.
+ *
+ * Free GitHub orgs cannot use Environment Required reviewers / prevent_self_review,
+ * so this gate does not require those rules.
  *
  * Branch policy accepts either:
  * - protected branches only (`protected_branches: true`), or
@@ -98,31 +99,6 @@ export function assertEnvironmentProtection(
   if (environment === null || typeof environment !== "object") {
     throw new Error(
       `The ${environmentName} environment response is malformed.`,
-    );
-  }
-
-  const rules = Array.isArray(environment.protection_rules)
-    ? environment.protection_rules
-    : [];
-  const reviewerRule = rules.find(
-    (rule) =>
-      rule &&
-      typeof rule === "object" &&
-      rule.type === "required_reviewers" &&
-      Array.isArray(rule.reviewers) &&
-      rule.reviewers.length > 0,
-  );
-  if (!reviewerRule) {
-    throw new Error(
-      `The ${environmentName} environment has no verifiable required-reviewer rule.`,
-    );
-  }
-
-  // Fail closed: missing or false both refuse deploy. Do not read a top-level
-  // environment.prevent_self_review — GET responses nest it on this rule.
-  if (reviewerRule.prevent_self_review !== true) {
-    throw new Error(
-      `The ${environmentName} environment must set prevent_self_review=true on its required_reviewers rule.`,
     );
   }
 

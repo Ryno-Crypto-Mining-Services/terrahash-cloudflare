@@ -161,5 +161,5 @@ const branchMode =
     ? `selected-branch allow list including default branch (${repository.default_branch})`
     : "protected-branches-only";
 console.log(
-  `Verified required reviewers, prevent_self_review, and ${branchMode} for ${DEPLOY_ENVIRONMENT}.`,
+  `Verified deployment branch policy (${branchMode}) for ${DEPLOY_ENVIRONMENT}.`,
 );

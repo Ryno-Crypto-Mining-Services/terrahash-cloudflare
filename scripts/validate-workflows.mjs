@@ -106,13 +106,11 @@ if (
   !environmentCheck.includes("!hasConfiguredEndpoint") ||
   !environmentCheck.includes("keep_vars") ||
   !environmentCheck.includes("terrahash-edge-gateway-public-staging") ||
-  !environmentProtection.includes('rule.type === "required_reviewers"') ||
-  !environmentProtection.includes(
-    "reviewerRule.prevent_self_review !== true",
-  ) ||
   !environmentProtection.includes("branchPolicy == null") ||
   !environmentProtection.includes("custom_branch_policies === true") ||
   !environmentProtection.includes("customPoliciesAllowDefaultBranch") ||
+  environmentProtection.includes('rule.type === "required_reviewers"') ||
+  environmentProtection.includes("reviewerRule.prevent_self_review") ||
   !environmentCheck.includes("deployment-branch-policies")
 ) {
   throw new Error(

@@ -32,10 +32,11 @@ does not declare `routes` for production.
 2. **`workflow_dispatch`** → choose `staging` or `production` manually.
 
 Both paths require the fail-closed gate: activation variable, deploy only from
-the verified default branch, environment required reviewers
-(`prevent_self_review`), and a restricted deployment branch policy — either
-protected-branches-only **or** Selected branches/tags whose allow list
+the verified default branch, and a restricted deployment branch policy —
+either protected-branches-only **or** Selected branches/tags whose allow list
 includes the repository default branch (`main`). "No restriction" is rejected.
+Environment Required reviewers / `prevent_self_review` are **not** required
+(unavailable on Free GitHub orgs).
 
 ## Operator steps (Elvis) — first production ship of #19 code
 
@@ -48,10 +49,10 @@ Do **not** paste secret values into chat or git.
      reads this env var)
 2. Confirm Environment **variable** `CLOUDFLARE_WORKER_URL` is the approved
    HTTPS smoke URL (for example `https://api.rynocrypto.com`).
-3. Confirm Environment protection: required reviewers (with prevent self-review)
-   - deployment branch policy restricted to protected branches **or** Selected
-     branches/tags that allow `main` (the default branch). Do not use
-     "No restriction".
+3. Confirm Environment deployment branch policy restricted to protected
+   branches **or** Selected branches/tags that allow `main` (the default
+   branch). Do not use "No restriction". Required reviewers are optional and
+   not checked by preflight on Free orgs.
 4. Set repository variable `CLOUDFLARE_DEPLOYMENTS_ENABLED` to exactly `true`
    (**Settings → Secrets and variables → Actions → Variables**). Leave it
    unset/false until the above are verified — the workflow fails closed.
@@ -59,10 +60,9 @@ Do **not** paste secret values into chat or git.
    - **Actions → Deploy Cloudflare Worker → Run workflow**
    - Branch: `main`
    - Environment: `production`
-   - Approve the environment reviewer gate when prompted
 6. After success, later merges to `main` auto-run the same production path
-   (still reviewer-gated). Optional: keep using `workflow_dispatch` for
-   deliberate re-ships.
+   (still gated by activation + branch policy). Optional: keep using
+   `workflow_dispatch` for deliberate re-ships.
 7. Smoke: `GET https://api.rynocrypto.com/healthz` and confirm Dashboard
    Production still shows the existing `ORIGIN_*` / `CF_ACCESS_*` bindings.
 
@@ -75,13 +75,11 @@ YAML.
 1. Confirm a separately approved staging or production deployment and the
    target exact commit. Production and this template's staging deployment are
    limited to the verified default branch.
-2. Verify pre-created environment reviewers and deployment branch policy
-   (protected branches or Selected branches including `main`), activation
-   variable, environment secrets (`CLOUDFLARE_API_TOKEN`,
-   `CLOUDFLARE_ACCOUNT_ID`), Worker name/account ID, and configured
-   `CLOUDFLARE_WORKER_URL`.
-3. Dispatch **Deploy Cloudflare Worker** (or push to `main` for production),
-   and allow its GitHub environment reviewer gate to operate.
+2. Verify pre-created deployment branch policy (protected branches or Selected
+   branches including `main`), activation variable, environment secrets
+   (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`), Worker name/account ID,
+   and configured `CLOUDFLARE_WORKER_URL`.
+3. Dispatch **Deploy Cloudflare Worker** (or push to `main` for production).
 4. The workflow re-checks activation/protection and reruns the lockfile-based
    CI checks on the selected commit before passing the scoped token to Wrangler.
    It deploys only the configured Worker, then checks only its configured

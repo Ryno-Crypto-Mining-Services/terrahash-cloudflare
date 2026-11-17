@@ -62,9 +62,10 @@ configuration, examples, or logs.
 
 Deployment workflow definitions are present but fail closed until the
 repository variable `CLOUDFLARE_DEPLOYMENTS_ENABLED` is explicitly configured
-and staging/production environments are pre-created with required reviewers
-and a restricted deployment branch policy (protected branches **or** Selected
-branches/tags that allow the default branch — not "No restriction"). Push to
+and staging/production environments are pre-created with a restricted
+deployment branch policy (protected branches **or** Selected branches/tags
+that allow the default branch — not "No restriction"). Environment Required
+reviewers are not required by preflight (unavailable on Free orgs). Push to
 `main` and `workflow_dispatch` both target production for the live public-edge
 Worker (`terrahash-edge-gateway-public-staging`) when the gate is open. Merely
 referencing a GitHub environment does not configure those protections. No
