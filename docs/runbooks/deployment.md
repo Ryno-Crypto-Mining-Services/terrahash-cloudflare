@@ -32,11 +32,12 @@ does not declare `routes` for production.
 2. **`workflow_dispatch`** → choose `staging` or `production` manually.
 
 Both paths require the fail-closed gate: activation variable, deploy only from
-the verified default branch, and a restricted deployment branch policy —
-either protected-branches-only **or** Selected branches/tags whose allow list
-includes the repository default branch (`main`). "No restriction" is rejected.
-Environment Required reviewers / `prevent_self_review` are **not** required
-(unavailable on Free GitHub orgs).
+`GITHUB_REF=refs/heads/<default>` (not a same-named tag), and a restricted
+deployment branch policy — either protected-branches-only **or** Selected
+branches with exactly one branch allow entry equal to the default branch
+(`main`; no wildcards or tags). "No restriction" is rejected. Environment
+Required reviewers / `prevent_self_review` are **not** required (unavailable
+on Free GitHub orgs).
 
 ## Operator steps (Elvis) — first production ship of #19 code
 
@@ -50,9 +51,9 @@ Do **not** paste secret values into chat or git.
 2. Confirm Environment **variable** `CLOUDFLARE_WORKER_URL` is the approved
    HTTPS smoke URL (for example `https://api.rynocrypto.com`).
 3. Confirm Environment deployment branch policy restricted to protected
-   branches **or** Selected branches/tags that allow `main` (the default
-   branch). Do not use "No restriction". Required reviewers are optional and
-   not checked by preflight on Free orgs.
+   branches **or** Selected branches with exactly one entry: branch `main`.
+   Do not add wildcards, tags, or extra branches. Do not use "No restriction".
+   Required reviewers are optional and not checked by preflight on Free orgs.
 4. Set repository variable `CLOUDFLARE_DEPLOYMENTS_ENABLED` to exactly `true`
    (**Settings → Secrets and variables → Actions → Variables**). Leave it
    unset/false until the above are verified — the workflow fails closed.

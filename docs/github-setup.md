@@ -48,10 +48,11 @@ verify:
   preflight (unavailable on Free GitHub orgs). Optional if the plan supports
   them; they are not checked by the deploy gate.
 - Environment deployment branch policy restricted — either protected branches
-  only, or Selected branches/tags whose allow list includes the repository
-  default branch (`main`). "No restriction" / empty allow-all is not accepted.
-  Org Free plans that cannot enforce classic branch protection ("Not enforced")
-  should use Selected branches/tags → `main` instead.
+  only, or Selected branches with **exactly one** branch allow entry equal to
+  the repository default branch (`main`). No wildcards (`*`, `m*`), no tag
+  entries, no extra branches. "No restriction" / empty allow-all is not
+  accepted. Org Free plans that cannot enforce classic branch protection
+  ("Not enforced") should use Selected branches → `main` only.
 - Production should allow only the default branch via one of those restricted
   modes; this template also restricts staging to it.
 - Environment secrets for production deploy: `CLOUDFLARE_API_TOKEN` and
@@ -78,12 +79,14 @@ The workflow checks the repository activation variable
 `CLOUDFLARE_DEPLOYMENTS_ENABLED` is exactly `true`, and reads the GitHub
 environment to verify a restricted deployment branch policy before Cloudflare
 credentials are passed to Wrangler. Accepted branch policies:
-protected-branches-only, **or** `custom_branch_policies` with a non-empty
-Selected-branches allow list that includes the repository default branch
-(verified via the deployment-branch-policies API). Triggers are
-`workflow_dispatch` and **push to `main`** (production). Preflight does
-**not** require Environment Required reviewers or `prevent_self_review`
-(unavailable on Free orgs). Preflight refuses placeholder Worker names;
+protected-branches-only, **or** `custom_branch_policies` with exactly one
+Selected-branches entry `type=branch` named the default branch (verified via
+paginated deployment-branch-policies API; wildcards/tags/extra entries fail
+closed). Preflight also requires `GITHUB_REF=refs/heads/<default>` so a tag
+named `main` cannot pass. Triggers are `workflow_dispatch` and **push to
+`main`** (production). Preflight does **not** require Environment Required
+reviewers or `prevent_self_review` (unavailable on Free orgs). Preflight
+refuses placeholder Worker names;
 production is approved via the live public-edge script name with
 Dashboard-managed `api.rynocrypto.com` (no in-repo routes). Staging templates
 intentionally have no endpoint until reviewed. The API read uses the workflow

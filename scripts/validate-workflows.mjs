@@ -109,9 +109,15 @@ if (
   !environmentProtection.includes("branchPolicy == null") ||
   !environmentProtection.includes("custom_branch_policies === true") ||
   !environmentProtection.includes("customPoliciesAllowDefaultBranch") ||
+  !environmentProtection.includes("fetchAllDeploymentBranchPolicies") ||
+  !environmentProtection.includes("assertDeployRefIsDefaultBranch") ||
+  !environmentProtection.includes('policy.type !== "branch"') ||
+  !environmentCheck.includes("assertDeployRefIsDefaultBranch") ||
+  !environmentCheck.includes("fetchAllDeploymentBranchPolicies") ||
+  !environmentCheck.includes("GITHUB_REF") ||
   environmentProtection.includes('rule.type === "required_reviewers"') ||
   environmentProtection.includes("reviewerRule.prevent_self_review") ||
-  !environmentCheck.includes("deployment-branch-policies")
+  !environmentProtection.includes("deployment-branch-policies")
 ) {
   throw new Error(
     "CD must fail closed before Cloudflare credentials are used (no secrets-in-if).",

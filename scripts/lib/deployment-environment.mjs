@@ -6,14 +6,13 @@
  *
  * Branch policy accepts either:
  * - protected branches only (`protected_branches: true`), or
- * - Selected branches/tags with custom policies that allow the default branch
- *   (`custom_branch_policies: true` + non-empty allow list).
+ * - Selected branches with **exactly one** branch allow entry equal to the
+ *   repository default branch (no wildcards, no tag entries).
  * Null / unrestricted ("No restriction") is always rejected.
  */
 
 /**
- * GitHub deployment branch patterns use Ruby File.fnmatch semantics where
- * wildcards do not match `/` (see REST docs for deployment-branch-policies).
+ * Exact name match only — wildcards like `*` / `m*` must not widen production.
  *
  * @param {string} branchName
  * @param {string} pattern
@@ -26,28 +25,15 @@ export function matchesDeploymentBranchPattern(branchName, pattern) {
   if (branchName.length === 0 || pattern.length === 0) {
     return false;
   }
-
-  let regexSource = "^";
-  for (const char of pattern) {
-    if (char === "*") {
-      regexSource += "[^/]*";
-      continue;
-    }
-    if (char === "?") {
-      regexSource += "[^/]";
-      continue;
-    }
-    if (/[\\^$.|+()[\]{}]/.test(char)) {
-      regexSource += `\\${char}`;
-      continue;
-    }
-    regexSource += char;
-  }
-  regexSource += "$";
-  return new RegExp(regexSource).test(branchName);
+  return branchName === pattern;
 }
 
 /**
+ * Selected-branch allow lists must be exact and minimal.
+ *
+ * Requires exactly one `type: "branch"` entry whose name equals the default
+ * branch. Any tag entry, wildcard, extra branch, or empty list fails closed.
+ *
  * @param {unknown} policiesResponse
  * @param {string} defaultBranch
  * @returns {boolean}
@@ -68,19 +54,134 @@ export function customPoliciesAllowDefaultBranch(
   const policies = Array.isArray(policiesResponse.branch_policies)
     ? policiesResponse.branch_policies
     : [];
-  if (policies.length === 0) {
+  if (policies.length !== 1) {
     return false;
   }
 
-  return policies.some((policy) => {
-    if (policy === null || typeof policy !== "object") {
-      return false;
+  const policy = policies[0];
+  if (policy === null || typeof policy !== "object") {
+    return false;
+  }
+  if (policy.type !== "branch") {
+    return false;
+  }
+  if (typeof policy.name !== "string" || policy.name.length === 0) {
+    return false;
+  }
+  if (/[*?]/.test(policy.name)) {
+    return false;
+  }
+  return matchesDeploymentBranchPattern(defaultBranch, policy.name);
+}
+
+/**
+ * Fetch every deployment-branch-policy page (GitHub paginates; a truncated
+ * first page must not silently omit wildcards or tags).
+ *
+ * @param {(path: string) => Promise<unknown>} get
+ * @param {string} environmentPath e.g. `/repos/o/r/environments/production`
+ * @param {{ perPage?: number, maxPages?: number }} [options]
+ * @returns {Promise<{ total_count: number, branch_policies: unknown[] }>}
+ */
+export async function fetchAllDeploymentBranchPolicies(
+  get,
+  environmentPath,
+  options = {},
+) {
+  const perPage =
+    typeof options.perPage === "number" && options.perPage > 0
+      ? options.perPage
+      : 100;
+  const maxPages =
+    typeof options.maxPages === "number" && options.maxPages > 0
+      ? options.maxPages
+      : 50;
+  /** @type {unknown[]} */
+  const all = [];
+  let page = 1;
+  let reportedTotal = null;
+
+  while (page <= maxPages) {
+    const response = await get(
+      `${environmentPath}/deployment-branch-policies?per_page=${perPage}&page=${page}`,
+    );
+    if (response === null || typeof response !== "object") {
+      throw new Error("deployment-branch-policies response is malformed.");
     }
-    if (policy.type !== undefined && policy.type !== "branch") {
-      return false;
+    const batch = Array.isArray(response.branch_policies)
+      ? response.branch_policies
+      : [];
+    if (typeof response.total_count === "number") {
+      reportedTotal = response.total_count;
     }
-    return matchesDeploymentBranchPattern(defaultBranch, policy.name);
-  });
+    all.push(...batch);
+    if (batch.length === 0) {
+      break;
+    }
+    if (reportedTotal !== null && all.length >= reportedTotal) {
+      break;
+    }
+    if (batch.length < perPage) {
+      break;
+    }
+    page += 1;
+  }
+
+  if (page > maxPages) {
+    throw new Error(
+      "deployment-branch-policies pagination exceeded the fail-closed page limit.",
+    );
+  }
+  if (reportedTotal !== null && all.length < reportedTotal) {
+    throw new Error(
+      "deployment-branch-policies pagination ended before total_count was reached.",
+    );
+  }
+
+  return { total_count: all.length, branch_policies: all };
+}
+
+/**
+ * Deploy must run from the default branch head ref, not a same-named tag.
+ *
+ * @param {{
+ *   defaultBranch: string,
+ *   githubRef?: string,
+ *   githubRefName?: string,
+ *   githubRefType?: string,
+ * }} input
+ */
+export function assertDeployRefIsDefaultBranch(input) {
+  const defaultBranch = input.defaultBranch;
+  if (typeof defaultBranch !== "string" || defaultBranch.length === 0) {
+    throw new Error("Repository default branch is unavailable.");
+  }
+  const expectedRef = `refs/heads/${defaultBranch}`;
+  const githubRef = input.githubRef;
+  const githubRefType = input.githubRefType;
+
+  if (typeof githubRef === "string" && githubRef.length > 0) {
+    if (githubRef !== expectedRef) {
+      throw new Error(
+        `Deployments are restricted to ${expectedRef} (got ${githubRef}).`,
+      );
+    }
+    if (
+      typeof githubRefType === "string" &&
+      githubRefType.length > 0 &&
+      githubRefType !== "branch"
+    ) {
+      throw new Error(
+        `Deployments require GITHUB_REF_TYPE=branch (got ${githubRefType}).`,
+      );
+    }
+    return;
+  }
+
+  // Fail closed if the full ref is missing — REF_NAME alone confuses tags.
+  throw new Error(
+    "GITHUB_REF is required so tag refs cannot impersonate the default branch name.",
+  );
 }
 
 /**
@@ -138,7 +239,7 @@ export function assertEnvironmentProtection(
       )
     ) {
       throw new Error(
-        `The ${environmentName} environment selected-branch allow list must include the default branch (${defaultBranch}).`,
+        `The ${environmentName} environment selected-branch allow list must contain exactly one branch entry equal to the default branch (${defaultBranch}), with no wildcards or tags.`,
       );
     }
     return;

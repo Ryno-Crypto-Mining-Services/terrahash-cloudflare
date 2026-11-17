@@ -1,5 +1,9 @@
 import { readFile } from "node:fs/promises";
-import { assertEnvironmentProtection } from "./lib/deployment-environment.mjs";
+import {
+  assertDeployRefIsDefaultBranch,
+  assertEnvironmentProtection,
+  fetchAllDeploymentBranchPolicies,
+} from "./lib/deployment-environment.mjs";
 
 const LIVE_PUBLIC_EDGE_WORKER = "terrahash-edge-gateway-public-staging";
 const EXPECTED_ACCOUNT_ID = "e6537b26b3f9444de8e670aa4442fd6e";
@@ -10,7 +14,9 @@ const {
   CLOUDFLARE_ACCOUNT_ID,
   DEPLOY_ENVIRONMENT,
   GITHUB_API_URL = "https://api.github.com",
+  GITHUB_REF,
   GITHUB_REF_NAME,
+  GITHUB_REF_TYPE,
   GITHUB_REPOSITORY,
   GITHUB_TOKEN,
   REQUIRE_DEPLOYMENT_URL,
@@ -21,12 +27,7 @@ if (CLOUDFLARE_DEPLOYMENTS_ENABLED !== "true") {
     "Cloudflare deployments are disabled; the repository activation variable is not true.",
   );
 }
-if (
-  !GITHUB_TOKEN ||
-  !GITHUB_REPOSITORY ||
-  !DEPLOY_ENVIRONMENT ||
-  !GITHUB_REF_NAME
-) {
+if (!GITHUB_TOKEN || !GITHUB_REPOSITORY || !DEPLOY_ENVIRONMENT || !GITHUB_REF) {
   throw new Error("Required GitHub deployment context is unavailable.");
 }
 if (!["staging", "production"].includes(DEPLOY_ENVIRONMENT)) {
@@ -136,9 +137,12 @@ async function get(path) {
 }
 
 const repository = await get(`/repos/${GITHUB_REPOSITORY}`);
-if (GITHUB_REF_NAME !== repository.default_branch) {
-  throw new Error("Deployments are restricted to the verified default branch.");
-}
+assertDeployRefIsDefaultBranch({
+  defaultBranch: repository.default_branch,
+  githubRef: GITHUB_REF,
+  githubRefName: GITHUB_REF_NAME,
+  githubRefType: GITHUB_REF_TYPE,
+});
 
 const environmentPath = `/repos/${GITHUB_REPOSITORY}/environments/${encodeURIComponent(DEPLOY_ENVIRONMENT)}`;
 const environment = await get(environmentPath);
@@ -149,9 +153,8 @@ if (
   environment?.deployment_branch_policy?.protected_branches === false &&
   environment?.deployment_branch_policy?.custom_branch_policies === true
 ) {
-  protectionOptions.customBranchPolicies = await get(
-    `${environmentPath}/deployment-branch-policies`,
-  );
+  protectionOptions.customBranchPolicies =
+    await fetchAllDeploymentBranchPolicies(get, environmentPath);
 }
 
 assertEnvironmentProtection(environment, DEPLOY_ENVIRONMENT, protectionOptions);
