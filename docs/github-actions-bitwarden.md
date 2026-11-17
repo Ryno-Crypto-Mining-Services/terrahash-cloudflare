@@ -24,12 +24,18 @@ Deploy credentials live in BWS project **terrahash-prod**
 | -------------------------- | -------------------------------------- | ---------------------- | ------------------------------ |
 | `GHA_CLOUDFLARE_API_TOKEN` | `5f7f8ace-6c05-477e-b631-b502013e1d02` | `CLOUDFLARE_API_TOKEN` | `.github/workflows/deploy.yml` |
 
-## Migration
+## Migration / deploy.yml
 
-`deploy.yml` still accepts the legacy GitHub **environment** secret
-`CLOUDFLARE_API_TOKEN` when `HCP_BWS_ACCESS_TOKEN` is unset or the BWS inject
-is empty. After Elvis sets the real Workers-scoped token in BWS and confirms
-deploys, remove the environment secret.
+`deploy.yml` uses the GitHub **Environment** secret `CLOUDFLARE_API_TOKEN`
+directly. Do **not** gate steps with `if: ${{ secrets.* }}` — GitHub rejects
+that as a workflow-file error and runs **zero jobs** (seen on
+[run 43995712988](https://github.com/Ryno-Crypto-Mining-Services/terrahash-cloudflare/actions/runs/43995712988)
+after #20).
+
+Optional BWS injection for deploy can return later **without** secrets-in-`if`
+(for example map presence into a non-secret env in a prior step, or always run
+`sm-action` only from `verify-bitwarden-secrets.yml`). Until then, prefer the
+environment secret path Elvis already configured.
 
 ## Action pin
 
