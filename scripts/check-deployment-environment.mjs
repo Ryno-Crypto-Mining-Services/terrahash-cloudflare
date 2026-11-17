@@ -4,6 +4,7 @@ import {
   assertEnvironmentProtection,
   fetchAllDeploymentBranchPolicies,
 } from "./lib/deployment-environment.mjs";
+import { APPROVED_SMOKE_HOSTNAME } from "./lib/smoke-check.mjs";
 
 const LIVE_PUBLIC_EDGE_WORKER = "terrahash-edge-gateway-public-staging";
 const EXPECTED_ACCOUNT_ID = "e6537b26b3f9444de8e670aa4442fd6e";
@@ -111,9 +112,12 @@ if (REQUIRE_DEPLOYMENT_URL === "true") {
   if (
     workerUrl.protocol !== "https:" ||
     workerUrl.username ||
-    workerUrl.password
+    workerUrl.password ||
+    workerUrl.hostname !== APPROVED_SMOKE_HOSTNAME
   ) {
-    throw new Error("CLOUDFLARE_WORKER_URL must be an approved HTTPS URL.");
+    throw new Error(
+      `CLOUDFLARE_WORKER_URL must be https://${APPROVED_SMOKE_HOSTNAME}.`,
+    );
   }
 }
 

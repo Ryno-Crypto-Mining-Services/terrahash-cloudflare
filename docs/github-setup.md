@@ -65,7 +65,8 @@ verify:
   [github-actions-bitwarden.md](github-actions-bitwarden.md) and verified by
   `verify-bitwarden-secrets.yml`. Do not reintroduce `if: ${{ secrets.* }}` on
   deploy steps — that invalidates the workflow file.
-- Environment variable `CLOUDFLARE_WORKER_URL`, an approved HTTPS Worker URL
+- Environment variable `CLOUDFLARE_WORKER_URL` exactly
+  `https://api.rynocrypto.com` (smoke/preflight hostname pin)
   used only for the post-deploy health smoke check.
 - Production Wrangler env is already aligned to live Worker
   `terrahash-edge-gateway-public-staging` (account id matches the x402 Worker).
@@ -117,6 +118,8 @@ Do not activate CD until Elvis/maintainers explicitly approve each item:
 
 Required variable: `CLOUDFLARE_DEPLOYMENTS_ENABLED` (repository variable).
 Required environment secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
+When Access/WAF blocks Actions smoke: also `CF_ACCESS_CLIENT_ID` and
+`CF_ACCESS_CLIENT_SECRET` (Access service token; both or neither).
 Required environment variable: `CLOUDFLARE_WORKER_URL`. Optional BWS verification
 uses repository/org secret `HCP_BWS_ACCESS_TOKEN` (see
 [github-actions-bitwarden.md](github-actions-bitwarden.md)). No value is

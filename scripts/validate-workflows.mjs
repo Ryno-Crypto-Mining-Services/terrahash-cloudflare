@@ -94,12 +94,23 @@ if (
     "CD must stay fail-closed: workflow_dispatch + main push, disabled by default, protection-checked.",
   );
 }
+const smokeStep = deployJob?.steps?.find((step) =>
+  step.run?.includes("smoke-check.mjs"),
+);
 if (
   (deploy.source.match(/secrets\.CLOUDFLARE_API_TOKEN/g) ?? []).length !== 1 ||
   /if:\s*\$\{\{\s*secrets\./.test(deploy.source) ||
   deploy.source.includes("secrets.HCP_BWS_ACCESS_TOKEN") ||
   deploy.source.includes("bitwarden/sm-action@") ||
   deploy.source.includes("env.CLOUDFLARE_API_TOKEN ||") ||
+  !smokeStep?.env?.CF_ACCESS_CLIENT_ID ||
+  !smokeStep?.env?.CF_ACCESS_CLIENT_SECRET ||
+  !String(smokeStep.env.CF_ACCESS_CLIENT_ID).includes(
+    "secrets.CF_ACCESS_CLIENT_ID",
+  ) ||
+  !String(smokeStep.env.CF_ACCESS_CLIENT_SECRET).includes(
+    "secrets.CF_ACCESS_CLIENT_SECRET",
+  ) ||
   !environmentCheck.includes('CLOUDFLARE_DEPLOYMENTS_ENABLED !== "true"') ||
   !environmentCheck.includes("repository.default_branch") ||
   !environmentCheck.includes("assertEnvironmentProtection") ||
