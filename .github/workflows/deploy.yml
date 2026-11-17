@@ -75,10 +75,15 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # When Access/WAF blocks Actions, set Environment secrets
+      # CF_ACCESS_CLIENT_ID + CF_ACCESS_CLIENT_SECRET (service token). Unset =
+      # unauthenticated smoke (local / Access-off). Do not gate on secrets.* in if.
       - name: Smoke check configured Worker URL
         run: node scripts/smoke-check.mjs
         env:
           CLOUDFLARE_WORKER_URL: ${{ vars.CLOUDFLARE_WORKER_URL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
       - name: Record deployment result
         if: always()
         run: |

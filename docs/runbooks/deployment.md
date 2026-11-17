@@ -48,12 +48,22 @@ Do **not** paste secret values into chat or git.
      `deploy.yml` — not gated behind BWS `if: secrets.*`)
    - `CLOUDFLARE_ACCOUNT_ID` (same account as the live Worker; wrangler also
      reads this env var)
-2. Confirm Environment **variable** `CLOUDFLARE_WORKER_URL` is the approved
-   HTTPS smoke URL (for example `https://api.rynocrypto.com`).
+   - `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` (Access **service
+     token** for CI smoke when Access/WAF returns 403 to Actions; both or
+     neither — `smoke-check.mjs` sends `CF-Access-Client-Id` /
+     `CF-Access-Client-Secret` only when both are set). Prefer scoping that
+     service token’s Access policy to **`/healthz` only** (not the whole
+     hostname).
+2. Confirm Environment **variable** `CLOUDFLARE_WORKER_URL` is exactly
+   `https://api.rynocrypto.com` (hostname pinned in smoke + preflight; no
+   other hosts).
 3. Confirm Environment deployment branch policy restricted to protected
    branches **or** Selected branches with exactly one entry: branch `main`.
    Do not add wildcards, tags, or extra branches. Do not use "No restriction".
-   Required reviewers are optional and not checked by preflight on Free orgs.
+   "Protected branches only" with **zero** classic branch-protection rules
+   fails the preflight gate — use Selected → exact `main` instead when
+   classic protection is unavailable. Required reviewers are optional and
+   not checked by preflight on Free orgs.
 4. Set repository variable `CLOUDFLARE_DEPLOYMENTS_ENABLED` to exactly `true`
    (**Settings → Secrets and variables → Actions → Variables**). Leave it
    unset/false until the above are verified — the workflow fails closed.
@@ -78,13 +88,18 @@ YAML.
    limited to the verified default branch.
 2. Verify pre-created deployment branch policy (protected branches or Selected
    branches including `main`), activation variable, environment secrets
-   (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`), Worker name/account ID,
-   and configured `CLOUDFLARE_WORKER_URL`.
+   (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and Access service-token
+   `CF_ACCESS_*` when smoke needs them), Worker name/account ID, and
+   configured `CLOUDFLARE_WORKER_URL`.
 3. Dispatch **Deploy Cloudflare Worker** (or push to `main` for production).
 4. The workflow re-checks activation/protection and reruns the lockfile-based
    CI checks on the selected commit before passing the scoped token to Wrangler.
    It deploys only the configured Worker, then checks only its configured
-   `/healthz` URL. It does not change DNS/WAF/Access/Tunnel or stateful services.
+   `/healthz` URL (with Access service-token headers when the Environment
+   secrets are set). It does not change DNS/WAF/Access/Tunnel or stateful
+   services. If smoke still returns 403, confirm Access has a **Service Auth**
+   policy that includes that service token for the app hostname (or `/healthz`);
+   Bypass alone is often not enough for GitHub Actions egress.
 5. Review the Actions summary and Cloudflare's deployment/version history.
    The workflow records commit, environment, and job result; this template does
    not reliably capture a Cloudflare version identifier. Failure is explicit.
