@@ -4,7 +4,7 @@ import {
   assertEnvironmentProtection,
   fetchAllDeploymentBranchPolicies,
 } from "./lib/deployment-environment.mjs";
-import { APPROVED_SMOKE_HOSTNAME } from "./lib/smoke-check.mjs";
+import { resolveSmokeHealthUrl } from "./lib/smoke-check.mjs";
 
 const LIVE_PUBLIC_EDGE_WORKER = "terrahash-edge-gateway-public-staging";
 const EXPECTED_ACCOUNT_ID = "e6537b26b3f9444de8e670aa4442fd6e";
@@ -103,22 +103,9 @@ if (!hasConfiguredEndpoint) {
   );
 }
 if (REQUIRE_DEPLOYMENT_URL === "true") {
-  if (!CLOUDFLARE_WORKER_URL) {
-    throw new Error(
-      "CLOUDFLARE_WORKER_URL is not configured for this environment.",
-    );
-  }
-  const workerUrl = new URL(CLOUDFLARE_WORKER_URL);
-  if (
-    workerUrl.protocol !== "https:" ||
-    workerUrl.username ||
-    workerUrl.password ||
-    workerUrl.hostname !== APPROVED_SMOKE_HOSTNAME
-  ) {
-    throw new Error(
-      `CLOUDFLARE_WORKER_URL must be https://${APPROVED_SMOKE_HOSTNAME}.`,
-    );
-  }
+  // Same fail-closed rules as smoke-check (origin-only, pinned host, no
+  // query/hash/path) so a bad CLOUDFLARE_WORKER_URL fails before wrangler.
+  resolveSmokeHealthUrl(CLOUDFLARE_WORKER_URL);
 }
 
 const headers = {
