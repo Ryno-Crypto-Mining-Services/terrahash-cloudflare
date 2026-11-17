@@ -12,9 +12,11 @@ settings. No repository settings were changed.
   require Dependency Review only after enabling and validating the workflow's
   repository variable; dismiss stale approvals and require appropriate reviews.
   CodeQL is limited to pushes on `main` and its schedule so it never executes
-  fork PR code with `security-events: write`. Determine actual check-run names
-  after workflows execute. These controls are recommendations, not confirmed
-  settings.
+  fork PR code with `security-events: write`. Analysis remains blocking; SARIF
+  upload is best-effort (`continue-on-error`) because private Free org repos
+  may lack GitHub Advanced Security / code scanning and otherwise fail upload
+  after a successful analyze. Determine actual check-run names after workflows
+  execute. These controls are recommendations, not confirmed settings.
 - Restrict Actions to approved actions where practical. The checked-in
   workflows use full-SHA action references. Keep fork pull requests
   unprivileged; CI uses `pull_request`, read-only content permissions, no
