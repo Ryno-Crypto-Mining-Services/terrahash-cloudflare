@@ -31,8 +31,11 @@ does not declare `routes` for production.
    `check-deployment-environment.mjs`.
 2. **`workflow_dispatch`** → choose `staging` or `production` manually.
 
-Both paths require the fail-closed gate: activation variable, protected default
-branch, environment required reviewers, and protected-branch deployment policy.
+Both paths require the fail-closed gate: activation variable, deploy only from
+the verified default branch, environment required reviewers
+(`prevent_self_review`), and a restricted deployment branch policy — either
+protected-branches-only **or** Selected branches/tags whose allow list
+includes the repository default branch (`main`). "No restriction" is rejected.
 
 ## Operator steps (Elvis) — first production ship of #19 code
 
@@ -45,8 +48,10 @@ Do **not** paste secret values into chat or git.
      reads this env var)
 2. Confirm Environment **variable** `CLOUDFLARE_WORKER_URL` is the approved
    HTTPS smoke URL (for example `https://api.rynocrypto.com`).
-3. Confirm Environment protection: required reviewers + deployment restricted
-   to protected branches.
+3. Confirm Environment protection: required reviewers (with prevent self-review)
+   - deployment branch policy restricted to protected branches **or** Selected
+     branches/tags that allow `main` (the default branch). Do not use
+     "No restriction".
 4. Set repository variable `CLOUDFLARE_DEPLOYMENTS_ENABLED` to exactly `true`
    (**Settings → Secrets and variables → Actions → Variables**). Leave it
    unset/false until the above are verified — the workflow fails closed.
@@ -70,8 +75,9 @@ YAML.
 1. Confirm a separately approved staging or production deployment and the
    target exact commit. Production and this template's staging deployment are
    limited to the verified default branch.
-2. Verify pre-created environment reviewers and protected-branch rules,
-   activation variable, environment secrets (`CLOUDFLARE_API_TOKEN`,
+2. Verify pre-created environment reviewers and deployment branch policy
+   (protected branches or Selected branches including `main`), activation
+   variable, environment secrets (`CLOUDFLARE_API_TOKEN`,
    `CLOUDFLARE_ACCOUNT_ID`), Worker name/account ID, and configured
    `CLOUDFLARE_WORKER_URL`.
 3. Dispatch **Deploy Cloudflare Worker** (or push to `main` for production),

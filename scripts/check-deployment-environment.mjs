@@ -142,8 +142,24 @@ if (GITHUB_REF_NAME !== repository.default_branch) {
 
 const environmentPath = `/repos/${GITHUB_REPOSITORY}/environments/${encodeURIComponent(DEPLOY_ENVIRONMENT)}`;
 const environment = await get(environmentPath);
-assertEnvironmentProtection(environment, DEPLOY_ENVIRONMENT);
 
+/** @type {{ defaultBranch: string, customBranchPolicies?: unknown }} */
+const protectionOptions = { defaultBranch: repository.default_branch };
+if (
+  environment?.deployment_branch_policy?.protected_branches === false &&
+  environment?.deployment_branch_policy?.custom_branch_policies === true
+) {
+  protectionOptions.customBranchPolicies = await get(
+    `${environmentPath}/deployment-branch-policies`,
+  );
+}
+
+assertEnvironmentProtection(environment, DEPLOY_ENVIRONMENT, protectionOptions);
+
+const branchMode =
+  environment?.deployment_branch_policy?.custom_branch_policies === true
+    ? `selected-branch allow list including default branch (${repository.default_branch})`
+    : "protected-branches-only";
 console.log(
-  `Verified required reviewers, prevent_self_review, and protected-branch restrictions for ${DEPLOY_ENVIRONMENT}.`,
+  `Verified required reviewers, prevent_self_review, and ${branchMode} for ${DEPLOY_ENVIRONMENT}.`,
 );

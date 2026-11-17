@@ -110,7 +110,10 @@ if (
   !environmentProtection.includes(
     "reviewerRule.prevent_self_review !== true",
   ) ||
-  !environmentProtection.includes("branchPolicy?.protected_branches !== true")
+  !environmentProtection.includes("branchPolicy == null") ||
+  !environmentProtection.includes("custom_branch_policies === true") ||
+  !environmentProtection.includes("customPoliciesAllowDefaultBranch") ||
+  !environmentCheck.includes("deployment-branch-policies")
 ) {
   throw new Error(
     "CD must fail closed before Cloudflare credentials are used (no secrets-in-if).",

@@ -46,9 +46,13 @@ verify:
 
 - Required reviewers on each environment; prevent self-review/bypass where the
   repository/plan offers it.
-- Environment deployment branch policy restricted to protected branches.
-- Production should allow only the protected default branch; this template also
-  restricts staging to it.
+- Environment deployment branch policy restricted — either protected branches
+  only, or Selected branches/tags whose allow list includes the repository
+  default branch (`main`). "No restriction" / empty allow-all is not accepted.
+  Org Free plans that cannot enforce classic branch protection ("Not enforced")
+  should use Selected branches/tags → `main` instead.
+- Production should allow only the default branch via one of those restricted
+  modes; this template also restricts staging to it.
 - Environment secrets for production deploy: `CLOUDFLARE_API_TOKEN` and
   `CLOUDFLARE_ACCOUNT_ID` (wrangler reads both from the job env). Use an
   account/Worker scoped token with only the permissions required to deploy
@@ -71,8 +75,11 @@ verify:
 
 The workflow checks the repository activation variable
 `CLOUDFLARE_DEPLOYMENTS_ENABLED` is exactly `true`, and reads the GitHub
-environment to verify required reviewers and protected-branch restrictions
-before Cloudflare credentials are passed to Wrangler. Triggers are
+environment to verify required reviewers and a restricted deployment branch
+policy before Cloudflare credentials are passed to Wrangler. Accepted branch
+policies: protected-branches-only, **or** `custom_branch_policies` with a
+non-empty Selected-branches allow list that includes the repository default
+branch (verified via the deployment-branch-policies API). Triggers are
 `workflow_dispatch` and **push to `main`** (production). Preflight requires
 `prevent_self_review === true` on the **`required_reviewers` protection rule**
 (GitHub nests it there on Environments GET — not as a top-level environment
@@ -83,9 +90,11 @@ Dashboard-managed `api.rynocrypto.com` (no in-repo routes). Staging templates
 intentionally have no endpoint until reviewed. The API read uses the workflow
 `GITHUB_TOKEN` with `actions: read`. Any unavailable/insufficient API
 permission fails closed. Recheck the currently documented API version and
-permissions before enabling. Preflight does **not** itself enforce `main`
-branch protection — Elvis must configure required PR reviews on `main`
-separately.
+permissions before enabling. Preflight does **not** itself enforce classic
+`main` branch protection — on org Free where that setting is "Not enforced",
+Selected branches/tags → `main` plus Required reviewers is the supported
+Environment gate; PR review rules on `main` remain a separate maintainer
+choice.
 
 ## Explicit activation checklist for Elvis
 
