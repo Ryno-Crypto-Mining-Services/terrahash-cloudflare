@@ -49,21 +49,18 @@ verify:
 - Environment deployment branch policy restricted to protected branches.
 - Production should allow only the protected default branch; this template also
   restricts staging to it.
-- Bitwarden Secrets Manager for deploy tokens (preferred): set repository/org
-  secret `HCP_BWS_ACCESS_TOKEN`, and put the Workers-scoped token in BWS as
-  `GHA_CLOUDFLARE_API_TOKEN` (see [github-actions-bitwarden.md](github-actions-bitwarden.md)).
-  Legacy environment-specific `CLOUDFLARE_API_TOKEN` remains a migration
-  fallback. Use an account/Worker scoped token with only the permissions
-  required to deploy this one Worker; do not use a global API key. Verify
-  exact scopes against current Cloudflare authorization documentation and the
-  intended deployment command.
+- Environment secrets for production deploy: `CLOUDFLARE_API_TOKEN` and
+  `CLOUDFLARE_ACCOUNT_ID` (wrangler reads both from the job env). Use an
+  account/Worker scoped token with only the permissions required to deploy
+  this one Worker; do not use a global API key. Verify exact scopes against
+  current Cloudflare authorization documentation and the intended deployment
+  command.
+- Optional Bitwarden Secrets Manager remains documented in
+  [github-actions-bitwarden.md](github-actions-bitwarden.md) and verified by
+  `verify-bitwarden-secrets.yml`. Do not reintroduce `if: ${{ secrets.* }}` on
+  deploy steps — that invalidates the workflow file.
 - Environment variable `CLOUDFLARE_WORKER_URL`, an approved HTTPS Worker URL
   used only for the post-deploy health smoke check.
-- Environment secrets for production deploy: `CLOUDFLARE_API_TOKEN` and
-  `CLOUDFLARE_ACCOUNT_ID` (wrangler reads `CLOUDFLARE_ACCOUNT_ID` from the job
-  env). Prefer BWS injection for the API token when
-  `HCP_BWS_ACCESS_TOKEN` is configured; the environment token remains the
-  migration fallback.
 - Production Wrangler env is already aligned to live Worker
   `terrahash-edge-gateway-public-staging` (account id matches the x402 Worker).
   Staging may still use `REPLACE_WITH_...` / `setup-required-...` until
@@ -109,12 +106,12 @@ Do not activate CD until Elvis/maintainers explicitly approve each item:
    after the preceding gates and rollback owner are approved.
 
 Required variable: `CLOUDFLARE_DEPLOYMENTS_ENABLED` (repository variable).
-Required for BWS path: repository/org secret `HCP_BWS_ACCESS_TOKEN` plus BWS
-secret `GHA_CLOUDFLARE_API_TOKEN`. Migration fallback environment secrets:
-`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`. Required environment variable:
-`CLOUDFLARE_WORKER_URL`. No value is included here. First production ship steps
-(including `workflow_dispatch`) are in
-[runbooks/deployment.md](runbooks/deployment.md).
+Required environment secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
+Required environment variable: `CLOUDFLARE_WORKER_URL`. Optional BWS verification
+uses repository/org secret `HCP_BWS_ACCESS_TOKEN` (see
+[github-actions-bitwarden.md](github-actions-bitwarden.md)). No value is
+included here. First production ship steps (including `workflow_dispatch`) are
+in [runbooks/deployment.md](runbooks/deployment.md).
 
 ## Copilot and operational controls
 

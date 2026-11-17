@@ -39,7 +39,8 @@ branch, environment required reviewers, and protected-branch deployment policy.
 Do **not** paste secret values into chat or git.
 
 1. Confirm GitHub Environment **`production`** secrets exist (names only):
-   - `CLOUDFLARE_API_TOKEN` (Workers deploy scope)
+   - `CLOUDFLARE_API_TOKEN` (Workers deploy scope; used directly by
+     `deploy.yml` — not gated behind BWS `if: secrets.*`)
    - `CLOUDFLARE_ACCOUNT_ID` (same account as the live Worker; wrangler also
      reads this env var)
 2. Confirm Environment **variable** `CLOUDFLARE_WORKER_URL` is the approved

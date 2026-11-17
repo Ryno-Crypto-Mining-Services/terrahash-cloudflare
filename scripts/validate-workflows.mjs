@@ -96,8 +96,10 @@ if (
 }
 if (
   (deploy.source.match(/secrets\.CLOUDFLARE_API_TOKEN/g) ?? []).length !== 1 ||
-  !deploy.source.includes("bitwarden/sm-action@") ||
-  !deploy.source.includes("secrets.HCP_BWS_ACCESS_TOKEN") ||
+  /if:\s*\$\{\{\s*secrets\./.test(deploy.source) ||
+  deploy.source.includes("secrets.HCP_BWS_ACCESS_TOKEN") ||
+  deploy.source.includes("bitwarden/sm-action@") ||
+  deploy.source.includes("env.CLOUDFLARE_API_TOKEN ||") ||
   !environmentCheck.includes('CLOUDFLARE_DEPLOYMENTS_ENABLED !== "true"') ||
   !environmentCheck.includes("repository.default_branch") ||
   !environmentCheck.includes("assertEnvironmentProtection") ||
@@ -111,7 +113,7 @@ if (
   !environmentProtection.includes("branchPolicy?.protected_branches !== true")
 ) {
   throw new Error(
-    "CD must fail closed before Cloudflare credentials are used.",
+    "CD must fail closed before Cloudflare credentials are used (no secrets-in-if).",
   );
 }
 
