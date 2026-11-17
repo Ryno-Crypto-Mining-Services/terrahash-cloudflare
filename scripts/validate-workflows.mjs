@@ -47,6 +47,8 @@ const stepNames = deployJob?.steps?.map((step) => step.name) ?? [];
 const tokenStep = deployJob?.steps?.find(
   (step) => step.env?.CLOUDFLARE_API_TOKEN !== undefined,
 );
+const deployTriggers = Object.keys(deploy?.value.on ?? {});
+const pushTrigger = deploy?.value.on?.push;
 const environmentCheck = await readFile(
   new URL("../scripts/check-deployment-environment.mjs", import.meta.url),
   "utf8",
@@ -57,12 +59,21 @@ const environmentProtection = await readFile(
 );
 if (
   !deploy ||
-  Object.keys(deploy.value.on ?? {}).some(
-    (event) => event !== "workflow_dispatch",
+  !deployTriggers.includes("workflow_dispatch") ||
+  !deployTriggers.includes("push") ||
+  deployTriggers.some(
+    (event) => event !== "workflow_dispatch" && event !== "push",
   ) ||
+  !Array.isArray(pushTrigger?.branches) ||
+  !pushTrigger.branches.includes("main") ||
   !deploy.source.includes("CLOUDFLARE_DEPLOYMENTS_ENABLED") ||
   !deploy.source.includes("check-deployment-environment.mjs") ||
   !deploy.source.includes("npm run deploy") ||
+  !deploy.source.includes("secrets.CLOUDFLARE_ACCOUNT_ID") ||
+  !(
+    deploy.source.includes("inputs.environment || 'production'") ||
+    deploy.source.includes('inputs.environment || "production"')
+  ) ||
   !preflightJob?.steps?.some((step) =>
     step.run?.includes("check-deployment-environment.mjs"),
   ) ||
@@ -70,7 +81,8 @@ if (
     (step) => step.env?.CLOUDFLARE_API_TOKEN !== undefined,
   ) ||
   !deployJob?.needs?.includes("preflight") ||
-  deployJob?.environment !== "${{ inputs.environment }}" ||
+  !String(deployJob?.environment ?? "").includes("inputs.environment") ||
+  !String(deployJob?.environment ?? "").includes("production") ||
   !tokenStep ||
   stepNames.indexOf("Validate the exact deployment commit") >=
     stepNames.indexOf(tokenStep.name) ||
@@ -79,7 +91,7 @@ if (
   deployJob.steps.some((step) => step["continue-on-error"] === true)
 ) {
   throw new Error(
-    "CD must be manual-only, disabled by default, and protection-checked.",
+    "CD must stay fail-closed: workflow_dispatch + main push, disabled by default, protection-checked.",
   );
 }
 if (
@@ -90,6 +102,8 @@ if (
   !environmentCheck.includes("repository.default_branch") ||
   !environmentCheck.includes("assertEnvironmentProtection") ||
   !environmentCheck.includes("!hasConfiguredEndpoint") ||
+  !environmentCheck.includes("keep_vars") ||
+  !environmentCheck.includes("terrahash-edge-gateway-public-staging") ||
   !environmentProtection.includes('rule.type === "required_reviewers"') ||
   !environmentProtection.includes(
     "reviewerRule.prevent_self_review !== true",

@@ -59,26 +59,36 @@ verify:
   intended deployment command.
 - Environment variable `CLOUDFLARE_WORKER_URL`, an approved HTTPS Worker URL
   used only for the post-deploy health smoke check.
-- Update that environment's Wrangler `account_id` and Worker `name` from their
-  `REPLACE_WITH_...` / `setup-required-...` placeholders in a reviewed commit.
-  Do not put credentials in Wrangler config.
+- Environment secrets for production deploy: `CLOUDFLARE_API_TOKEN` and
+  `CLOUDFLARE_ACCOUNT_ID` (wrangler reads `CLOUDFLARE_ACCOUNT_ID` from the job
+  env). Prefer BWS injection for the API token when
+  `HCP_BWS_ACCESS_TOKEN` is configured; the environment token remains the
+  migration fallback.
+- Production Wrangler env is already aligned to live Worker
+  `terrahash-edge-gateway-public-staging` (account id matches the x402 Worker).
+  Staging may still use `REPLACE_WITH_...` / `setup-required-...` until
+  separately configured. Do not put credentials in Wrangler config.
+- Runtime Worker secrets and live `ORIGIN_BASE_URL` stay in Cloudflare
+  Dashboard / BWS. Production omits `ORIGIN_BASE_URL` from wrangler vars and
+  sets top-level `keep_vars: true` so deploy does not wipe Dashboard bindings.
 
 The workflow checks the repository activation variable
 `CLOUDFLARE_DEPLOYMENTS_ENABLED` is exactly `true`, and reads the GitHub
 environment to verify required reviewers and protected-branch restrictions
-before Cloudflare credentials are passed to Wrangler. Preflight requires
+before Cloudflare credentials are passed to Wrangler. Triggers are
+`workflow_dispatch` and **push to `main`** (production). Preflight requires
 `prevent_self_review === true` on the **`required_reviewers` protection rule**
 (GitHub nests it there on Environments GET — not as a top-level environment
 field). Missing or `false` fails closed so the same account cannot merge to
-`main` and self-approve production. Its preflight also refuses to proceed
-until the selected Wrangler environment has an explicitly configured Worker
-endpoint (`workers_dev` or a route); the checked-in templates intentionally
-have none. Selecting and configuring such an endpoint is a separate reviewed
-decision. The API read uses the workflow `GITHUB_TOKEN` with `actions: read`.
-Any unavailable/insufficient API permission fails closed. Recheck the
-currently documented API version and permissions before enabling. Preflight
-does **not** itself enforce `main` branch protection — Elvis must configure
-required PR reviews on `main` separately.
+`main` and self-approve production. Preflight refuses placeholder Worker
+names; production is approved via the live public-edge script name with
+Dashboard-managed `api.rynocrypto.com` (no in-repo routes). Staging templates
+intentionally have no endpoint until reviewed. The API read uses the workflow
+`GITHUB_TOKEN` with `actions: read`. Any unavailable/insufficient API
+permission fails closed. Recheck the currently documented API version and
+permissions before enabling. Preflight does **not** itself enforce `main`
+branch protection — Elvis must configure required PR reviews on `main`
+separately.
 
 ## Explicit activation checklist for Elvis
 
@@ -100,9 +110,11 @@ Do not activate CD until Elvis/maintainers explicitly approve each item:
 
 Required variable: `CLOUDFLARE_DEPLOYMENTS_ENABLED` (repository variable).
 Required for BWS path: repository/org secret `HCP_BWS_ACCESS_TOKEN` plus BWS
-secret `GHA_CLOUDFLARE_API_TOKEN`. Migration fallback environment secret:
-`CLOUDFLARE_API_TOKEN`. Required environment variable: `CLOUDFLARE_WORKER_URL`.
-No value is included here.
+secret `GHA_CLOUDFLARE_API_TOKEN`. Migration fallback environment secrets:
+`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`. Required environment variable:
+`CLOUDFLARE_WORKER_URL`. No value is included here. First production ship steps
+(including `workflow_dispatch`) are in
+[runbooks/deployment.md](runbooks/deployment.md).
 
 ## Copilot and operational controls
 

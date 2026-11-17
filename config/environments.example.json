@@ -11,9 +11,10 @@
       "x402_worker": "terrahash-x402-gateway-staging"
     },
     "production": {
-      "setup_required": true,
-      "worker": "setup-required-production-terrahash-edge-gateway",
-      "x402_worker": "terrahash-x402-gateway-production"
+      "setup_required": false,
+      "worker": "terrahash-edge-gateway-public-staging",
+      "x402_worker": "terrahash-x402-gateway-production",
+      "notes": "GitHub Environment production deploys this live public-edge Worker; ORIGIN_* / CF_ACCESS_* stay Dashboard/BWS"
     }
   }
 }

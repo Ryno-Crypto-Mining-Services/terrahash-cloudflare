@@ -28,16 +28,16 @@ Canonical hostname lock: Project store
 
 ## `public-staging` fail-closed today
 
-| Knob                        | Committed value                                        | Until                                                             |
-| --------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------- |
-| Worker `name`               | `setup-required-public-staging-terrahash-edge-gateway` | Elvis-approved Worker name                                        |
-| `account_id`                | `REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID`                   | Elvis account ID                                                  |
-| Custom domain               | unset (intended: `api.rynocrypto.com`)                 | Elvis apply / deploy authorization                                |
-| `ORIGIN_BASE_URL`           | `""`                                                   | Tunnel origin verified → then `https://origin.api.rynocrypto.com` |
-| `workers_dev`               | `false`                                                | Always stay false for public-staging                              |
-| `EDGE_PRINCIPAL_ID`         | `public-edge`                                          | S7 / Wave 0                                                       |
-| `MONETIZATION_GATEWAY_MODE` | `allowlisted`                                          | S7 / Path A                                                       |
-| `ORIGIN_PROXY_PATHS`        | `/v1/invocations`                                      | Never widen                                                       |
+| Knob                        | Committed value                                                                                                                | Until                                                             |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| Worker `name`               | Live: `terrahash-edge-gateway-public-staging` (CI `production`); sketch env `public-staging` may still show `setup-required-…` | Elvis-approved live script name                                   |
+| `account_id`                | Live production uses the rynocrypto.com zone account; sketch envs may still show `REPLACE_WITH_…`                              | Elvis account ID + `CLOUDFLARE_ACCOUNT_ID` env secret             |
+| Custom domain               | unset (intended: `api.rynocrypto.com`)                                                                                         | Elvis apply / deploy authorization                                |
+| `ORIGIN_BASE_URL`           | `""`                                                                                                                           | Tunnel origin verified → then `https://origin.api.rynocrypto.com` |
+| `workers_dev`               | `false`                                                                                                                        | Always stay false for public-staging                              |
+| `EDGE_PRINCIPAL_ID`         | `public-edge`                                                                                                                  | S7 / Wave 0                                                       |
+| `MONETIZATION_GATEWAY_MODE` | `allowlisted`                                                                                                                  | S7 / Path A                                                       |
+| `ORIGIN_PROXY_PATHS`        | `/v1/invocations`                                                                                                              | Never widen                                                       |
 
 ## Q5 order
 

@@ -22,13 +22,17 @@ Client
 
 ## Safe-by-default (committed config)
 
-| Knob                        | Committed default | Meaning                                          |
-| --------------------------- | ----------------- | ------------------------------------------------ |
-| `workers_dev`               | `false`           | No accidental `*.workers.dev` public URL         |
-| `ORIGIN_BASE_URL`           | `""`              | Proxy off → invoke paths 404                     |
-| `MONETIZATION_GATEWAY_MODE` | `stub`            | Do not require PAYMENT-CONTEXT until allowlisted |
-| `ORIGIN_PROXY_PATHS`        | `/v1/invocations` | Never an open proxy                              |
-| `EDGE_PRINCIPAL_ID`         | `local`           | Loopback/S4 demos; set `public-edge` for S7      |
+| Knob                        | Committed default        | Meaning                                                                                        |
+| --------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------- |
+| `workers_dev`               | `false`                  | No accidental `*.workers.dev` public URL                                                       |
+| `ORIGIN_BASE_URL`           | `""` (local/sketch only) | Proxy off → invoke paths 404; **production omits this var** so Dashboard keeps the live origin |
+| `keep_vars`                 | `true`                   | Dashboard-only vars survive Wrangler deploy                                                    |
+| `MONETIZATION_GATEWAY_MODE` | `stub`                   | Do not require PAYMENT-CONTEXT until allowlisted                                               |
+| `ORIGIN_PROXY_PATHS`        | `/v1/invocations`        | Never an open proxy                                                                            |
+| `EDGE_PRINCIPAL_ID`         | `local`                  | Loopback/S4 demos; set `public-edge` for S7                                                    |
+
+CI `production` deploys script `terrahash-edge-gateway-public-staging` (see
+[`runbooks/deployment.md`](./runbooks/deployment.md)).
 
 Unauthenticated public traffic cannot reach Autopilot through this Worker
 unless secrets and origin URL are explicitly configured.
