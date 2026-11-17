@@ -51,6 +51,10 @@ const environmentCheck = await readFile(
   new URL("../scripts/check-deployment-environment.mjs", import.meta.url),
   "utf8",
 );
+const environmentProtection = await readFile(
+  new URL("../scripts/lib/deployment-environment.mjs", import.meta.url),
+  "utf8",
+);
 if (
   !deploy ||
   Object.keys(deploy.value.on ?? {}).some(
@@ -84,9 +88,13 @@ if (
   !deploy.source.includes("secrets.HCP_BWS_ACCESS_TOKEN") ||
   !environmentCheck.includes('CLOUDFLARE_DEPLOYMENTS_ENABLED !== "true"') ||
   !environmentCheck.includes("repository.default_branch") ||
-  !environmentCheck.includes('rule.type === "required_reviewers"') ||
-  !environmentCheck.includes("branchPolicy?.protected_branches !== true") ||
-  !environmentCheck.includes("!hasConfiguredEndpoint")
+  !environmentCheck.includes("assertEnvironmentProtection") ||
+  !environmentCheck.includes("!hasConfiguredEndpoint") ||
+  !environmentProtection.includes('rule.type === "required_reviewers"') ||
+  !environmentProtection.includes(
+    "reviewerRule.prevent_self_review !== true",
+  ) ||
+  !environmentProtection.includes("branchPolicy?.protected_branches !== true")
 ) {
   throw new Error(
     "CD must fail closed before Cloudflare credentials are used.",

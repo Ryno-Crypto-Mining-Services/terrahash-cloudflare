@@ -21,8 +21,10 @@ const AUTOPILOT_PREFIX = "x-autopilot-";
  *
  * Removes every `X-Autopilot-*` claim the client may have forged, plus common
  * identity forwarding headers. Caller re-attaches verified service headers.
- * `PAYMENT-CONTEXT` is preserved so Monetization Gateway (or test fixtures)
- * can pass a signed JWT; origin must still verify the signature (S2/S6).
+ * `PAYMENT-CONTEXT` is passed through for MG-minted JWTs; allowlisted mode
+ * requires JWT shape at the Worker, and Autopilot must still JWKS-verify
+ * when `AUTOPILOT_REQUIRE_PAYMENT_CONTEXT` is enabled (S2/S6). Non-empty
+ * alone is not payment proof.
  */
 export function stripUntrustedIdentityHeaders(source: Headers): Headers {
   const headers = new Headers();

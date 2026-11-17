@@ -10,6 +10,7 @@ import {
   OriginRequestBodyTooLargeError,
   accessServiceTokenHeaders,
   buildOriginRequest,
+  isPlausiblePaymentContextJwt,
   monetizationGatewayMode,
   originBaseUrl,
   parseProxyPaths,
@@ -224,6 +225,12 @@ describe("origin proxy helpers", () => {
     expect(requiresPaymentContext({})).toBe(false);
     expect(
       requiresPaymentContext({ MONETIZATION_GATEWAY_MODE: "allowlisted" }),
+    ).toBe(true);
+    expect(isPlausiblePaymentContextJwt("x")).toBe(false);
+    expect(isPlausiblePaymentContextJwt("gateway-signed.jwt")).toBe(false);
+    expect(isPlausiblePaymentContextJwt("a.b.c")).toBe(true);
+    expect(
+      isPlausiblePaymentContextJwt("eyJhbGciOiJFZERTQSJ9.payload.sig"),
     ).toBe(true);
   });
 

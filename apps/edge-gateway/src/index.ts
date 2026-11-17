@@ -1,6 +1,7 @@
 import { sanitizeUpstreamResponseHeaders } from "./headers";
 import {
   buildOriginRequest,
+  isPlausiblePaymentContextJwt,
   OriginRequestBodyTooLargeError,
   PAYMENT_CONTEXT_HEADER,
   requiresPaymentContext,
@@ -42,15 +43,15 @@ async function proxyAuthenticatedOrigin(
 ): Promise<Response> {
   if (requiresPaymentContext(env)) {
     const paymentContext = request.headers.get(PAYMENT_CONTEXT_HEADER)?.trim();
-    if (!paymentContext) {
-      // Defense-in-depth when MG mode is allowlisted: MG should already have
-      // verified payment before this Worker sees the request. Missing context
-      // means misconfiguration or a bypass — do not forward unpaid traffic.
+    // Defense-in-depth when MG mode is allowlisted: refuse missing or
+    // non-JWT-shaped client values. Signature verify remains MG / Autopilot
+    // JWKS — never treat non-empty alone as payment proof.
+    if (!paymentContext || !isPlausiblePaymentContextJwt(paymentContext)) {
       return response(
         JSON.stringify({
           error: "payment_context_required",
           detail:
-            "PAYMENT-CONTEXT is required when MONETIZATION_GATEWAY_MODE=allowlisted",
+            "PAYMENT-CONTEXT must be a compact JWT when MONETIZATION_GATEWAY_MODE=allowlisted",
         }),
         402,
         requestId,

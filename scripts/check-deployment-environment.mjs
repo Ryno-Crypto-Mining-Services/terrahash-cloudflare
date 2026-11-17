@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { assertEnvironmentProtection } from "./lib/deployment-environment.mjs";
 
 const {
   CLOUDFLARE_DEPLOYMENTS_ENABLED,
@@ -99,25 +100,8 @@ if (GITHUB_REF_NAME !== repository.default_branch) {
 
 const environmentPath = `/repos/${GITHUB_REPOSITORY}/environments/${encodeURIComponent(DEPLOY_ENVIRONMENT)}`;
 const environment = await get(environmentPath);
-const reviewerRule = environment.protection_rules?.find(
-  (rule) => rule.type === "required_reviewers" && rule.reviewers?.length > 0,
-);
-if (!reviewerRule) {
-  throw new Error(
-    `The ${DEPLOY_ENVIRONMENT} environment has no verifiable required-reviewer rule.`,
-  );
-}
-
-const branchPolicy = environment.deployment_branch_policy;
-if (
-  branchPolicy?.protected_branches !== true ||
-  branchPolicy?.custom_branch_policies !== false
-) {
-  throw new Error(
-    `The ${DEPLOY_ENVIRONMENT} environment must be restricted to protected branches.`,
-  );
-}
+assertEnvironmentProtection(environment, DEPLOY_ENVIRONMENT);
 
 console.log(
-  `Verified required reviewers and protected-branch restrictions for ${DEPLOY_ENVIRONMENT}.`,
+  `Verified required reviewers, prevent_self_review, and protected-branch restrictions for ${DEPLOY_ENVIRONMENT}.`,
 );
