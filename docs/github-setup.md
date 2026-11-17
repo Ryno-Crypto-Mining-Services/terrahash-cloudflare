@@ -44,11 +44,17 @@ workflow to create them: a referenced missing environment may be created
 without protections. Before enabling the repository variable, configure and
 verify:
 
-- Required reviewers on each environment; prevent self-review/bypass where the
-  repository/plan offers it.
-- Environment deployment branch policy restricted to protected branches.
-- Production should allow only the protected default branch; this template also
-  restricts staging to it.
+- Environment Required reviewers / prevent self-review are **not** required by
+  preflight (unavailable on Free GitHub orgs). Optional if the plan supports
+  them; they are not checked by the deploy gate.
+- Environment deployment branch policy restricted — either protected branches
+  only, or Selected branches with **exactly one** branch allow entry equal to
+  the repository default branch (`main`). No wildcards (`*`, `m*`), no tag
+  entries, no extra branches. "No restriction" / empty allow-all is not
+  accepted. Org Free plans that cannot enforce classic branch protection
+  ("Not enforced") should use Selected branches → `main` only.
+- Production should allow only the default branch via one of those restricted
+  modes; this template also restricts staging to it.
 - Environment secrets for production deploy: `CLOUDFLARE_API_TOKEN` and
   `CLOUDFLARE_ACCOUNT_ID` (wrangler reads both from the job env). Use an
   account/Worker scoped token with only the permissions required to deploy
@@ -71,29 +77,33 @@ verify:
 
 The workflow checks the repository activation variable
 `CLOUDFLARE_DEPLOYMENTS_ENABLED` is exactly `true`, and reads the GitHub
-environment to verify required reviewers and protected-branch restrictions
-before Cloudflare credentials are passed to Wrangler. Triggers are
-`workflow_dispatch` and **push to `main`** (production). Preflight requires
-`prevent_self_review === true` on the **`required_reviewers` protection rule**
-(GitHub nests it there on Environments GET — not as a top-level environment
-field). Missing or `false` fails closed so the same account cannot merge to
-`main` and self-approve production. Preflight refuses placeholder Worker
-names; production is approved via the live public-edge script name with
+environment to verify a restricted deployment branch policy before Cloudflare
+credentials are passed to Wrangler. Accepted branch policies:
+protected-branches-only, **or** `custom_branch_policies` with exactly one
+Selected-branches entry `type=branch` named the default branch (verified via
+paginated deployment-branch-policies API; wildcards/tags/extra entries fail
+closed). Preflight also requires `GITHUB_REF=refs/heads/<default>` so a tag
+named `main` cannot pass. Triggers are `workflow_dispatch` and **push to
+`main`** (production). Preflight does **not** require Environment Required
+reviewers or `prevent_self_review` (unavailable on Free orgs). Preflight
+refuses placeholder Worker names;
+production is approved via the live public-edge script name with
 Dashboard-managed `api.rynocrypto.com` (no in-repo routes). Staging templates
 intentionally have no endpoint until reviewed. The API read uses the workflow
 `GITHUB_TOKEN` with `actions: read`. Any unavailable/insufficient API
 permission fails closed. Recheck the currently documented API version and
-permissions before enabling. Preflight does **not** itself enforce `main`
-branch protection — Elvis must configure required PR reviews on `main`
-separately.
+permissions before enabling. Preflight does **not** itself enforce classic
+`main` branch protection — on org Free where that setting is "Not enforced",
+Selected branches/tags → `main` is the supported Environment gate; PR review
+rules on `main` remain a separate maintainer choice.
 
 ## Explicit activation checklist for Elvis
 
 Do not activate CD until Elvis/maintainers explicitly approve each item:
 
-1. Verify the default branch and decide reviewers and branch rules.
-2. Confirm private-repository plan support for required reviewers, bypass
-   restrictions, and environment branch protections.
+1. Verify the default branch and decide branch rules.
+2. Confirm environment branch protections (Selected branches → default branch
+   when classic protected-branch Environment policy is unavailable).
 3. Pre-create both environments and independently verify their settings.
 4. Choose staging and production Worker names, account, and smoke-check URLs;
    review exact Worker-only token scopes and cost.
