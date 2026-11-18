@@ -1,18 +1,25 @@
 import { SELF } from "cloudflare:test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resetPaidAppCacheForTests } from "../src/cdp";
+import { PAID_PING_DESCRIPTION } from "../src/discovery";
 
 const CDP_SUPPORTED = {
   kinds: [
     {
       x402Version: 2,
       scheme: "exact",
-      network: "eip155:8453",
+      network: "eip155:84532",
     },
   ],
   extensions: [] as string[],
   signers: {} as Record<string, string[]>,
 };
+
+function decodePaymentRequired(header: string | null): Record<string, unknown> {
+  expect(header).toBeTruthy();
+  const json = atob(header as string);
+  return JSON.parse(json) as Record<string, unknown>;
+}
 
 describe("x402 gateway Worker (cdp armed, mocked facilitator supported)", () => {
   const originalFetch = globalThis.fetch;
@@ -45,14 +52,47 @@ describe("x402 gateway Worker (cdp armed, mocked facilitator supported)", () => 
     resetPaidAppCacheForTests();
   });
 
-  it("returns 402 (not 500) for unpaid paid-ping", async () => {
+  it("returns 402 (not 500) for unpaid paid-ping with bazaar metadata", async () => {
     const response = await SELF.fetch("https://worker.test/v1/paid/ping");
     expect(response.status).toBe(402);
     expect(response.headers.get("X-Request-ID")).toBeTruthy();
     expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
-    // Fail closed: unpaid must not receive settled paid content.
     const bodyText = await response.text();
     expect(bodyText).not.toMatch(/Payment verified and settled/i);
+
+    const paymentRequired =
+      response.headers.get("PAYMENT-REQUIRED") ||
+      response.headers.get("payment-required");
+    const decoded = decodePaymentRequired(paymentRequired);
+    expect(
+      decoded.x402Version === 2 || decoded.x402Version === "2",
+    ).toBeTruthy();
+    const extensions = decoded.extensions as
+      { bazaar?: { info?: unknown; schema?: unknown } } | undefined;
+    expect(extensions?.bazaar?.info).toBeTruthy();
+    expect(extensions?.bazaar?.schema).toBeTruthy();
+    const accepts = decoded.accepts as
+      Array<{ description?: string }> | undefined;
+    if (Array.isArray(accepts) && accepts[0]?.description) {
+      expect(accepts[0].description).toContain("TerraHash");
+    } else {
+      // Some middleware versions put description on the resource envelope.
+      expect(JSON.stringify(decoded)).toContain(
+        PAID_PING_DESCRIPTION.slice(0, 24),
+      );
+    }
+  });
+
+  it("keeps proposed product fail-closed without settle", async () => {
+    const response = await SELF.fetch(
+      "https://worker.test/v1/paid/insights/network-overview",
+    );
+    expect(response.status).toBe(503);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body.error).toBe("service_unavailable");
+    expect(body.resource).toBe("btc.network_overview");
+    expect(response.headers.get("PAYMENT-REQUIRED")).toBeNull();
+    expect(response.headers.get("payment-required")).toBeNull();
   });
 
   it("keeps health free without credential booleans", async () => {

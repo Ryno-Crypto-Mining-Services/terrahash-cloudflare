@@ -4,10 +4,10 @@
 
 Applications:
 
-| App                 | Role                                                                            |
-| ------------------- | ------------------------------------------------------------------------------- |
-| `apps/edge-gateway` | Autopilot edge gateway — Wrangler + Worker-first asset routing                  |
-| `apps/x402-gateway` | MG Path A x402 health stub — replaces legacy `terrahash-x402-worker-production` |
+| App                 | Role                                                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `apps/edge-gateway` | Autopilot edge gateway — Wrangler + Worker-first asset routing                                                   |
+| `apps/x402-gateway` | CDP Path B resource server (default-off) / MG Path A future — replaces legacy `terrahash-x402-worker-production` |
 
 ### edge-gateway
 
@@ -27,12 +27,13 @@ no network calls. CORS is not enabled. Static assets do not bypass the Worker:
 
 ### x402-gateway
 
-| Request                                                 | Behavior                                                                                         |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `GET /healthz`                                          | `200` with `status`, `service`, MG mode, settle mode, and Path B arming booleans (no secrets).   |
-| Other methods on `/healthz`                             | `405`, `Allow: GET`.                                                                             |
-| `GET /v1/paid/ping`                                     | Stub: `404`. CDP mode without secrets: `503`. CDP armed: x402 exact paywall via CDP facilitator. |
-| Every other path (incl. `/payments`, `/v1/invocations`) | Consistent `404`.                                                                                |
+| Request                                                 | Behavior                                                                                       |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `GET /healthz`                                          | `200` with `status`, `service`, MG mode, settle mode (no credential/arming booleans).          |
+| Other methods on `/healthz`                             | `405`, `Allow: GET`.                                                                           |
+| `GET /v1/paid/ping`                                     | Stub: `404`. CDP mode without secrets: `503`. CDP armed: x402 exact paywall + Bazaar metadata. |
+| `GET /v1/paid/insights/network-overview`                | Stub: `404`. CDP mode: `503` fail-closed (no settle registration until origin contract).       |
+| Every other path (incl. `/payments`, `/v1/invocations`) | Consistent `404`.                                                                              |
 
 No static assets, no origin proxy, no CORS, no homemade facilitator. CDP Path B
 settle is default-off; MG Path A remains founder-gated

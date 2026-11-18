@@ -33,6 +33,21 @@ if (config.vars?.X402_SETTLE_MODE !== "stub") {
     "x402 X402_SETTLE_MODE must default to stub (CDP Path B default-off).",
   );
 }
+if (config.vars?.X402_MAINNET_OPT_IN !== "false") {
+  throw new Error(
+    "x402 X402_MAINNET_OPT_IN must default to false until founder mainnet approval.",
+  );
+}
+if (config.vars?.X402_PRODUCT_ENABLED !== "false") {
+  throw new Error(
+    "x402 X402_PRODUCT_ENABLED must default to false (product fail-closed).",
+  );
+}
+if (config.vars?.X402_PRODUCT_DELIVERY_READY !== "false") {
+  throw new Error(
+    "x402 X402_PRODUCT_DELIVERY_READY must default to false until origin contract exists.",
+  );
+}
 if (config.vars?.SERVICE_NAME !== "x402-gateway") {
   throw new Error("x402 SERVICE_NAME must remain x402-gateway.");
 }
@@ -49,6 +64,7 @@ for (const secretName of [
   "CDP_API_KEY_SECRET",
   "CDP_FACILITATOR_ENDPOINT",
   "PAY_TO_ADDRESS",
+  "X402_PAY_TO",
 ]) {
   if (config.vars?.[secretName] !== undefined) {
     throw new Error(
@@ -89,13 +105,32 @@ for (const environment of ["staging", "production"]) {
       `x402 ${environment} must keep X402_SETTLE_MODE=stub until Elvis sets CDP secrets and arms Path B.`,
     );
   }
+  if (selected.vars?.X402_MAINNET_OPT_IN !== "false") {
+    throw new Error(
+      `x402 ${environment} must keep X402_MAINNET_OPT_IN=false until founder mainnet approval.`,
+    );
+  }
+  if (selected.vars?.X402_PRODUCT_ENABLED !== "false") {
+    throw new Error(
+      `x402 ${environment} must keep X402_PRODUCT_ENABLED=false.`,
+    );
+  }
+  if (selected.vars?.X402_PRODUCT_DELIVERY_READY !== "false") {
+    throw new Error(
+      `x402 ${environment} must keep X402_PRODUCT_DELIVERY_READY=false.`,
+    );
+  }
   if (selected.vars?.ORIGIN_BASE_URL !== undefined) {
     throw new Error(`x402 ${environment} must not set ORIGIN_BASE_URL.`);
   }
   for (const secretName of [
     "CDP_API_KEY",
     "CDP_API_SECRET",
+    "CDP_API_KEY_ID",
+    "CDP_API_KEY_SECRET",
+    "CDP_FACILITATOR_ENDPOINT",
     "PAY_TO_ADDRESS",
+    "X402_PAY_TO",
   ]) {
     if (selected.vars?.[secretName] !== undefined) {
       throw new Error(
@@ -154,7 +189,7 @@ for (const forbidden of universalForbidden) {
 
 // Binding names / CDP tokens belong only in Path B modules — not entry/health/response.
 const cdpOnlyFiles = new Set(["cdp.ts", "env.ts"]);
-for (const token of ["CDP_", "PAY_TO_ADDRESS"]) {
+for (const token of ["CDP_", "PAY_TO_ADDRESS", "X402_PAY_TO"]) {
   for (const [name, source] of sources) {
     if (cdpOnlyFiles.has(name)) {
       continue;
@@ -190,17 +225,27 @@ if (!sources.get("env.ts")?.includes("api.cdp.coinbase.com/platform/v2/x402")) {
 if (!sources.get("cdp.ts")?.includes("@coinbase/x402")) {
   throw new Error("x402 Path B must use @coinbase/x402 facilitator config.");
 }
+if (!sources.get("env.ts")?.includes("PAID_PING_ROUTE")) {
+  throw new Error(
+    "x402 Path B routes must define method-prefixed PAID_PING_ROUTE (GET /path).",
+  );
+}
 if (
-  !sources.get("env.ts")?.includes("PAID_PING_ROUTE") ||
-  !sources.get("cdp.ts")?.includes("PAID_PING_ROUTE")
+  !sources.get("discovery.ts")?.includes("declareDiscoveryExtension") ||
+  !sources.get("cdp.ts")?.includes("buildPaidPingRouteConfig")
 ) {
   throw new Error(
-    "x402 Path B routes must use method-prefixed PAID_PING_ROUTE (GET /path).",
+    "x402 Path B must declare Bazaar discovery metadata via discovery.ts.",
   );
 }
 if (!sources.get("cdp.ts")?.includes("initialize(")) {
   throw new Error(
     "x402 Path B must initialize the resource server once before serving.",
+  );
+}
+if (!sources.get("cdp.ts")?.includes("PAID_PRODUCT_PATH")) {
+  throw new Error(
+    "x402 Path B must fail-close the proposed product path without settlement.",
   );
 }
 

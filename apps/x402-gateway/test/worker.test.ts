@@ -46,6 +46,7 @@ describe("x402 gateway Worker (stub default)", () => {
     "/payments",
     "/v1/invocations",
     "/v1/paid/ping",
+    "/v1/paid/insights/network-overview",
     "/.well-known/agent-card.json",
     "/unknown",
   ])("denies unconfigured path %s in stub mode", async (path) => {

@@ -2,13 +2,21 @@ import { describe, expect, it } from "vitest";
 import {
   cdpCredentialsPresent,
   isAllowedFacilitatorEndpoint,
+  isAllowedPrice,
   isValidPayToAddress,
   PAID_PING_PATH,
   PAID_PING_ROUTE,
+  PAID_PRODUCT_PATH,
   pathBArmed,
   resolveCdpConfig,
   settleMode,
 } from "../src/env";
+
+const secrets = {
+  CDP_API_KEY: "key-id",
+  CDP_API_SECRET: "secret",
+  PAY_TO_ADDRESS: "0x0000000000000000000000000000000000000001",
+};
 
 describe("x402 env resolution", () => {
   it("defaults settle mode to stub", () => {
@@ -36,11 +44,18 @@ describe("x402 env resolution", () => {
       cdpCredentialsPresent({
         CDP_API_KEY: "key-id",
         CDP_API_SECRET: "secret",
+        X402_PAY_TO: "0x0000000000000000000000000000000000000001",
+      }),
+    ).toBe(true);
+    expect(
+      cdpCredentialsPresent({
+        CDP_API_KEY: "key-id",
+        CDP_API_SECRET: "secret",
       }),
     ).toBe(false);
   });
 
-  it("validates pay-to and facilitator endpoint", () => {
+  it("validates pay-to and facilitator endpoint edge cases", () => {
     expect(
       isValidPayToAddress("0x0000000000000000000000000000000000000001"),
     ).toBe(true);
@@ -51,29 +66,82 @@ describe("x402 env resolution", () => {
       ),
     ).toBe(true);
     expect(
+      isAllowedFacilitatorEndpoint(
+        "https://api.cdp.coinbase.com/platform/v2/x402/",
+      ),
+    ).toBe(true);
+    expect(
       isAllowedFacilitatorEndpoint("https://evil.example/platform/v2/x402"),
     ).toBe(false);
     expect(isAllowedFacilitatorEndpoint("https://x402.org/facilitator")).toBe(
       false,
     );
+    const withUserinfo = new URL(
+      "https://api.cdp.coinbase.com/platform/v2/x402",
+    );
+    withUserinfo.username = "user";
+    withUserinfo.password = "pass";
+    expect(isAllowedFacilitatorEndpoint(withUserinfo.toString())).toBe(false);
+    expect(
+      isAllowedFacilitatorEndpoint(
+        "https://api.cdp.coinbase.com/platform/v2/x402?x=1",
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedFacilitatorEndpoint(
+        "https://api.cdp.coinbase.com/platform/v2/x402#frag",
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedFacilitatorEndpoint(
+        "https://api.cdp.coinbase.com:8443/platform/v2/x402",
+      ),
+    ).toBe(false);
   });
 
-  it("defines method-prefixed @x402 route key", () => {
+  it("bounds USD price strings", () => {
+    expect(isAllowedPrice("$0.01")).toBe(true);
+    expect(isAllowedPrice("$5")).toBe(true);
+    expect(isAllowedPrice("$0.0001")).toBe(false);
+    expect(isAllowedPrice("$5.01")).toBe(false);
+    expect(isAllowedPrice("0.01")).toBe(false);
+    expect(isAllowedPrice("$abc")).toBe(false);
+  });
+
+  it("defines method-prefixed @x402 route keys", () => {
     expect(PAID_PING_ROUTE).toBe(`GET ${PAID_PING_PATH}`);
     expect(PAID_PING_ROUTE.startsWith("GET ")).toBe(true);
+    expect(PAID_PRODUCT_PATH).toBe("/v1/paid/insights/network-overview");
+  });
+
+  it("requires mainnet opt-in for Base mainnet", () => {
+    const mainnet = {
+      ...secrets,
+      X402_SETTLE_MODE: "cdp",
+      X402_NETWORK: "eip155:8453",
+    };
+    expect(resolveCdpConfig(mainnet).ok).toBe(false);
+    expect(
+      resolveCdpConfig({ ...mainnet, X402_MAINNET_OPT_IN: "true" }).ok,
+    ).toBe(true);
   });
 
   it("arms Path B only when mode is cdp and secrets resolve", () => {
-    const secrets = {
-      CDP_API_KEY: "key-id",
-      CDP_API_SECRET: "secret",
-      PAY_TO_ADDRESS: "0x0000000000000000000000000000000000000001",
-    };
     expect(pathBArmed({ ...secrets, X402_SETTLE_MODE: "stub" })).toBe(false);
-    expect(pathBArmed({ ...secrets, X402_SETTLE_MODE: "cdp" })).toBe(true);
+    expect(
+      pathBArmed({
+        ...secrets,
+        X402_SETTLE_MODE: "cdp",
+        X402_NETWORK: "eip155:84532",
+      }),
+    ).toBe(true);
     expect(pathBArmed({ X402_SETTLE_MODE: "cdp" })).toBe(false);
 
-    const resolved = resolveCdpConfig({ ...secrets, X402_SETTLE_MODE: "cdp" });
+    const resolved = resolveCdpConfig({
+      ...secrets,
+      X402_SETTLE_MODE: "cdp",
+      X402_NETWORK: "eip155:84532",
+    });
     expect(resolved.ok).toBe(true);
     if (resolved.ok) {
       expect(resolved.config.facilitatorEndpoint).toBe(
@@ -82,6 +150,8 @@ describe("x402 env resolution", () => {
       expect(resolved.config.payToAddress).toBe(
         "0x0000000000000000000000000000000000000001",
       );
+      expect(resolved.config.productEnabled).toBe(false);
+      expect(resolved.config.productDeliveryReady).toBe(false);
     }
   });
 });
