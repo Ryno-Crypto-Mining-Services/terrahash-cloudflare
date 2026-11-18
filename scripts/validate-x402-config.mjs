@@ -38,6 +38,11 @@ if (config.vars?.X402_MAINNET_OPT_IN !== "false") {
     "x402 X402_MAINNET_OPT_IN must default to false until founder mainnet approval.",
   );
 }
+if (config.vars?.X402_PRODUCT_PRICE !== "$0.01") {
+  throw new Error(
+    "x402 X402_PRODUCT_PRICE must default to $0.01 (founder-approved Sepolia intro).",
+  );
+}
 if (config.vars?.X402_PRODUCT_ENABLED !== "false") {
   throw new Error(
     "x402 X402_PRODUCT_ENABLED must default to false (product fail-closed).",
@@ -109,6 +114,9 @@ for (const environment of ["staging", "production"]) {
     throw new Error(
       `x402 ${environment} must keep X402_MAINNET_OPT_IN=false until founder mainnet approval.`,
     );
+  }
+  if (selected.vars?.X402_PRODUCT_PRICE !== "$0.01") {
+    throw new Error(`x402 ${environment} must keep X402_PRODUCT_PRICE=$0.01.`);
   }
   if (selected.vars?.X402_PRODUCT_ENABLED !== "false") {
     throw new Error(
@@ -246,6 +254,25 @@ if (!sources.get("cdp.ts")?.includes("initialize(")) {
 if (!sources.get("cdp.ts")?.includes("PAID_PRODUCT_PATH")) {
   throw new Error(
     "x402 Path B must fail-close the proposed product path without settlement.",
+  );
+}
+if (!sources.get("env.ts")?.includes("DEFAULT_PRODUCT_PRICE")) {
+  throw new Error(
+    "x402 must define DEFAULT_PRODUCT_PRICE distinct from diagnostic ping price.",
+  );
+}
+const discoverySource = sources.get("discovery.ts") ?? "";
+if (discoverySource.includes("hashrate_eh_s")) {
+  throw new Error(
+    "x402 public product discovery example must not include HI-derived hashrate_eh_s (Option B).",
+  );
+}
+if (
+  !discoverySource.includes("freshness_limit_seconds") ||
+  !discoverySource.includes("source_timestamp")
+) {
+  throw new Error(
+    "x402 product discovery example must declare source_timestamp and freshness_limit_seconds.",
   );
 }
 

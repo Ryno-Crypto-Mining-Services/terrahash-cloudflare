@@ -150,8 +150,33 @@ describe("x402 env resolution", () => {
       expect(resolved.config.payToAddress).toBe(
         "0x0000000000000000000000000000000000000001",
       );
+      expect(resolved.config.price).toBe("$0.01");
+      expect(resolved.config.productPrice).toBe("$0.01");
       expect(resolved.config.productEnabled).toBe(false);
       expect(resolved.config.productDeliveryReady).toBe(false);
     }
+  });
+
+  it("keeps product price distinct from diagnostic ping price", () => {
+    const resolved = resolveCdpConfig({
+      ...secrets,
+      X402_SETTLE_MODE: "cdp",
+      X402_NETWORK: "eip155:84532",
+      X402_PRICE: "$0.02",
+      X402_PRODUCT_PRICE: "$0.01",
+    });
+    expect(resolved.ok).toBe(true);
+    if (resolved.ok) {
+      expect(resolved.config.price).toBe("$0.02");
+      expect(resolved.config.productPrice).toBe("$0.01");
+    }
+    expect(
+      resolveCdpConfig({
+        ...secrets,
+        X402_SETTLE_MODE: "cdp",
+        X402_NETWORK: "eip155:84532",
+        X402_PRODUCT_PRICE: "$9",
+      }).ok,
+    ).toBe(false);
   });
 });

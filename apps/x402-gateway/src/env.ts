@@ -11,7 +11,14 @@ export type SettleMode = "stub" | "cdp";
 export const DEFAULT_CDP_FACILITATOR_ENDPOINT =
   "https://api.cdp.coinbase.com/platform/v2/x402";
 
+/** Diagnostic ping price default (separate from product price). */
 export const DEFAULT_PAID_PRICE = "$0.01";
+/**
+ * Founder-approved introductory product price (2026-11-18): $0.01 USDC
+ * for the bounded network-overview HTTP product on Base Sepolia.
+ * Keep distinct from `X402_PRICE` / ping pricing.
+ */
+export const DEFAULT_PRODUCT_PRICE = "$0.01";
 /** Safer code default when X402_NETWORK is unset; Wrangler may still pin mainnet. */
 export const DEFAULT_NETWORK: Caip2Network = "eip155:84532";
 export const NETWORK_BASE_MAINNET: Caip2Network = "eip155:8453";
@@ -43,6 +50,8 @@ export type WorkerEnv = {
   X402_SETTLE_MODE?: string;
   X402_NETWORK?: string;
   X402_PRICE?: string;
+  /** Founder-approved product price; distinct from diagnostic `X402_PRICE`. */
+  X402_PRODUCT_PRICE?: string;
   X402_MAINNET_OPT_IN?: string;
   X402_PRODUCT_ENABLED?: string;
   X402_PRODUCT_DELIVERY_READY?: string;
@@ -61,7 +70,10 @@ export type CdpRuntimeConfig = {
   facilitatorEndpoint: string;
   payToAddress: `0x${string}`;
   network: Caip2Network;
+  /** Diagnostic ping price (`X402_PRICE`). */
   price: string;
+  /** Proposed HTTP product price (`X402_PRODUCT_PRICE`); not settle-registered yet. */
+  productPrice: string;
   productEnabled: boolean;
   productDeliveryReady: boolean;
 };
@@ -202,6 +214,7 @@ export function resolveCdpConfig(
   const endpoint = facilitatorEndpoint(env);
   const networkRaw = trim(env.X402_NETWORK) || DEFAULT_NETWORK;
   const price = trim(env.X402_PRICE) || DEFAULT_PAID_PRICE;
+  const productPrice = trim(env.X402_PRODUCT_PRICE) || DEFAULT_PRODUCT_PRICE;
 
   if (!apiKeyId || !apiKeySecret) {
     return { ok: false, reason: "CDP API key/secret not configured" };
@@ -230,6 +243,12 @@ export function resolveCdpConfig(
       reason: `X402_PRICE must be $USD between ${MIN_PAID_PRICE_USD} and ${MAX_PAID_PRICE_USD}`,
     };
   }
+  if (!isAllowedPrice(productPrice)) {
+    return {
+      ok: false,
+      reason: `X402_PRODUCT_PRICE must be $USD between ${MIN_PAID_PRICE_USD} and ${MAX_PAID_PRICE_USD}`,
+    };
+  }
   if (!isAllowedFacilitatorEndpoint(endpoint)) {
     return {
       ok: false,
@@ -247,6 +266,7 @@ export function resolveCdpConfig(
       payToAddress: payTo,
       network: networkRaw,
       price,
+      productPrice,
       productEnabled: productEnabled(env),
       productDeliveryReady: productDeliveryReady(env),
     },

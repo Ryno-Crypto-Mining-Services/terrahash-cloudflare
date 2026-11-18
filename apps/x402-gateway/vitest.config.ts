@@ -63,6 +63,7 @@ export default defineConfig({
                 SERVICE_NAME: "x402-gateway",
                 X402_NETWORK: "eip155:84532",
                 X402_PRICE: "$0.01",
+                X402_PRODUCT_PRICE: "$0.01",
                 X402_MAINNET_OPT_IN: "false",
                 X402_PRODUCT_ENABLED: "false",
                 X402_PRODUCT_DELIVERY_READY: "false",

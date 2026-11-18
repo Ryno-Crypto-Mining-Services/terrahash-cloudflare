@@ -10,7 +10,9 @@ tracks Worker-local behavior.
 - `@x402/hono` auto-registers the Bazaar resource-server extension when routes
   declare bazaar metadata.
 - Proposed product `GET /v1/paid/insights/network-overview` stays fail-closed
-  (no settle registration) until a sibling delivery/entitlement contract exists.
+  (no settle registration) until sibling delivery/entitlement demonstration
+  gates pass. Public product example metadata is Option B (rights-cleared
+  public-chain fields only; no Hashrate Index–derived metrics).
 
 ## Indexing is external
 

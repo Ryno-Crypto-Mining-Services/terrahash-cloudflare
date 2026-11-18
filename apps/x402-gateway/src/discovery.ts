@@ -36,7 +36,7 @@ export const PAID_PING_DESCRIPTION =
   "TerraHash Autopilot diagnostic paid ping over x402 exact USDC on Base via the CDP facilitator.";
 
 export const PAID_PRODUCT_DESCRIPTION =
-  "TerraHash Bitcoin network overview snapshot via x402 exact USDC. Bounded read-only metrics with provenance fields.";
+  "TerraHash Bitcoin network overview snapshot via x402 exact USDC. Bounded rights-cleared read-only metrics with provenance fields.";
 
 export const PAID_PING_OUTPUT_EXAMPLE = {
   status: "ok",
@@ -47,26 +47,28 @@ export const PAID_PING_OUTPUT_EXAMPLE = {
 } as const;
 
 /**
- * Proposed product output shape (fail-closed until sibling origin contract exists).
- * Matches the bounded BTC Insights `get_network_overview` intent, not a live proxy.
+ * Option B (license-safe) public product example — no Hashrate Index–derived
+ * fields. Shared HTTP + MCP contract shape; fail-closed until sibling delivery
+ * and entitlement demonstration gates pass.
  */
 export const PAID_PRODUCT_OUTPUT_EXAMPLE = {
   resource: "btc.network_overview",
   status: "ok",
   data: {
     network: "bitcoin",
-    hashrate_eh_s: 0,
-    difficulty: 0,
-    block_height: 0,
+    block_height: { value: 0, unit: "blocks" },
+    difficulty: { value: 0, unit: "dimensionless" },
   },
   provenance: {
-    source: "btc-insights-mcp-server",
+    source: "public-chain",
     capability: "get_network_overview",
-    freshness: "unknown",
+    source_timestamp: "1970-01-01T00:00:00.000Z",
+    freshness_limit_seconds: 300,
+    observed_at: "1970-01-01T00:00:00.000Z",
   },
   assumptions: [
-    "Values are read-only network metrics.",
-    "Commercial redistribution requires confirmed upstream license terms.",
+    "Read-only bounded snapshot.",
+    "Paid responses and public examples include only rights-cleared fields.",
   ],
 } as const;
 
