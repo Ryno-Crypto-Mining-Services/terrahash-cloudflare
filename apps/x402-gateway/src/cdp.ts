@@ -49,6 +49,7 @@ function configFingerprint(config: CdpRuntimeConfig): string {
     config.payToAddress,
     config.network,
     config.price,
+    config.productPrice,
     config.facilitatorEndpoint,
     config.productEnabled ? "product:on" : "product:off",
     config.productDeliveryReady ? "delivery:ready" : "delivery:blocked",

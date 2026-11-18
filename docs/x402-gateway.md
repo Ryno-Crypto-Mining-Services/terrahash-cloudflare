@@ -32,6 +32,11 @@ retail Coinbase MCP curated-catalog acceptance.
 | `cdp`                     | complete (testnet or mainnet+opt-in) | `GET /v1/paid/ping` gated by x402 exact USDC via CDP + Bazaar metadata |
 | any                       | product delivery not ready (default) | `GET /v1/paid/insights/network-overview` → `503` (no settle)           |
 
+Product price is **`X402_PRODUCT_PRICE`** (default `$0.01`, founder-approved
+Sepolia intro) and is **distinct** from diagnostic ping **`X402_PRICE`**.
+Product settle registration stays off until pre-payment demonstration gates
+pass; public product examples use the Option B rights-cleared field set only.
+
 Deploy is safe without secrets. **Elvis must set Cloudflare Worker secrets +
 USDC wallet before arming settle.** Live settle is not authorized by deploy
 alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
