@@ -15,10 +15,14 @@ cluster infrastructure remains outside this repository.
 
 `apps/edge-gateway` implements `GET /healthz` and a harmless `GET /demo.json`
 example, plus an optional allowlisted Autopilot origin proxy when configured.
-`apps/x402-gateway` is a Monetization Gateway Path A health stub
-(`GET /healthz` only) that replaces the legacy
-`terrahash-x402-worker-production` Worker. Unknown paths are denied. Billable
-MG settle stays founder-gated. See [`docs/x402-gateway.md`](docs/x402-gateway.md).
+`apps/x402-gateway` replaces the legacy `terrahash-x402-worker-production`
+Worker. Default mode is a health stub (`X402_SETTLE_MODE=stub`). Interim
+**Coinbase CDP Path B** can arm `GET /v1/paid/ping` (Bazaar metadata included)
+when secrets are set; settle stays default-off. Proposed product
+`GET /v1/paid/insights/network-overview` is fail-closed. Billable MG Path A
+settle stays founder-gated. See [`docs/x402-gateway.md`](docs/x402-gateway.md),
+[`docs/x402-bazaar-discovery.md`](docs/x402-bazaar-discovery.md), and
+[`docs/runbooks/x402-opt-in-verification.md`](docs/runbooks/x402-opt-in-verification.md).
 
 ## Local quickstart
 

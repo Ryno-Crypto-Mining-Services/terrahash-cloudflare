@@ -21,9 +21,12 @@ Path B** (default-off until secrets). MG Path A remains the future primary.
 | `origin.api.rynocrypto.com`                                             | Tunnel nexus origin    |
 | `mcp.rynocrypto.com` / `a2a.rynocrypto.com` / `insights.rynocrypto.com` | Tunnel product slots   |
 
-**Settle note:** Deploy keeps `X402_SETTLE_MODE=stub` and
+**Settle note:** Deploy keeps `X402_SETTLE_MODE=stub`,
+`X402_MAINNET_OPT_IN=false`, product flags false, and
 `MONETIZATION_GATEWAY_MODE=stub`. Billable CDP settle stays off until Elvis sets
-Worker secrets + wallet and flips settle mode. MG Path A stays future/gated.
+Worker secrets + wallet and flips settle mode. Bazaar indexing and retail
+Coinbase MCP curated admission require separate authorized steps (see
+`docs/runbooks/x402-opt-in-verification.md`). MG Path A stays future/gated.
 
 ## Preflight
 
@@ -96,7 +99,12 @@ npx wrangler secret put CDP_FACILITATOR_ENDPOINT --name terrahash-x402-gateway-p
 
 6. Arm Path B only after secrets are set — change production
    `X402_SETTLE_MODE` from `stub` to `cdp` (Wrangler var update + redeploy) with
-   explicit founder OK. **Do not enable live settle casually.**
+   explicit founder OK. For Base mainnet (`eip155:8453`) also set
+   `X402_MAINNET_OPT_IN=true`. Prefer Sepolia (`eip155:84532`) for first live
+   tests. **Do not enable live settle casually.**
+7. Bazaar: metadata is already declared on `/v1/paid/ping`; indexing still
+   needs one successful CDP settle against the public URL (authorized separately).
+8. Keep `X402_PRODUCT_*` false until sibling origin/entitlement delivery exists.
 
 **Agents must not mint, revoke, or paste CDP secrets.**
 

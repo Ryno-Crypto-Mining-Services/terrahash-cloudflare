@@ -1,0 +1,21 @@
+# CDP Bazaar discovery (Path B)
+
+See Project store companion for the full Milestone A/B/C matrix. This repo note
+tracks Worker-local behavior.
+
+## Local behavior
+
+- `apps/x402-gateway/src/discovery.ts` declares `extensions.bazaar` for
+  `GET /v1/paid/ping` via `@x402/extensions/bazaar`.
+- `@x402/hono` auto-registers the Bazaar resource-server extension when routes
+  declare bazaar metadata.
+- Proposed product `GET /v1/paid/insights/network-overview` stays fail-closed
+  (no settle registration) until a sibling delivery/entitlement contract exists.
+
+## Indexing is external
+
+Declaring metadata does **not** index the resource. CDP indexes after a
+successful facilitator **settle** against a public HTTPS URL. Do not run live
+settle or `/validate` without separate authorization.
+
+Official: https://docs.cdp.coinbase.com/x402/seller/get-discovered

@@ -22,7 +22,11 @@ check` and review; no Cloudflare account is required. This repository
      **x402** / Monetization Gateway (Agentic Payments Path A). Do **not** adopt
      Worker CDP Path B as Autopilot origin MG `PAYMENT-CONTEXT` substitute —
      interim Path B on `terrahash-x402.*` is allowed (default-off) while MG is
-     closed beta; it does not mint MG JWTs for nexus entitlement.
+     closed beta; it does not mint MG JWTs for nexus entitlement. Local Path B
+     now includes Bazaar discovery metadata on the diagnostic ping; indexing and
+     retail Coinbase MCP curated-catalog admission remain separate external
+     milestones (see `docs/x402-bazaar-discovery.md`,
+     `docs/x402-retail-coinbase-mcp-admission.md`).
      **MPP** is a **named** peer payment channel (not omitted from inventory):
      payment-method-specific settle (e.g. `tempo.charge`), one-way MPP→x402
      client compatibility; live `mppx` / mpp-proxy accept stays founder-gated

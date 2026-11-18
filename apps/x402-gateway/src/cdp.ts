@@ -4,6 +4,10 @@
  * Armed only when X402_SETTLE_MODE=cdp and secrets resolve. Memoizes one
  * initialized resource server per isolate so unpaid challenges return 402
  * without re-hitting CDP /supported on every request.
+ *
+ * Settlement timing (pinned @x402/hono): verify → handler → settle on success.
+ * Handler status >= 400 cancels settlement (no charge). Product delivery that
+ * is not ready therefore must not register a settleable route.
  */
 
 import { Hono } from "hono";
@@ -11,8 +15,13 @@ import { createFacilitatorConfig } from "@coinbase/x402";
 import { HTTPFacilitatorClient, x402ResourceServer } from "@x402/core/server";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { paymentMiddleware } from "@x402/hono";
+import {
+  buildPaidPingRouteConfig,
+  PAID_PING_OUTPUT_EXAMPLE,
+  PAID_PRODUCT_DESCRIPTION,
+} from "./discovery";
 import type { CdpRuntimeConfig, WorkerEnv } from "./env";
-import { PAID_PING_PATH, PAID_PING_ROUTE, resolveCdpConfig } from "./env";
+import { PAID_PING_PATH, PAID_PRODUCT_PATH, resolveCdpConfig } from "./env";
 import { jsonResponse, withRequestId } from "./response";
 
 type Bindings = WorkerEnv;
@@ -26,18 +35,12 @@ type PaidAppCache = {
 let paidAppCache: PaidAppCache | null = null;
 
 export function buildPaidRoutes(config: CdpRuntimeConfig) {
-  return {
-    [PAID_PING_ROUTE]: {
-      accepts: {
-        scheme: "exact" as const,
-        price: config.price,
-        network: config.network,
-        payTo: config.payToAddress,
-      },
-      description: "Autopilot x402 Path B paid ping (USDC on Base via CDP)",
-      mimeType: "application/json",
-    },
-  };
+  return buildPaidPingRouteConfig({
+    scheme: "exact",
+    price: config.price,
+    network: config.network,
+    payTo: config.payToAddress,
+  });
 }
 
 function configFingerprint(config: CdpRuntimeConfig): string {
@@ -47,6 +50,8 @@ function configFingerprint(config: CdpRuntimeConfig): string {
     config.network,
     config.price,
     config.facilitatorEndpoint,
+    config.productEnabled ? "product:on" : "product:off",
+    config.productDeliveryReady ? "delivery:ready" : "delivery:blocked",
   ].join("|");
 }
 
@@ -78,11 +83,7 @@ function buildPaidApp(config: CdpRuntimeConfig): {
   );
   app.get(PAID_PING_PATH, (c) =>
     c.json({
-      status: "ok",
-      service: "x402-gateway",
-      path: PAID_PING_PATH,
-      settle: "cdp",
-      note: "Payment verified and settled via Coinbase CDP facilitator",
+      ...PAID_PING_OUTPUT_EXAMPLE,
     }),
   );
   return { app, resourceServer };
@@ -114,6 +115,19 @@ export function resetPaidAppCacheForTests(): void {
   paidAppCache = null;
 }
 
+function productUnavailableResponse(requestId: string): Response {
+  return jsonResponse(
+    {
+      error: "service_unavailable",
+      message: "Paid product path is not available.",
+      resource: "btc.network_overview",
+      description: PAID_PRODUCT_DESCRIPTION,
+    },
+    503,
+    requestId,
+  );
+}
+
 /**
  * Handle Path B traffic when settle mode is cdp.
  * Returns null when this module should not handle the request.
@@ -124,6 +138,14 @@ export async function handleCdpRequest(
   requestId: string,
 ): Promise<Response | null> {
   const url = new URL(request.url);
+
+  if (url.pathname === PAID_PRODUCT_PATH) {
+    // Fail closed: no settleable product registration until an approved
+    // origin/entitlement delivery contract exists in a sibling repo.
+    // Even with product flags set, this Worker does not yet deliver data.
+    return productUnavailableResponse(requestId);
+  }
+
   if (url.pathname !== PAID_PING_PATH) {
     return null;
   }

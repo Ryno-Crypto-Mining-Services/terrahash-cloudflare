@@ -9,11 +9,15 @@ supports **Coinbase CDP Path B** (resource server + CDP facilitator). Path B is
 **default-off** (`X402_SETTLE_MODE=stub`). MG Path A remains the future Phase B
 primary settle design (`MONETIZATION_GATEWAY_MODE=stub` until founder-enabled).
 
+Milestones stay separate: CDP facilitator correctness ≠ Bazaar indexing ≠
+retail Coinbase MCP curated-catalog acceptance.
+
 ## What this Worker is
 
 | Concern                                             | Owner                                                                            |
 | --------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Interim 402 / verify / settle on `terrahash-x402.*` | **CDP Path B** — this Worker as resource server; Coinbase CDP hosted facilitator |
+| Bazaar discovery metadata                           | Declared on diagnostic ping via `@x402/extensions/bazaar` (indexing external)    |
 | Future zone 402 / settle / `PAYMENT-CONTEXT` mint   | Cloudflare **Monetization Gateway** (Path A) — not this Worker                   |
 | Autopilot paid invoke + origin auth                 | `apps/edge-gateway` → nexus origin                                               |
 | Entitlement ledger                                  | Autopilot `packages/entitlement`                                                 |
@@ -21,15 +25,16 @@ primary settle design (`MONETIZATION_GATEWAY_MODE=stub` until founder-enabled).
 
 ## Modes
 
-| `X402_SETTLE_MODE`        | Secrets    | Behavior                                                     |
-| ------------------------- | ---------- | ------------------------------------------------------------ |
-| `stub` (Wrangler default) | any        | Health only; `/v1/paid/ping` → 404; **no settle**            |
-| `cdp`                     | incomplete | Health reports `path_b_armed: false`; `/v1/paid/ping` → 503  |
-| `cdp`                     | complete   | `GET /v1/paid/ping` gated by x402 exact USDC on Base via CDP |
+| `X402_SETTLE_MODE`        | Secrets / flags                      | Behavior                                                               |
+| ------------------------- | ------------------------------------ | ---------------------------------------------------------------------- |
+| `stub` (Wrangler default) | any                                  | Health only; paid paths `404`; **no settle**                           |
+| `cdp`                     | incomplete / mainnet without opt-in  | `/v1/paid/ping` → `503`                                                |
+| `cdp`                     | complete (testnet or mainnet+opt-in) | `GET /v1/paid/ping` gated by x402 exact USDC via CDP + Bazaar metadata |
+| any                       | product delivery not ready (default) | `GET /v1/paid/insights/network-overview` → `503` (no settle)           |
 
 Deploy is safe without secrets. **Elvis must set Cloudflare Worker secrets +
-USDC Base wallet before arming settle.** Live settle is not authorized by
-deploy alone.
+USDC wallet before arming settle.** Live settle is not authorized by deploy
+alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 
 ## Secrets (Worker secrets — never Wrangler vars / never commit)
 
@@ -38,10 +43,7 @@ deploy alone.
 | `CDP_API_KEY`              | CDP API key id (alias `CDP_API_KEY_ID`)                           |
 | `CDP_API_SECRET`           | CDP API key secret (alias `CDP_API_KEY_SECRET`)                   |
 | `CDP_FACILITATOR_ENDPOINT` | Optional; default `https://api.cdp.coinbase.com/platform/v2/x402` |
-| `PAY_TO_ADDRESS`           | USDC receiving wallet on Base (`0x…`)                             |
-
-If the legacy CDP key was **revoked** after the prior Worker deletion:
-**mint/rotate** a new CDP API key, then put the new secrets on this script.
+| `PAY_TO_ADDRESS`           | USDC receiving wallet (`0x…`); alias `X402_PAY_TO`                |
 
 ## What this Worker is not
 
@@ -50,6 +52,14 @@ If the legacy CDP key was **revoked** after the prior Worker deletion:
 - Not Autopilot `api` / `mcp` / `a2a` / `insights` / `origin.api`
 - Not the site reverse-proxy for `rynocrypto.com` / `www`
 - Not an MG `PAYMENT-CONTEXT` mint (Path B does not replace Autopilot origin MG trust)
+- Not proof of Bazaar indexing or retail Coinbase MCP curated acceptance
+
+## Related docs
+
+- [`docs/runbooks/x402-cutover.md`](./runbooks/x402-cutover.md)
+- [`docs/runbooks/x402-opt-in-verification.md`](./runbooks/x402-opt-in-verification.md)
+- [`docs/x402-bazaar-discovery.md`](./x402-bazaar-discovery.md)
+- [`docs/x402-retail-coinbase-mcp-admission.md`](./x402-retail-coinbase-mcp-admission.md)
 
 ## Wrangler names
 
@@ -70,7 +80,3 @@ npm run test -w @terrahash/x402-gateway
 npm run build -w @terrahash/x402-gateway
 npm run deploy -w @terrahash/x402-gateway -- --env production
 ```
-
-## Cutover / arm Path B
-
-See [`docs/runbooks/x402-cutover.md`](./runbooks/x402-cutover.md).

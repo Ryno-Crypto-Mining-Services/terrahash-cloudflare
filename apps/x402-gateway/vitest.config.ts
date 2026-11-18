@@ -13,7 +13,7 @@ export default defineConfig({
       {
         test: {
           name: "unit",
-          include: ["test/env.test.ts"],
+          include: ["test/env.test.ts", "test/discovery.test.ts"],
           environment: "node",
         },
       },
@@ -61,8 +61,11 @@ export default defineConfig({
                 X402_SETTLE_MODE: "cdp",
                 MONETIZATION_GATEWAY_MODE: "stub",
                 SERVICE_NAME: "x402-gateway",
-                X402_NETWORK: "eip155:8453",
+                X402_NETWORK: "eip155:84532",
                 X402_PRICE: "$0.01",
+                X402_MAINNET_OPT_IN: "false",
+                X402_PRODUCT_ENABLED: "false",
+                X402_PRODUCT_DELIVERY_READY: "false",
                 CDP_API_KEY: "organizations/test/apiKeys/test-key-id",
                 CDP_API_SECRET: dummyCdpSecret,
                 PAY_TO_ADDRESS: dummyPayTo,

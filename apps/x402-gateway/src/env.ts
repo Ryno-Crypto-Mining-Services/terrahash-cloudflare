@@ -12,10 +12,30 @@ export const DEFAULT_CDP_FACILITATOR_ENDPOINT =
   "https://api.cdp.coinbase.com/platform/v2/x402";
 
 export const DEFAULT_PAID_PRICE = "$0.01";
-export const DEFAULT_NETWORK: Caip2Network = "eip155:8453";
+/** Safer code default when X402_NETWORK is unset; Wrangler may still pin mainnet. */
+export const DEFAULT_NETWORK: Caip2Network = "eip155:84532";
+export const NETWORK_BASE_MAINNET: Caip2Network = "eip155:8453";
+export const NETWORK_BASE_SEPOLIA: Caip2Network = "eip155:84532";
+
+export const ALLOWED_NETWORKS = new Set<Caip2Network>([
+  NETWORK_BASE_MAINNET,
+  NETWORK_BASE_SEPOLIA,
+]);
+
+/** Aligns with retail Coinbase MCP per-payment ceiling documentation (5 USDC). */
+export const MAX_PAID_PRICE_USD = 5;
+export const MIN_PAID_PRICE_USD = 0.001;
+
 export const PAID_PING_PATH = "/v1/paid/ping";
 /** @x402/hono v2 route key — method + path (path-only becomes verb `*`). */
 export const PAID_PING_ROUTE = `GET ${PAID_PING_PATH}` as const;
+
+/**
+ * Proposed first useful product route (BTC network overview).
+ * Settlement registration stays off until origin delivery is ready.
+ */
+export const PAID_PRODUCT_PATH = "/v1/paid/insights/network-overview";
+export const PAID_PRODUCT_ROUTE = `GET ${PAID_PRODUCT_PATH}` as const;
 
 export type WorkerEnv = {
   MONETIZATION_GATEWAY_MODE?: string;
@@ -23,12 +43,16 @@ export type WorkerEnv = {
   X402_SETTLE_MODE?: string;
   X402_NETWORK?: string;
   X402_PRICE?: string;
+  X402_MAINNET_OPT_IN?: string;
+  X402_PRODUCT_ENABLED?: string;
+  X402_PRODUCT_DELIVERY_READY?: string;
   CDP_API_KEY?: string;
   CDP_API_SECRET?: string;
   CDP_API_KEY_ID?: string;
   CDP_API_KEY_SECRET?: string;
   CDP_FACILITATOR_ENDPOINT?: string;
   PAY_TO_ADDRESS?: string;
+  X402_PAY_TO?: string;
 };
 
 export type CdpRuntimeConfig = {
@@ -38,10 +62,17 @@ export type CdpRuntimeConfig = {
   payToAddress: `0x${string}`;
   network: Caip2Network;
   price: string;
+  productEnabled: boolean;
+  productDeliveryReady: boolean;
 };
 
 function trim(value: string | undefined): string {
   return value?.trim() ?? "";
+}
+
+function isTruthyFlag(value: string | undefined): boolean {
+  const normalized = trim(value).toLowerCase();
+  return normalized === "true" || normalized === "1" || normalized === "yes";
 }
 
 export function serviceName(env: WorkerEnv): string {
@@ -72,7 +103,19 @@ export function facilitatorEndpoint(env: WorkerEnv): string {
 }
 
 export function payToAddress(env: WorkerEnv): string {
-  return trim(env.PAY_TO_ADDRESS);
+  return trim(env.PAY_TO_ADDRESS) || trim(env.X402_PAY_TO);
+}
+
+export function productEnabled(env: WorkerEnv): boolean {
+  return isTruthyFlag(env.X402_PRODUCT_ENABLED);
+}
+
+export function productDeliveryReady(env: WorkerEnv): boolean {
+  return isTruthyFlag(env.X402_PRODUCT_DELIVERY_READY);
+}
+
+export function mainnetOptIn(env: WorkerEnv): boolean {
+  return isTruthyFlag(env.X402_MAINNET_OPT_IN);
 }
 
 export function cdpCredentialsPresent(env: WorkerEnv): boolean {
@@ -91,21 +134,63 @@ export function isCaip2Network(value: string): value is Caip2Network {
   return /^[^:]+:[^:]+$/.test(value);
 }
 
+export function isAllowedNetwork(value: string): value is Caip2Network {
+  return isCaip2Network(value) && ALLOWED_NETWORKS.has(value);
+}
+
 /**
  * Facilitator host must remain Coinbase CDP so JWT audience/host matches
- * createFacilitatorConfig auth. Reject arbitrary facilitator URLs.
+ * createFacilitatorConfig auth. Reject arbitrary facilitator URLs, userinfo,
+ * query strings, fragments, and non-default ports.
  */
 export function isAllowedFacilitatorEndpoint(endpoint: string): boolean {
   try {
     const url = new URL(endpoint);
-    return (
-      url.protocol === "https:" &&
-      url.hostname === "api.cdp.coinbase.com" &&
-      url.pathname.startsWith("/platform/v2/x402")
-    );
+    if (url.protocol !== "https:") {
+      return false;
+    }
+    if (url.hostname !== "api.cdp.coinbase.com") {
+      return false;
+    }
+    if (url.username || url.password) {
+      return false;
+    }
+    if (url.port !== "" && url.port !== "443") {
+      return false;
+    }
+    if (url.search !== "" || url.hash !== "") {
+      return false;
+    }
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    return path === "/platform/v2/x402";
   } catch {
     return false;
   }
+}
+
+/**
+ * x402 Money string form used by the pinned SDK (`$0.01`).
+ * Bounds keep diagnostic/product prices inside documented retail ceilings.
+ */
+export function parseUsdPrice(price: string): number | null {
+  const match = /^\$(\d+)(?:\.(\d{1,6}))?$/.exec(price);
+  if (!match) {
+    return null;
+  }
+  const whole = Number(match[1]);
+  const fraction = match[2] ? Number(`0.${match[2]}`) : 0;
+  if (!Number.isFinite(whole) || !Number.isFinite(fraction)) {
+    return null;
+  }
+  return whole + fraction;
+}
+
+export function isAllowedPrice(price: string): boolean {
+  const usd = parseUsdPrice(price);
+  if (usd === null) {
+    return false;
+  }
+  return usd >= MIN_PAID_PRICE_USD && usd <= MAX_PAID_PRICE_USD;
 }
 
 export function resolveCdpConfig(
@@ -122,15 +207,27 @@ export function resolveCdpConfig(
     return { ok: false, reason: "CDP API key/secret not configured" };
   }
   if (!payTo) {
-    return { ok: false, reason: "PAY_TO_ADDRESS not configured" };
+    return { ok: false, reason: "PAY_TO_ADDRESS / X402_PAY_TO not configured" };
   }
   if (!isValidPayToAddress(payTo)) {
-    return { ok: false, reason: "PAY_TO_ADDRESS must be a 0x EVM address" };
+    return { ok: false, reason: "pay-to must be a 0x EVM address" };
   }
-  if (!isCaip2Network(networkRaw)) {
+  if (!isAllowedNetwork(networkRaw)) {
     return {
       ok: false,
-      reason: "X402_NETWORK must be CAIP-2 (e.g. eip155:8453)",
+      reason: "X402_NETWORK must be eip155:8453 or eip155:84532",
+    };
+  }
+  if (networkRaw === NETWORK_BASE_MAINNET && !mainnetOptIn(env)) {
+    return {
+      ok: false,
+      reason: "eip155:8453 requires X402_MAINNET_OPT_IN=true",
+    };
+  }
+  if (!isAllowedPrice(price)) {
+    return {
+      ok: false,
+      reason: `X402_PRICE must be $USD between ${MIN_PAID_PRICE_USD} and ${MAX_PAID_PRICE_USD}`,
     };
   }
   if (!isAllowedFacilitatorEndpoint(endpoint)) {
@@ -150,6 +247,8 @@ export function resolveCdpConfig(
       payToAddress: payTo,
       network: networkRaw,
       price,
+      productEnabled: productEnabled(env),
+      productDeliveryReady: productDeliveryReady(env),
     },
   };
 }

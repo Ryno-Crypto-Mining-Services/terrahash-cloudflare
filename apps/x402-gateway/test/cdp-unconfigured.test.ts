@@ -27,6 +27,16 @@ describe("x402 gateway Worker (cdp mode without secrets)", () => {
     expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
   });
 
+  it("keeps proposed product fail-closed without payment headers", async () => {
+    const response = await SELF.fetch(
+      "https://worker.test/v1/paid/insights/network-overview",
+    );
+    expect(response.status).toBe(503);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body.error).toBe("service_unavailable");
+    expect(response.headers.get("PAYMENT-REQUIRED")).toBeNull();
+  });
+
   it("keeps payments and invocations closed", async () => {
     const payments = await SELF.fetch("https://worker.test/payments", {
       method: "POST",
