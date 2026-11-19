@@ -17,6 +17,13 @@
     "binding": "ASSETS",
     "run_worker_first": true
   },
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+      "persist": true
+    }
+  },
   "env": {
     "staging": {
       "name": "setup-required-staging-terrahash-edge-gateway",
