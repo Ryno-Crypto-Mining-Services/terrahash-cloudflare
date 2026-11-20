@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  assertAllowedEntitlementIntakeUrl,
   createDisabledEntitlementClient,
   createHttpEntitlementTransport,
   EntitlementClient,
@@ -9,6 +10,7 @@ import { buildPaidRoutes } from "../src/cdp";
 import {
   DEFAULT_PRODUCT_PRICE,
   entitlementReportEnabled,
+  NETWORK_BASE_MAINNET,
   NETWORK_BASE_SEPOLIA,
   PAID_PRODUCT_PATH,
   PAID_PRODUCT_ROUTE,
@@ -17,6 +19,7 @@ import {
   deriveSettleStatus,
   digestPaymentPayloadMaterial,
   mapFacilitatorReceiptToSettleEvidence,
+  resolveEvidenceNetwork,
 } from "../src/settle-evidence-mapper";
 import {
   assertValidSettleEvidenceWire,
@@ -62,9 +65,7 @@ describe("settle evidence DTO (TA-218)", () => {
 
   it("rejects confirmed wire without settle_id", () => {
     expect(() =>
-      assertValidSettleEvidenceWire(
-        confirmedWire({ settle_id: null }),
-      ),
+      assertValidSettleEvidenceWire(confirmedWire({ settle_id: null })),
     ).toThrow(/settle_id/);
   });
 
@@ -131,6 +132,73 @@ describe("facilitator receipt mapper", () => {
       requestId: "req-fail",
     });
     expect(wire.settle_status).toBe("failed");
+  });
+
+  it("TA-229 Lead 4: failure indicators win over settleStatus confirmed", () => {
+    expect(
+      deriveSettleStatus({
+        settleStatus: "confirmed",
+        success: false,
+        status: "error",
+      }),
+    ).toBe("failed");
+    const wire = mapFacilitatorReceiptToSettleEvidence({
+      receipt: {
+        settleStatus: "confirmed",
+        success: false,
+        status: "error",
+        settleId: "settle-inconsistent",
+      },
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: RESOURCE_URL,
+      resourceId: RESOURCE_ID,
+      requestId: "req-lead4",
+    });
+    expect(wire.settle_status).toBe("failed");
+  });
+
+  it("TA-229 Lead 2: rejects receipt network that differs from configured", () => {
+    expect(() =>
+      resolveEvidenceNetwork(NETWORK_BASE_MAINNET, NETWORK_BASE_SEPOLIA),
+    ).toThrow(/does not match configured network/);
+    expect(() =>
+      mapFacilitatorReceiptToSettleEvidence({
+        receipt: {
+          success: true,
+          settleId: "settle-net",
+          network: NETWORK_BASE_SEPOLIA,
+        },
+        network: NETWORK_BASE_MAINNET,
+        price: DEFAULT_PRODUCT_PRICE,
+        payTo: PAY_TO,
+        resourceUrl: RESOURCE_URL,
+        resourceId: RESOURCE_ID,
+        requestId: "req-lead2",
+      }),
+    ).toThrow(/does not match configured network/);
+  });
+
+  it("TA-229 Lead 3: prefers receipt amount/payTo when present", () => {
+    const wire = mapFacilitatorReceiptToSettleEvidence({
+      receipt: {
+        success: true,
+        settleId: "settle-amt",
+        amount: "20000",
+        payTo: "0x00000000000000000000000000000000000000bb",
+      },
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: RESOURCE_URL,
+      resourceId: RESOURCE_ID,
+      requestId: "req-lead3",
+    });
+    expect(wire.amount).toBe("20000");
+    expect(wire.pay_to.toLowerCase()).toBe(
+      "0x00000000000000000000000000000000000000bb",
+    );
   });
 
   it("digests payment payload material for unknown-path idempotency", async () => {
@@ -267,7 +335,8 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
           payment_id: null,
           reconcile_ticket_id: "ticket-1",
           reused: false,
-          message: "unknown settle status; queued for reconciliation (no recharge)",
+          message:
+            "unknown settle status; queued for reconciliation (no recharge)",
         };
       },
     };
@@ -290,21 +359,23 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
   });
 
   it("HTTP transport posts evidence JSON via injected fetchImpl", async () => {
-    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as {
-        evidence: WorkerSettleEvidenceWire;
-        deliverable: Record<string, unknown>;
-      };
-      expect(body.evidence.settle_id).toBe("settle-http");
-      expect(body.deliverable).toEqual({ status: "ok" });
-      return new Response(
-        JSON.stringify({
-          kind: "granted",
-          payment_id: "cdp:eip155:84532:settle:settle-http",
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    });
+    const fetchImpl = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as {
+          evidence: WorkerSettleEvidenceWire;
+          deliverable: Record<string, unknown>;
+        };
+        expect(body.evidence.settle_id).toBe("settle-http");
+        expect(body.deliverable).toEqual({ status: "ok" });
+        return new Response(
+          JSON.stringify({
+            kind: "granted",
+            payment_id: "cdp:eip155:84532:settle:settle-http",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    );
     const transport = createHttpEntitlementTransport({
       fetchImpl,
       intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
@@ -315,7 +386,74 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
       deliverable: { status: "ok" },
     });
     expect(result.kind).toBe("granted");
-    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("TA-229 Lead 1: rejects non-loopback http intakeUrl", () => {
+    expect(() =>
+      assertAllowedEntitlementIntakeUrl(
+        "http://evil.example/v1/entitlement/cdp-settle",
+      ),
+    ).toThrow(/must use https/);
+    expect(() =>
+      createHttpEntitlementTransport({
+        fetchImpl: vi.fn(),
+        intakeUrl: "http://evil.example/v1/entitlement/cdp-settle",
+      }),
+    ).toThrow(/must use https/);
+    expect(
+      assertAllowedEntitlementIntakeUrl(
+        "http://localhost:8787/v1/entitlement/cdp-settle",
+      ).hostname,
+    ).toBe("localhost");
+  });
+
+  it("TA-229 Lead 1: signs body when shared secret present", async () => {
+    const fetchImpl = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = init?.headers as Record<string, string>;
+        expect(headers["x-terrahash-entitlement-secret"]).toBe("test-secret");
+        expect(headers["x-terrahash-entitlement-timestamp"]).toBe("1700000000");
+        expect(headers["x-terrahash-entitlement-signature"]).toMatch(
+          /^[0-9a-f]{64}$/,
+        );
+        return new Response(JSON.stringify({ kind: "granted" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    );
+    const transport = createHttpEntitlementTransport({
+      fetchImpl,
+      intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+      sharedSecret: "test-secret",
+      nowSeconds: () => "1700000000",
+    });
+    const client = new EntitlementClient({ enabled: true, transport });
+    const result = await client.reportSettle({
+      evidence: confirmedWire({ settle_id: "settle-sig" }),
+    });
+    expect(result.kind).toBe("granted");
+  });
+
+  it("rejects unknown intake outcome kinds", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ kind: "totally-bogus" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const transport = createHttpEntitlementTransport({
+      fetchImpl,
+      intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+    });
+    const client = new EntitlementClient({ enabled: true, transport });
+    const result = await client.reportSettle({
+      evidence: confirmedWire({ settle_id: "settle-bogus" }),
+    });
+    expect(result.kind).toBe("transport_error");
+    expect(result.message).toMatch(/unknown kind/);
   });
 });
 

@@ -57,7 +57,8 @@ export function usdMoneyToAtomicUsdc(price: string): string {
     throw new Error(`USD fraction exceeds ${USDC_DECIMALS} decimals: ${price}`);
   }
   const fracPadded = fracRaw.padEnd(USDC_DECIMALS, "0");
-  const atomic = whole * 10n ** BigInt(USDC_DECIMALS) + BigInt(fracPadded || "0");
+  const atomic =
+    whole * 10n ** BigInt(USDC_DECIMALS) + BigInt(fracPadded || "0");
   if (atomic < 1n) {
     throw new Error(`atomic USDC amount must be >= 1: ${price}`);
   }
@@ -104,7 +105,9 @@ export function assertValidSettleEvidenceWire(
     throw new Error("settle evidence pay_to must be a 0x EVM address");
   }
   if (!/^[1-9][0-9]*$/.test(wire.amount)) {
-    throw new Error("settle evidence amount must be a positive atomic integer string");
+    throw new Error(
+      "settle evidence amount must be a positive atomic integer string",
+    );
   }
   if (wire.settle_status === "confirmed") {
     if (!wire.settle_id || wire.settle_id.trim().length === 0) {

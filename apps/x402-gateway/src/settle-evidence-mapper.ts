@@ -1,10 +1,13 @@
 /**
- * Map a CDP facilitator settle attempt into Autopilot wire evidence (TA-218).
+ * Map a CDP facilitator settle attempt into Autopilot wire evidence (TA-218/TA-229).
  *
  * Trusted evidence path: Autopilot intake must call
  * `CdpSettleEvidence.from_facilitator_receipt` with these fields. This mapper
  * does not set a Worker-local "verified" flag that Autopilot would trust —
  * sealing happens on the Autopilot side only.
+ *
+ * AppSec (TA-229): configured network is authoritative; failure indicators win
+ * over settleStatus; prefer receipt amount/payTo when present.
  */
 
 import {
@@ -27,8 +30,13 @@ export type FacilitatorSettleReceipt = {
   transactionHash?: string | null;
   txHash?: string | null;
   network?: string | null;
+  /** Settled atomic amount or `$` money string when facilitator returns it. */
+  amount?: string | null;
+  /** Settled payee when facilitator/chain returns it. */
+  payTo?: string | null;
+  pay_to?: string | null;
   success?: boolean | null;
-  /** When true / omitted with success, treat as confirmed; explicit override wins. */
+  /** Explicit status; overridden by failure indicators (TA-229 Lead 4). */
   settleStatus?: SettleStatus | null;
   /** Opaque facilitator error / timeout marker for unknown vs failed. */
   status?: string | null;
@@ -38,8 +46,9 @@ export type MapSettleEvidenceInput = {
   receipt: FacilitatorSettleReceipt;
   /** CAIP-2 network expected for this resource (e.g. eip155:84532). */
   network: string;
-  /** x402 Money string for the resource (`$0.01`). */
+  /** x402 Money string for the resource (`$0.01`) when receipt omits amount. */
   price: string;
+  /** Configured pay-to when receipt omits payee. */
   payTo: string;
   resourceUrl: string;
   resourceId: string;
@@ -70,39 +79,117 @@ function normalizeSettleId(receipt: FacilitatorSettleReceipt): string | null {
   return value.length > 0 ? value : null;
 }
 
+function normalizeCaip2Network(network: string): string {
+  return network.trim().toLowerCase();
+}
+
 /**
- * Derive settle_status from an explicit field, success flag, or status token.
- * Timeouts / indeterminate facilitator replies → unknown (reconcile, no recharge).
+ * Configured network is authoritative (TA-229 Lead 2).
+ * Receipt may omit network; if present it must match configured CAIP-2.
+ */
+export function resolveEvidenceNetwork(
+  configured: string,
+  receiptNetwork: string | null | undefined,
+): string {
+  const expected = normalizeCaip2Network(configured);
+  if (!expected) {
+    throw new Error("configured network is required for settle evidence");
+  }
+  if (receiptNetwork === null || receiptNetwork === undefined) {
+    return expected;
+  }
+  const fromReceipt = normalizeCaip2Network(String(receiptNetwork));
+  if (!fromReceipt) {
+    return expected;
+  }
+  if (fromReceipt !== expected) {
+    throw new Error(
+      `receipt network ${fromReceipt} does not match configured network ${expected}`,
+    );
+  }
+  return expected;
+}
+
+function looksLikeFailure(receipt: FacilitatorSettleReceipt): boolean {
+  if (receipt.success === false) {
+    return true;
+  }
+  const statusToken = (receipt.status ?? "").trim().toLowerCase();
+  return (
+    statusToken === "failed" ||
+    statusToken === "error" ||
+    statusToken === "rejected"
+  );
+}
+
+function looksLikeUnknown(receipt: FacilitatorSettleReceipt): boolean {
+  const statusToken = (receipt.status ?? "").trim().toLowerCase();
+  return (
+    statusToken === "unknown" ||
+    statusToken === "timeout" ||
+    statusToken === "pending"
+  );
+}
+
+/**
+ * Derive settle_status from success / status tokens / settleStatus.
+ * Failure indicators win over settleStatus (TA-229 Lead 4).
+ * Timeouts / indeterminate → unknown (reconcile, no recharge).
  */
 export function deriveSettleStatus(
   receipt: FacilitatorSettleReceipt,
 ): SettleStatus {
-  if (receipt.settleStatus) {
-    return receipt.settleStatus;
+  if (looksLikeFailure(receipt)) {
+    return "failed";
   }
-  const statusToken = (receipt.status ?? "").trim().toLowerCase();
-  if (
-    statusToken === "unknown" ||
-    statusToken === "timeout" ||
-    statusToken === "pending"
-  ) {
+  if (looksLikeUnknown(receipt)) {
     return "unknown";
   }
-  if (
-    statusToken === "failed" ||
-    statusToken === "error" ||
-    statusToken === "rejected"
-  ) {
-    return "failed";
-  }
-  if (receipt.success === false) {
-    return "failed";
+  if (receipt.settleStatus) {
+    // Confirmed only when no failure/unknown indicators competed above.
+    return receipt.settleStatus;
   }
   if (receipt.success === true) {
     return "confirmed";
   }
   // Indeterminate: do not auto-confirm.
   return "unknown";
+}
+
+/**
+ * Prefer facilitator-returned amount (atomic or `$` money); else Worker price.
+ * Autopilot expectation remains the hard gate (TA-229 Lead 3).
+ */
+export function resolveEvidenceAmount(
+  receipt: FacilitatorSettleReceipt,
+  configuredPrice: string,
+): string {
+  const raw = receipt.amount;
+  if (raw !== null && raw !== undefined && String(raw).trim().length > 0) {
+    const value = String(raw).trim();
+    if (value.startsWith("$")) {
+      return usdMoneyToAtomicUsdc(value);
+    }
+    if (/^[1-9][0-9]*$/.test(value)) {
+      return value;
+    }
+    throw new Error(`invalid receipt amount for settle evidence: ${value}`);
+  }
+  return usdMoneyToAtomicUsdc(configuredPrice);
+}
+
+/**
+ * Prefer facilitator-returned payee; else Worker config pay-to.
+ */
+export function resolveEvidencePayTo(
+  receipt: FacilitatorSettleReceipt,
+  configuredPayTo: string,
+): string {
+  const raw = receipt.payTo ?? receipt.pay_to ?? null;
+  if (raw !== null && raw !== undefined && String(raw).trim().length > 0) {
+    return String(raw).trim();
+  }
+  return configuredPayTo.trim();
 }
 
 /**
@@ -114,15 +201,17 @@ export function mapFacilitatorReceiptToSettleEvidence(
   const settleStatus = deriveSettleStatus(input.receipt);
   const settleId = normalizeSettleId(input.receipt);
   const settleTxHash = normalizeTxHash(input.receipt);
-  const network = (input.receipt.network ?? input.network).trim();
+  const network = resolveEvidenceNetwork(input.network, input.receipt.network);
+  const amount = resolveEvidenceAmount(input.receipt, input.price);
+  const payTo = resolveEvidencePayTo(input.receipt, input.payTo);
 
   const wire: WorkerSettleEvidenceWire = {
     schema_version: SETTLE_EVIDENCE_SCHEMA_VERSION,
     facilitator: "cdp",
     network,
-    amount: usdMoneyToAtomicUsdc(input.price),
+    amount,
     asset: "USDC",
-    pay_to: input.payTo.trim(),
+    pay_to: payTo,
     resource_url: input.resourceUrl.trim(),
     resource_id: input.resourceId.trim(),
     request_id: input.requestId.trim(),
