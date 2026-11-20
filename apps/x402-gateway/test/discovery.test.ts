@@ -40,11 +40,25 @@ describe("bazaar discovery metadata", () => {
     );
   });
 
-  it("marks the useful product contract as proposed / price unapproved", () => {
+  it("marks founder-approved $0.01 product price on Option B public-chain slice", () => {
     const contract = proposedNetworkOverviewContract();
     expect(contract.status).toBe("proposed");
-    expect(contract.priceProposal.approved).toBe(false);
+    expect(contract.priceProposal.approved).toBe(true);
+    expect(contract.priceProposal.amount).toBe("$0.01");
+    expect(contract.priceProposal.network).toBe("eip155:84532");
     expect(contract.upstream.capability).toBe("get_network_overview");
+    expect(contract.upstream.provider).toBe("public-chain");
+    expect(contract.upstream.licenseCommercialRedistribution).toBe(
+      "option-b-public-chain-slice",
+    );
     expect(contract.entitlement.cdpAdapter).toBe("proposed");
+    expect(contract.outputExample.data).not.toHaveProperty("hashrate_eh_s");
+    expect(contract.outputExample.provenance.source).toBe("public-chain");
+    expect(contract.outputExample.provenance).toHaveProperty(
+      "freshness_limit_seconds",
+    );
+    expect(contract.outputExample.provenance).toHaveProperty(
+      "source_timestamp",
+    );
   });
 });

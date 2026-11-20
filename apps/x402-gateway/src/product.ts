@@ -1,11 +1,12 @@
 /**
- * Proposed first paid product slice — contract fixture only.
+ * Proposed first paid product slice — Option B contract fixture (TA-214).
  *
- * Owner of useful data: btc-insights-mcp-server capability `get_network_overview`.
- * Canonical ledger: terrahash-autopilot `packages/entitlement` (MG PAYMENT-CONTEXT
- * today; CDP settle evidence adapter is PROPOSED / not implemented).
+ * Owner of useful data: btc-insights-mcp-server capability `get_network_overview`
+ * (shared builder TA-212; Worker may stub until then). Canonical ledger:
+ * terrahash-autopilot `packages/entitlement` (CDP settle evidence adapter proposed).
  *
  * This Worker must not invent an independent ledger or mint MG JWTs for CDP.
+ * Settle registration stays off; stale/unavailable → handler ≥400 cancels settle.
  */
 
 import {
@@ -14,7 +15,7 @@ import {
   paidProductBazaarExtensions,
 } from "./discovery";
 import {
-  DEFAULT_PAID_PRICE,
+  DEFAULT_PRODUCT_PRICE,
   NETWORK_BASE_SEPOLIA,
   PAID_PRODUCT_PATH,
   PAID_PRODUCT_ROUTE,
@@ -32,19 +33,20 @@ export type ProposedProductContract = {
   outputExample: typeof PAID_PRODUCT_OUTPUT_EXAMPLE;
   description: string;
   priceProposal: {
-    amount: typeof DEFAULT_PAID_PRICE;
+    amount: typeof DEFAULT_PRODUCT_PRICE;
     currency: "USD";
     asset: "USDC";
     network: typeof NETWORK_BASE_SEPOLIA;
     recipientBinding: "Worker pay-to binding aliases";
-    approved: false;
+    /** Founder Decision 1 (2026-11-18): $0.01 Sepolia intro approved. */
+    approved: true;
     note: string;
   };
   upstream: {
     repo: "btc-insights-mcp-server";
     capability: "get_network_overview";
-    provider: "hashrate-index";
-    licenseCommercialRedistribution: "unknown";
+    provider: "public-chain";
+    licenseCommercialRedistribution: "option-b-public-chain-slice";
   };
   entitlement: {
     owner: "terrahash-autopilot/packages/entitlement";
@@ -55,7 +57,9 @@ export type ProposedProductContract = {
     unpaid: "402 Payment Required";
     invalidPayment: "402 / reject without delivery";
     originMissing: "503 without settlement registration";
+    upstreamStaleOrUnavailable: "handler >=400 cancels settle; no charge";
     paidButUndelivered: "cancel settle when handler fails (middleware semantics)";
+    settleUnknown: "Autopilot reconciliation; no automatic recharge";
     refund: "no automated refund; escalate to operator";
   };
   bazaarExtensions: ReturnType<typeof paidProductBazaarExtensions>;
@@ -76,19 +80,19 @@ export function proposedNetworkOverviewContract(): ProposedProductContract {
     outputExample: PAID_PRODUCT_OUTPUT_EXAMPLE,
     description: PAID_PRODUCT_DESCRIPTION,
     priceProposal: {
-      amount: DEFAULT_PAID_PRICE,
+      amount: DEFAULT_PRODUCT_PRICE,
       currency: "USD",
       asset: "USDC",
       network: NETWORK_BASE_SEPOLIA,
       recipientBinding: "Worker pay-to binding aliases",
-      approved: false,
-      note: "Diagnostic ping price is not approved product pricing; founder must set X402_PRICE before enablement.",
+      approved: true,
+      note: "Founder-approved $0.01 intro on Base Sepolia (Decision 1). Distinct from diagnostic X402_PRICE / ping. Mainnet and product settle registration remain separately gated.",
     },
     upstream: {
       repo: "btc-insights-mcp-server",
       capability: "get_network_overview",
-      provider: "hashrate-index",
-      licenseCommercialRedistribution: "unknown",
+      provider: "public-chain",
+      licenseCommercialRedistribution: "option-b-public-chain-slice",
     },
     entitlement: {
       owner: "terrahash-autopilot/packages/entitlement",
@@ -99,8 +103,10 @@ export function proposedNetworkOverviewContract(): ProposedProductContract {
       unpaid: "402 Payment Required",
       invalidPayment: "402 / reject without delivery",
       originMissing: "503 without settlement registration",
+      upstreamStaleOrUnavailable: "handler >=400 cancels settle; no charge",
       paidButUndelivered:
         "cancel settle when handler fails (middleware semantics)",
+      settleUnknown: "Autopilot reconciliation; no automatic recharge",
       refund: "no automated refund; escalate to operator",
     },
     bazaarExtensions: paidProductBazaarExtensions(),

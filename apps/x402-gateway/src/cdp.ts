@@ -21,7 +21,18 @@ import {
   PAID_PRODUCT_DESCRIPTION,
 } from "./discovery";
 import type { CdpRuntimeConfig, WorkerEnv } from "./env";
-import { PAID_PING_PATH, PAID_PRODUCT_PATH, resolveCdpConfig } from "./env";
+import {
+  PAID_PING_PATH,
+  PAID_PRODUCT_PATH,
+  PAID_PRODUCT_ROUTE,
+  resolveCdpConfig,
+} from "./env";
+import {
+  cancelsSettlement,
+  resolveProductDelivery,
+  type OverviewDeliveryStub,
+  type ProductDeliveryResult,
+} from "./product-delivery";
 import { jsonResponse, withRequestId } from "./response";
 
 type Bindings = WorkerEnv;
@@ -34,13 +45,42 @@ type PaidAppCache = {
 
 let paidAppCache: PaidAppCache | null = null;
 
+/**
+ * Settle-registered routes for the live Worker. Product path is intentionally
+ * omitted — TA-214 keeps `GET /v1/paid/insights/network-overview` fail-closed
+ * without settle registration until D1–D7 + TA-221.
+ */
 export function buildPaidRoutes(config: CdpRuntimeConfig) {
-  return buildPaidPingRouteConfig({
+  const routes = buildPaidPingRouteConfig({
     scheme: "exact",
     price: config.price,
     network: config.network,
     payTo: config.payToAddress,
   });
+  if (PAID_PRODUCT_ROUTE in routes) {
+    throw new Error(
+      "Product route must not be settle-registered on the live Worker",
+    );
+  }
+  return routes;
+}
+
+/**
+ * JSON body for product handler responses (live fail-closed + D2 harness).
+ * Omits `detail` so internal upstream reasons never reach clients (TA-225).
+ */
+export function productDeliveryHttpBody(
+  result: ProductDeliveryResult,
+): Record<string, unknown> {
+  if (result.ok) {
+    return { ...result.body };
+  }
+  return {
+    error: result.error,
+    message: result.message,
+    resource: result.resource,
+    description: PAID_PRODUCT_DESCRIPTION,
+  };
 }
 
 function configFingerprint(config: CdpRuntimeConfig): string {
@@ -49,6 +89,7 @@ function configFingerprint(config: CdpRuntimeConfig): string {
     config.payToAddress,
     config.network,
     config.price,
+    config.productPrice,
     config.facilitatorEndpoint,
     config.productEnabled ? "product:on" : "product:off",
     config.productDeliveryReady ? "delivery:ready" : "delivery:blocked",
@@ -115,15 +156,32 @@ export function resetPaidAppCacheForTests(): void {
   paidAppCache = null;
 }
 
-function productUnavailableResponse(requestId: string): Response {
+/**
+ * Live product path response: Option B stub defaults to unavailable (≥400)
+ * and is never settle-registered. Same delivery evaluator as the D2 harness.
+ */
+export function productFailClosedResponse(
+  requestId: string,
+  stub?: OverviewDeliveryStub,
+): Response {
+  const result = resolveProductDelivery(stub);
+  if (!cancelsSettlement(result) && result.ok) {
+    // Live Worker must not serve a successful paid body while settle is off.
+    return jsonResponse(
+      {
+        error: "upstream_unavailable",
+        message:
+          "Paid product path is not settle-registered; delivery withheld.",
+        resource: "btc.network_overview",
+        description: PAID_PRODUCT_DESCRIPTION,
+      },
+      503,
+      requestId,
+    );
+  }
   return jsonResponse(
-    {
-      error: "service_unavailable",
-      message: "Paid product path is not available.",
-      resource: "btc.network_overview",
-      description: PAID_PRODUCT_DESCRIPTION,
-    },
-    503,
+    productDeliveryHttpBody(result),
+    result.status,
     requestId,
   );
 }
@@ -140,10 +198,9 @@ export async function handleCdpRequest(
   const url = new URL(request.url);
 
   if (url.pathname === PAID_PRODUCT_PATH) {
-    // Fail closed: no settleable product registration until an approved
-    // origin/entitlement delivery contract exists in a sibling repo.
-    // Even with product flags set, this Worker does not yet deliver data.
-    return productUnavailableResponse(requestId);
+    // Fail closed: no settleable product registration (TA-214 / Decision 2).
+    // Stale/unavailable stub returns ≥400 before any settle could run.
+    return productFailClosedResponse(requestId);
   }
 
   if (url.pathname !== PAID_PING_PATH) {
