@@ -13,7 +13,11 @@ export default defineConfig({
       {
         test: {
           name: "unit",
-          include: ["test/env.test.ts", "test/discovery.test.ts"],
+          include: [
+            "test/env.test.ts",
+            "test/discovery.test.ts",
+            "test/product-delivery.test.ts",
+          ],
           environment: "node",
         },
       },

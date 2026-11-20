@@ -25,17 +25,19 @@ retail Coinbase MCP curated-catalog acceptance.
 
 ## Modes
 
-| `X402_SETTLE_MODE`        | Secrets / flags                      | Behavior                                                               |
-| ------------------------- | ------------------------------------ | ---------------------------------------------------------------------- |
-| `stub` (Wrangler default) | any                                  | Health only; paid paths `404`; **no settle**                           |
-| `cdp`                     | incomplete / mainnet without opt-in  | `/v1/paid/ping` → `503`                                                |
-| `cdp`                     | complete (testnet or mainnet+opt-in) | `GET /v1/paid/ping` gated by x402 exact USDC via CDP + Bazaar metadata |
-| any                       | product delivery not ready (default) | `GET /v1/paid/insights/network-overview` → `503` (no settle)           |
+| `X402_SETTLE_MODE`        | Secrets / flags                      | Behavior                                                                           |
+| ------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `stub` (Wrangler default) | any                                  | Health only; paid paths `404`; **no settle**                                       |
+| `cdp`                     | incomplete / mainnet without opt-in  | `/v1/paid/ping` → `503`                                                            |
+| `cdp`                     | complete (testnet or mainnet+opt-in) | `GET /v1/paid/ping` gated by x402 exact USDC via CDP + Bazaar metadata             |
+| any                       | product delivery not ready (default) | `GET /v1/paid/insights/network-overview` → `≥400` / `503` (no settle registration) |
 
 Product price is **`X402_PRODUCT_PRICE`** (default `$0.01`, founder-approved
 Sepolia intro) and is **distinct** from diagnostic ping **`X402_PRICE`**.
 Product settle registration stays off until pre-payment demonstration gates
 pass; public product examples use the Option B rights-cleared field set only.
+Stale/unavailable Option B stubs return ≥400 so `@x402/hono` would cancel
+settle (D2); the live Worker does not register the product route for payment.
 
 Deploy is safe without secrets. **Elvis must set Cloudflare Worker secrets +
 USDC wallet before arming settle.** Live settle is not authorized by deploy

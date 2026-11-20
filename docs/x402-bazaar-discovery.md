@@ -12,7 +12,9 @@ tracks Worker-local behavior.
 - Proposed product `GET /v1/paid/insights/network-overview` stays fail-closed
   (no settle registration) until sibling delivery/entitlement demonstration
   gates pass. Public product example metadata is Option B (rights-cleared
-  public-chain fields only; no Hashrate Index–derived metrics).
+  public-chain fields only; no Hashrate Index–derived metrics). Stale or
+  unavailable delivery stubs return ≥400 so settle would cancel (D2 harness);
+  the live Worker still does not register the product route for payment.
 
 ## Indexing is external
 

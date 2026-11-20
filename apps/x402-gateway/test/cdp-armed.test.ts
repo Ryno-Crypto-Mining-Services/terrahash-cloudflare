@@ -83,13 +83,14 @@ describe("x402 gateway Worker (cdp armed, mocked facilitator supported)", () => 
     }
   });
 
-  it("keeps proposed product fail-closed without settle", async () => {
+  it("keeps proposed product fail-closed without settle registration", async () => {
     const response = await SELF.fetch(
       "https://worker.test/v1/paid/insights/network-overview",
     );
+    expect(response.status).toBeGreaterThanOrEqual(400);
     expect(response.status).toBe(503);
     const body = (await response.json()) as Record<string, unknown>;
-    expect(body.error).toBe("service_unavailable");
+    expect(body.error).toBe("upstream_unavailable");
     expect(body.resource).toBe("btc.network_overview");
     expect(response.headers.get("PAYMENT-REQUIRED")).toBeNull();
     expect(response.headers.get("payment-required")).toBeNull();

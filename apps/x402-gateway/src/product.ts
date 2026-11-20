@@ -1,11 +1,12 @@
 /**
- * Proposed first paid product slice — contract fixture only.
+ * Proposed first paid product slice — Option B contract fixture (TA-214).
  *
- * Owner of useful data: btc-insights-mcp-server capability `get_network_overview`.
- * Canonical ledger: terrahash-autopilot `packages/entitlement` (MG PAYMENT-CONTEXT
- * today; CDP settle evidence adapter is PROPOSED / not implemented).
+ * Owner of useful data: btc-insights-mcp-server capability `get_network_overview`
+ * (shared builder TA-212; Worker may stub until then). Canonical ledger:
+ * terrahash-autopilot `packages/entitlement` (CDP settle evidence adapter proposed).
  *
  * This Worker must not invent an independent ledger or mint MG JWTs for CDP.
+ * Settle registration stays off; stale/unavailable → handler ≥400 cancels settle.
  */
 
 import {

@@ -31,9 +31,10 @@ describe("x402 gateway Worker (cdp mode without secrets)", () => {
     const response = await SELF.fetch(
       "https://worker.test/v1/paid/insights/network-overview",
     );
+    expect(response.status).toBeGreaterThanOrEqual(400);
     expect(response.status).toBe(503);
     const body = (await response.json()) as Record<string, unknown>;
-    expect(body.error).toBe("service_unavailable");
+    expect(body.error).toBe("upstream_unavailable");
     expect(response.headers.get("PAYMENT-REQUIRED")).toBeNull();
   });
 
