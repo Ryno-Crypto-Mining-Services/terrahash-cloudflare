@@ -14,7 +14,6 @@ import {
   buildOptionBEnvelope,
   DEFAULT_FRESHNESS_LIMIT_SECONDS,
   parseIsoTimestampUtc,
-  PUBLIC_CHAIN_SOURCE,
   validateOptionBEnvelope,
   type NetworkOverviewEnvelope,
   type OptionBContractErrorCode,
@@ -263,31 +262,6 @@ export function resolveProductDelivery(
   stub?: OverviewDeliveryStub,
 ): ProductDeliveryResult {
   return toProductDeliveryResult(evaluateOverviewDelivery(stub));
-}
-
-/**
- * Offline/mocked Option B path: rebuild rights-cleared envelope from fixture
- * metrics with the current clock (D1 / D3 / D7). Static fixture stamps are
- * not trusted for freshness (TA-228 Lead 1). Does not open settle registration.
- */
-export function resolveOptionBFixtureDelivery(options?: {
-  freshnessLimitSeconds?: number;
-  now?: Date;
-}): ProductDeliveryResult {
-  const now = options?.now ?? new Date();
-  const sourceTimestamp = new Date(now.getTime() - 5_000);
-  return resolveProductDelivery({
-    mode: "observation",
-    observation: {
-      blockHeight: PAID_NETWORK_OVERVIEW_FIXTURE.data.block_height.value,
-      difficulty: PAID_NETWORK_OVERVIEW_FIXTURE.data.difficulty.value,
-      sourceTimestamp,
-      source: PUBLIC_CHAIN_SOURCE,
-    },
-    observedAt: now,
-    freshnessLimitSeconds:
-      options?.freshnessLimitSeconds ?? DEFAULT_FRESHNESS_LIMIT_SECONDS,
-  });
 }
 
 /**

@@ -159,9 +159,9 @@ export function resetPaidAppCacheForTests(): void {
 
 /**
  * Live product path response: defaults to unavailable (≥400) and is never
- * settle-registered. Offline/mocked Option B fixture delivery is exercised in
- * unit + harness tests (TA-217); live Worker still withholds a 200 body while
- * settle registration is off.
+ * settle-registered. Static Option B fixture stamps stay as authored and are
+ * never relabeled fresh in production (TA-235); live Worker still withholds a
+ * 200 body while settle registration is off.
  */
 export function productFailClosedResponse(
   requestId: string,
