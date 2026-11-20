@@ -60,5 +60,7 @@ describe("bazaar discovery metadata", () => {
     expect(contract.outputExample.provenance).toHaveProperty(
       "source_timestamp",
     );
+    expect(contract.outputExample.data.block_height.unit).toBe("blocks");
+    expect(contract.outputExample.data.difficulty.unit).toBe("dimensionless");
   });
 });

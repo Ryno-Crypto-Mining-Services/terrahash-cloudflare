@@ -3,10 +3,12 @@
   "include": [
     "src/**/*.ts",
     "test/**/*.ts",
+    "fixtures/**/*.json",
     "vitest.config.ts",
     "worker-configuration.d.ts"
   ],
   "compilerOptions": {
+    "resolveJsonModule": true,
     "types": ["@cloudflare/vitest-plugin/types", "vitest/globals"]
   }
 }

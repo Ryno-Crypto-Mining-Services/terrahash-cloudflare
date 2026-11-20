@@ -1,8 +1,8 @@
 /**
- * Proposed first paid product slice — Option B contract fixture (TA-214).
+ * Proposed first paid product slice — Option B contract fixture (TA-214 / TA-217).
  *
  * Owner of useful data: btc-insights-mcp-server capability `get_network_overview`
- * (shared builder TA-212; Worker may stub until then). Canonical ledger:
+ * (shared builder TA-212; Worker offline/mocked delivery TA-217). Canonical ledger:
  * terrahash-autopilot `packages/entitlement` (CDP settle evidence adapter proposed).
  *
  * This Worker must not invent an independent ledger or mint MG JWTs for CDP.

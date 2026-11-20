@@ -1,16 +1,26 @@
 /**
- * Option B network-overview delivery stub (TA-214 / D2).
+ * Option B network-overview delivery (TA-214 / TA-217).
  *
- * BTC Insights owns the real shared builder (TA-212). Until that lands, this
- * Worker may stub delivery. Stale or unavailable snapshots must fail closed
+ * BTC Insights owns the shared builder (`network_overview_product.py`).
+ * This Worker validates the same envelope contract and serves an offline /
+ * mocked rights-cleared path. Stale or unavailable snapshots must fail closed
  * with HTTP ≥400 so `@x402/hono` cancels settle (no charge).
  *
- * This module does not register settlement, mint MG JWTs, or keep a ledger.
+ * Live settle registration stays off until D1–D7 + TA-221.
+ * This module does not mint MG JWTs or keep a ledger.
  */
 
-import { PAID_PRODUCT_OUTPUT_EXAMPLE } from "./discovery";
+import {
+  buildOptionBEnvelope,
+  DEFAULT_FRESHNESS_LIMIT_SECONDS,
+  validateOptionBEnvelope,
+  type NetworkOverviewEnvelope,
+  type OptionBContractErrorCode,
+  type PublicChainOverviewObservation,
+} from "./option-b-contract";
+import { PAID_NETWORK_OVERVIEW_FIXTURE } from "./option-b-fixtures";
 
-export type NetworkOverviewEnvelope = typeof PAID_PRODUCT_OUTPUT_EXAMPLE;
+export type { NetworkOverviewEnvelope };
 
 export type DeliveryFreshness =
   | { kind: "fresh"; envelope: NetworkOverviewEnvelope }
@@ -46,23 +56,62 @@ export type ProductDeliverySuccess = {
 export type ProductDeliveryResult =
   ProductDeliverySuccess | ProductDeliveryFailure;
 
-/** Default freshness limit for Option B stub until BTC Insights builder lands. */
-export const DEFAULT_FRESHNESS_LIMIT_SECONDS = 300;
+export { DEFAULT_FRESHNESS_LIMIT_SECONDS };
 
 /**
- * Stub provider used until TA-212 shared builder is wired (TA-217).
- * Defaults to unavailable so product settle registration must stay off.
+ * Delivery input for offline/mocked Option B wiring (TA-217).
+ *
+ * - `unavailable` / `stale`: fail closed (≥400, cancel settle)
+ * - `fresh`: rights-cleared envelope (fixture by default, or explicit)
+ * - `observation`: rebuild via shared Option B contract (freshness enforced)
  */
 export type OverviewDeliveryStub = {
-  mode: "unavailable" | "stale" | "fresh";
+  mode: "unavailable" | "stale" | "fresh" | "observation";
   /** When mode is fresh/stale, optional observed age for freshness checks. */
   ageSeconds?: number;
   freshnessLimitSeconds?: number;
   envelope?: NetworkOverviewEnvelope;
+  /**
+   * When mode is `observation`, build the Option B envelope from this
+   * public-chain observation (BTC Insights builder semantics).
+   */
+  observation?: PublicChainOverviewObservation;
+  /** Assembly clock for observation mode (defaults to now). */
+  observedAt?: Date;
   /** Internal/operator reason only — never returned in public HTTP bodies. */
   reason?: string;
 };
 
+function mapContractErrorToFreshness(
+  code: OptionBContractErrorCode,
+  message: string,
+  limitSeconds: number,
+): DeliveryFreshness {
+  switch (code) {
+    case "network_overview_stale":
+      return {
+        kind: "stale",
+        reason: message,
+        ageSeconds: limitSeconds + 1,
+        limitSeconds,
+      };
+    case "network_overview_timestamp_skew":
+    case "network_overview_unavailable":
+    case "network_overview_source_invalid":
+    case "network_overview_allowlist_violation":
+    case "network_overview_hi_fields_blocked":
+      return { kind: "unavailable", reason: message };
+    default: {
+      const _exhaustive: never = code;
+      return _exhaustive;
+    }
+  }
+}
+
+/**
+ * Resolve Option B delivery. Default is unavailable so product settle
+ * registration must stay off on the live Worker.
+ */
 export function evaluateOverviewDelivery(
   stub: OverviewDeliveryStub = { mode: "unavailable" },
 ): DeliveryFreshness {
@@ -74,7 +123,7 @@ export function evaluateOverviewDelivery(
         kind: "unavailable",
         reason:
           stub.reason ??
-          "Option B overview delivery is not ready (BTC Insights builder pending).",
+          "Option B overview delivery is not ready (offline path unset).",
       };
     case "stale": {
       const ageSeconds = stub.ageSeconds ?? limit + 1;
@@ -88,7 +137,6 @@ export function evaluateOverviewDelivery(
     }
     case "fresh": {
       // Enforce age even when callers label the stub "fresh" (TA-225 Lead 1).
-      // Once TA-217 wires the real builder, over-age snapshots must not settle.
       if (stub.ageSeconds !== undefined && stub.ageSeconds > limit) {
         return {
           kind: "stale",
@@ -99,18 +147,48 @@ export function evaluateOverviewDelivery(
           limitSeconds: limit,
         };
       }
+
+      const candidate = stub.envelope ?? PAID_NETWORK_OVERVIEW_FIXTURE;
+      const validated = validateOptionBEnvelope(candidate);
+      if (!validated.ok) {
+        return mapContractErrorToFreshness(
+          validated.error.code,
+          validated.error.message,
+          limit,
+        );
+      }
       return {
         kind: "fresh",
-        envelope:
-          stub.envelope ??
-          ({
-            ...PAID_PRODUCT_OUTPUT_EXAMPLE,
-            provenance: {
-              ...PAID_PRODUCT_OUTPUT_EXAMPLE.provenance,
-              freshness_limit_seconds: limit,
-            },
-          } as NetworkOverviewEnvelope),
+        envelope: {
+          ...validated.envelope,
+          provenance: {
+            ...validated.envelope.provenance,
+            freshness_limit_seconds: limit,
+          },
+        },
       };
+    }
+    case "observation": {
+      if (!stub.observation) {
+        return {
+          kind: "unavailable",
+          reason:
+            stub.reason ??
+            "Option B observation delivery requires a public-chain observation.",
+        };
+      }
+      const built = buildOptionBEnvelope(stub.observation, {
+        observedAt: stub.observedAt,
+        freshnessLimitSeconds: limit,
+      });
+      if (!built.ok) {
+        return mapContractErrorToFreshness(
+          built.error.code,
+          built.error.message,
+          limit,
+        );
+      }
+      return { kind: "fresh", envelope: built.envelope };
     }
     default: {
       const _exhaustive: never = stub.mode;
@@ -160,6 +238,21 @@ export function resolveProductDelivery(
   stub?: OverviewDeliveryStub,
 ): ProductDeliveryResult {
   return toProductDeliveryResult(evaluateOverviewDelivery(stub));
+}
+
+/**
+ * Offline/mocked Option B path: return the rights-cleared paid fixture after
+ * contract validation (D1 / D3 / D7). Does not open settle registration.
+ */
+export function resolveOptionBFixtureDelivery(options?: {
+  freshnessLimitSeconds?: number;
+}): ProductDeliveryResult {
+  return resolveProductDelivery({
+    mode: "fresh",
+    freshnessLimitSeconds:
+      options?.freshnessLimitSeconds ?? DEFAULT_FRESHNESS_LIMIT_SECONDS,
+    envelope: PAID_NETWORK_OVERVIEW_FIXTURE,
+  });
 }
 
 /**
