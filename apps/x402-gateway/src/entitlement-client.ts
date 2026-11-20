@@ -8,6 +8,7 @@
  *
  * AppSec (TA-229 Lead 1): intake URL must be https except loopback for tests.
  * Optional HMAC signature headers accompany the shared secret when present.
+ * Fetch uses `redirect: "error"` so auth headers are never followed off-origin.
  *
  * Default: disabled → fail closed (no report). Product settle registration
  * remains off; this client is not wired into the live product route.
@@ -241,11 +242,14 @@ export function createHttpEntitlementTransport(options: {
           headers["x-terrahash-entitlement-signature"] =
             await signEntitlementBody(sharedSecret, timestamp, rawBody);
         }
+        // Do not follow redirects: secret/HMAC headers must not hop origins
+        // or downgrade to http (Bugbot / TA-229).
         const response = await fetchImpl(parsed.toString(), {
           method: "POST",
           headers,
           body: rawBody,
           signal: controller.signal,
+          redirect: "error",
         });
         if (!response.ok) {
           return {
@@ -271,12 +275,15 @@ export function createHttpEntitlementTransport(options: {
 export class EntitlementClient {
   private readonly enabled: boolean;
   private readonly transport: EntitlementTransport;
-  private readonly defaultDeliverable: Record<string, unknown> | null;
+  /** Only set when constructor/config provided a deliverable (incl. explicit null). */
+  private readonly defaultDeliverable:
+    Record<string, unknown> | null | undefined;
 
   constructor(config: EntitlementClientConfig) {
     this.enabled = config.enabled;
     this.transport = config.transport;
-    this.defaultDeliverable = config.deliverable ?? null;
+    // Preserve "omitted" vs explicit null — omit must not serialize as null.
+    this.defaultDeliverable = config.deliverable;
   }
 
   get isEnabled(): boolean {
@@ -297,10 +304,13 @@ export class EntitlementClient {
         message: "Autopilot entitlement reporter is disabled (fail closed)",
       };
     }
-    const deliverable = request.deliverable ?? this.defaultDeliverable;
+    const deliverable =
+      request.deliverable !== undefined
+        ? request.deliverable
+        : this.defaultDeliverable;
     return this.transport.postSettleEvidence(request.evidence, {
       signal: request.signal,
-      deliverable,
+      ...(deliverable !== undefined ? { deliverable } : {}),
     });
   }
 }
