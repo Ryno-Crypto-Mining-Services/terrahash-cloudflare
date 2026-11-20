@@ -194,16 +194,25 @@ export function resolveEvidencePayTo(
 
 /**
  * Build Autopilot wire evidence from a facilitator settle receipt + resource context.
+ *
+ * Confirmed requires `settle_id` (Autopilot payment_id). CDP receipts that only
+ * carry `success` + `transaction` (no settleId) must not throw after settle —
+ * they downgrade to `unknown` for reconcile (Bugbot / TA-229).
  */
 export function mapFacilitatorReceiptToSettleEvidence(
   input: MapSettleEvidenceInput,
 ): WorkerSettleEvidenceWire {
-  const settleStatus = deriveSettleStatus(input.receipt);
+  let settleStatus = deriveSettleStatus(input.receipt);
   const settleId = normalizeSettleId(input.receipt);
   const settleTxHash = normalizeTxHash(input.receipt);
   const network = resolveEvidenceNetwork(input.network, input.receipt.network);
   const amount = resolveEvidenceAmount(input.receipt, input.price);
   const payTo = resolveEvidencePayTo(input.receipt, input.payTo);
+
+  if (settleStatus === "confirmed" && !settleId) {
+    // Do not invent settle_id from tx hash (Autopilot #58 dual payment_id).
+    settleStatus = "unknown";
+  }
 
   const wire: WorkerSettleEvidenceWire = {
     schema_version: SETTLE_EVIDENCE_SCHEMA_VERSION,

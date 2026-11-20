@@ -134,6 +134,26 @@ describe("facilitator receipt mapper", () => {
     expect(wire.settle_status).toBe("failed");
   });
 
+  it("Bugbot: success without settleId maps to unknown (no throw)", () => {
+    const wire = mapFacilitatorReceiptToSettleEvidence({
+      receipt: {
+        success: true,
+        transaction: "0xdeadbeef",
+        network: NETWORK_BASE_SEPOLIA,
+      },
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: RESOURCE_URL,
+      resourceId: RESOURCE_ID,
+      requestId: "req-bugbot-settleid",
+      paymentPayloadDigest: "digest-no-settle-id",
+    });
+    expect(wire.settle_status).toBe("unknown");
+    expect(wire.settle_id).toBeNull();
+    expect(wire.settle_tx_hash).toBe("0xdeadbeef");
+  });
+
   it("TA-229 Lead 4: failure indicators win over settleStatus confirmed", () => {
     expect(
       deriveSettleStatus({
