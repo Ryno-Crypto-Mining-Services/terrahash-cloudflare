@@ -387,6 +387,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
         };
         expect(body.evidence.settle_id).toBe("settle-http");
         expect(body.deliverable).toEqual({ status: "ok" });
+        expect(init?.redirect).toBe("error");
         return new Response(
           JSON.stringify({
             kind: "granted",
@@ -404,6 +405,58 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     const result = await client.reportSettle({
       evidence: confirmedWire({ settle_id: "settle-http" }),
       deliverable: { status: "ok" },
+    });
+    expect(result.kind).toBe("granted");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("Bugbot: fetch uses redirect:error so auth headers never follow", async () => {
+    const fetchImpl = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        expect(init?.redirect).toBe("error");
+        const headers = init?.headers as Record<string, string>;
+        expect(headers["x-terrahash-entitlement-secret"]).toBe(
+          "redirect-secret",
+        );
+        return new Response(JSON.stringify({ kind: "granted" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    );
+    const transport = createHttpEntitlementTransport({
+      fetchImpl,
+      intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+      sharedSecret: "redirect-secret",
+      nowSeconds: () => "1700000001",
+    });
+    const client = new EntitlementClient({ enabled: true, transport });
+    await client.reportSettle({
+      evidence: confirmedWire({ settle_id: "settle-redir" }),
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("Bugbot: omitted deliverable is absent from JSON (not null)", async () => {
+    const fetchImpl = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        expect(Object.prototype.hasOwnProperty.call(body, "deliverable")).toBe(
+          false,
+        );
+        return new Response(JSON.stringify({ kind: "granted" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    );
+    const transport = createHttpEntitlementTransport({
+      fetchImpl,
+      intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+    });
+    const client = new EntitlementClient({ enabled: true, transport });
+    const result = await client.reportSettle({
+      evidence: confirmedWire({ settle_id: "settle-no-deliverable" }),
     });
     expect(result.kind).toBe("granted");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
