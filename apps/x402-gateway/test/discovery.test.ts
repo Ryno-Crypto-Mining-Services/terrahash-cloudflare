@@ -51,7 +51,9 @@ describe("bazaar discovery metadata", () => {
     expect(contract.upstream.licenseCommercialRedistribution).toBe(
       "option-b-public-chain-slice",
     );
-    expect(contract.entitlement.cdpAdapter).toBe("proposed");
+    expect(contract.entitlement.cdpAdapter).toBe(
+      "worker-evidence-mapper-ready",
+    );
     expect(contract.outputExample.data).not.toHaveProperty("hashrate_eh_s");
     expect(contract.outputExample.provenance.source).toBe("public-chain");
     expect(contract.outputExample.provenance).toHaveProperty(

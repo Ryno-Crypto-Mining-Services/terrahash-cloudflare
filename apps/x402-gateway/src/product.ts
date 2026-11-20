@@ -3,7 +3,8 @@
  *
  * Owner of useful data: btc-insights-mcp-server capability `get_network_overview`
  * (shared builder TA-212; Worker offline/mocked delivery TA-217). Canonical ledger:
- * terrahash-autopilot `packages/entitlement` (CDP settle evidence adapter proposed).
+ * terrahash-autopilot `packages/entitlement` (CDP settle evidence adapter).
+ * Worker emits settle-evidence wire for Autopilot `from_facilitator_receipt`.
  *
  * This Worker must not invent an independent ledger or mint MG JWTs for CDP.
  * Settle registration stays off; stale/unavailable → handler ≥400 cancels settle.
@@ -50,7 +51,8 @@ export type ProposedProductContract = {
   };
   entitlement: {
     owner: "terrahash-autopilot/packages/entitlement";
-    cdpAdapter: "proposed";
+    /** Worker emits settle-evidence wire for Autopilot from_facilitator_receipt. */
+    cdpAdapter: "worker-evidence-mapper-ready";
     mgPaymentContext: "not used for CDP Path B";
   };
   failurePolicy: {
@@ -96,7 +98,7 @@ export function proposedNetworkOverviewContract(): ProposedProductContract {
     },
     entitlement: {
       owner: "terrahash-autopilot/packages/entitlement",
-      cdpAdapter: "proposed",
+      cdpAdapter: "worker-evidence-mapper-ready",
       mgPaymentContext: "not used for CDP Path B",
     },
     failurePolicy: {

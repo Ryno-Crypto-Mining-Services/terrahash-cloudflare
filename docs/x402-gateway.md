@@ -41,18 +41,26 @@ the rights-cleared envelope (D1/D3/D7); stale/unavailable paths return ≥400 so
 `@x402/hono` would cancel settle (D2). The live Worker does not register the
 product route for payment.
 
+**TA-218 (offline):** the Worker can map a CDP facilitator settle receipt into
+Autopilot settle-evidence wire JSON (`settle-evidence.ts` + mapper) and report
+it through a **default-off** entitlement client
+(`X402_ENTITLEMENT_REPORT_ENABLED=false`). Autopilot seals grants via
+`from_facilitator_receipt`. Product settle registration remains off until
+TA-221.
+
 Deploy is safe without secrets. **Elvis must set Cloudflare Worker secrets +
 USDC wallet before arming settle.** Live settle is not authorized by deploy
 alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 
 ## Secrets (Worker secrets — never Wrangler vars / never commit)
 
-| Binding                    | Role                                                              |
-| -------------------------- | ----------------------------------------------------------------- |
-| `CDP_API_KEY`              | CDP API key id (alias `CDP_API_KEY_ID`)                           |
-| `CDP_API_SECRET`           | CDP API key secret (alias `CDP_API_KEY_SECRET`)                   |
-| `CDP_FACILITATOR_ENDPOINT` | Optional; default `https://api.cdp.coinbase.com/platform/v2/x402` |
-| `PAY_TO_ADDRESS`           | USDC receiving wallet (`0x…`); alias `X402_PAY_TO`                |
+| Binding                       | Role                                                              |
+| ----------------------------- | ----------------------------------------------------------------- |
+| `CDP_API_KEY`                 | CDP API key id (alias `CDP_API_KEY_ID`)                           |
+| `CDP_API_SECRET`              | CDP API key secret (alias `CDP_API_KEY_SECRET`)                   |
+| `CDP_FACILITATOR_ENDPOINT`    | Optional; default `https://api.cdp.coinbase.com/platform/v2/x402` |
+| `PAY_TO_ADDRESS`              | USDC receiving wallet (`0x…`); alias `X402_PAY_TO`                |
+| `X402_ENTITLEMENT_INTAKE_URL` | Optional Autopilot intake URL (only when reporting enabled)       |
 
 ## What this Worker is not
 

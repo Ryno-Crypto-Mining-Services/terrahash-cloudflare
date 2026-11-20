@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cdpCredentialsPresent,
+  entitlementReportEnabled,
   isAllowedFacilitatorEndpoint,
   isAllowedPrice,
   isValidPayToAddress,
@@ -155,6 +156,16 @@ describe("x402 env resolution", () => {
       expect(resolved.config.productEnabled).toBe(false);
       expect(resolved.config.productDeliveryReady).toBe(false);
     }
+  });
+
+  it("keeps entitlement settle-evidence reporter default-off", () => {
+    expect(entitlementReportEnabled({})).toBe(false);
+    expect(
+      entitlementReportEnabled({ X402_ENTITLEMENT_REPORT_ENABLED: "false" }),
+    ).toBe(false);
+    expect(
+      entitlementReportEnabled({ X402_ENTITLEMENT_REPORT_ENABLED: "true" }),
+    ).toBe(true);
   });
 
   it("keeps product price distinct from diagnostic ping price", () => {

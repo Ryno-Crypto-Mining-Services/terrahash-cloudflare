@@ -1,0 +1,314 @@
+/**
+ * Default-off Autopilot entitlement reporter (TA-218 / TA-229).
+ *
+ * Posts Worker settle-evidence wire JSON to Autopilot intake. Uses an injected
+ * transport so this module never invokes the global network API (x402
+ * outbound-fetch forbid). Live HTTP transport is constructed by callers that
+ * inject a fetchImpl once Autopilot intake URL + auth are approved.
+ *
+ * AppSec (TA-229 Lead 1): intake URL must be https except loopback for tests.
+ * Optional HMAC signature headers accompany the shared secret when present.
+ *
+ * Default: disabled → fail closed (no report). Product settle registration
+ * remains off; this client is not wired into the live product route.
+ */
+
+import {
+  assertValidSettleEvidenceWire,
+  type WorkerSettleEvidenceWire,
+} from "./settle-evidence";
+
+export type EntitlementOutcomeKind =
+  | "granted"
+  | "replayed"
+  | "reconcile"
+  | "rejected"
+  | "disabled"
+  | "transport_error";
+
+const ENTITLEMENT_OUTCOME_KINDS: ReadonlySet<string> = new Set([
+  "granted",
+  "replayed",
+  "reconcile",
+  "rejected",
+  "disabled",
+  "transport_error",
+]);
+
+export type EntitlementReportResult = {
+  kind: EntitlementOutcomeKind;
+  payment_id?: string | null;
+  entitlement_id?: string | null;
+  reconcile_ticket_id?: string | null;
+  reused?: boolean;
+  message?: string;
+};
+
+export type EntitlementTransport = {
+  postSettleEvidence: (
+    body: WorkerSettleEvidenceWire,
+    options?: {
+      signal?: AbortSignal;
+      deliverable?: Record<string, unknown> | null;
+    },
+  ) => Promise<EntitlementReportResult>;
+};
+
+export type EntitlementClientConfig = {
+  enabled: boolean;
+  transport: EntitlementTransport;
+  /**
+   * Optional deliverable envelope to include for Autopilot commit.
+   * Autopilot sibling decides how to bind this on intake.
+   */
+  deliverable?: Record<string, unknown> | null;
+};
+
+export type EntitlementReportRequest = {
+  evidence: WorkerSettleEvidenceWire;
+  deliverable?: Record<string, unknown> | null;
+  signal?: AbortSignal;
+};
+
+/**
+ * No-op transport used when the client is disabled or unconfigured.
+ */
+export function createDisabledEntitlementTransport(): EntitlementTransport {
+  return {
+    async postSettleEvidence() {
+      return {
+        kind: "disabled",
+        message: "Autopilot entitlement reporter is disabled (fail closed)",
+      };
+    },
+  };
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase();
+  return (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "[::1]" ||
+    host === "::1"
+  );
+}
+
+/**
+ * TA-229 Lead 1: require https except loopback (unit/dev only).
+ */
+export function assertAllowedEntitlementIntakeUrl(intakeUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(intakeUrl);
+  } catch {
+    throw new Error("entitlement intakeUrl must be an absolute URL");
+  }
+  if (parsed.protocol === "https:") {
+    // ok
+  } else if (
+    parsed.protocol === "http:" &&
+    isLoopbackHostname(parsed.hostname)
+  ) {
+    // loopback http allowed for offline tests only
+  } else if (parsed.protocol === "http:") {
+    throw new Error(
+      "entitlement intakeUrl must use https (http allowed only for localhost)",
+    );
+  } else {
+    throw new Error("entitlement intakeUrl must be http(s)");
+  }
+  // Reject userinfo / query / fragment to avoid credential leakage in URLs.
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error(
+      "entitlement intakeUrl must not include userinfo, query, or fragment",
+    );
+  }
+  return parsed;
+}
+
+function parseEntitlementOutcome(json: unknown): EntitlementReportResult {
+  if (!json || typeof json !== "object") {
+    return {
+      kind: "transport_error",
+      message: "entitlement intake returned invalid JSON",
+    };
+  }
+  const record = json as Record<string, unknown>;
+  if (typeof record.kind !== "string") {
+    return {
+      kind: "transport_error",
+      message: "entitlement intake returned invalid JSON",
+    };
+  }
+  if (!ENTITLEMENT_OUTCOME_KINDS.has(record.kind)) {
+    return {
+      kind: "transport_error",
+      message: `entitlement intake returned unknown kind: ${record.kind}`,
+    };
+  }
+  return {
+    kind: record.kind as EntitlementOutcomeKind,
+    payment_id:
+      typeof record.payment_id === "string" || record.payment_id === null
+        ? (record.payment_id as string | null)
+        : undefined,
+    entitlement_id:
+      typeof record.entitlement_id === "string" ||
+      record.entitlement_id === null
+        ? (record.entitlement_id as string | null)
+        : undefined,
+    reconcile_ticket_id:
+      typeof record.reconcile_ticket_id === "string" ||
+      record.reconcile_ticket_id === null
+        ? (record.reconcile_ticket_id as string | null)
+        : undefined,
+    reused: typeof record.reused === "boolean" ? record.reused : undefined,
+    message: typeof record.message === "string" ? record.message : undefined,
+  };
+}
+
+/**
+ * HMAC-SHA256 hex of `timestamp + "." + rawBody` (TA-229 optional signed body).
+ * Autopilot sibling verifies when present; shared secret alone is not settle proof.
+ */
+export async function signEntitlementBody(
+  secret: string,
+  timestamp: string,
+  rawBody: string,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const material = new TextEncoder().encode(`${timestamp}.${rawBody}`);
+  const sig = await crypto.subtle.sign("HMAC", key, material);
+  return [...new Uint8Array(sig)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * HTTP transport factory. Callers must inject `fetchImpl` — this source must
+ * not invoke the global network API (validate-x402-config outbound forbid).
+ */
+export function createHttpEntitlementTransport(options: {
+  fetchImpl: (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) => Promise<Response>;
+  /** Absolute Autopilot intake URL (POST settle evidence). */
+  intakeUrl: string;
+  /** Optional shared secret (header + HMAC); never log. */
+  sharedSecret?: string;
+  timeoutMs?: number;
+  /** Injected clock for tests (unix seconds string). */
+  nowSeconds?: () => string;
+}): EntitlementTransport {
+  const {
+    fetchImpl,
+    intakeUrl,
+    sharedSecret,
+    timeoutMs = 5_000,
+    nowSeconds = () => String(Math.floor(Date.now() / 1000)),
+  } = options;
+  const parsed = assertAllowedEntitlementIntakeUrl(intakeUrl);
+
+  return {
+    async postSettleEvidence(body, reportOptions) {
+      assertValidSettleEvidenceWire(body);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const onAbort = () => controller.abort();
+      reportOptions?.signal?.addEventListener("abort", onAbort, { once: true });
+      try {
+        const headers: Record<string, string> = {
+          "content-type": "application/json",
+          accept: "application/json",
+        };
+        const payload: Record<string, unknown> = { evidence: body };
+        if (reportOptions?.deliverable !== undefined) {
+          payload.deliverable = reportOptions.deliverable;
+        }
+        const rawBody = JSON.stringify(payload);
+        if (sharedSecret && sharedSecret.length > 0) {
+          headers["x-terrahash-entitlement-secret"] = sharedSecret;
+          const timestamp = nowSeconds();
+          headers["x-terrahash-entitlement-timestamp"] = timestamp;
+          headers["x-terrahash-entitlement-signature"] =
+            await signEntitlementBody(sharedSecret, timestamp, rawBody);
+        }
+        const response = await fetchImpl(parsed.toString(), {
+          method: "POST",
+          headers,
+          body: rawBody,
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          return {
+            kind: "transport_error",
+            message: `entitlement intake HTTP ${response.status}`,
+          };
+        }
+        const json: unknown = await response.json();
+        return parseEntitlementOutcome(json);
+      } catch {
+        return {
+          kind: "transport_error",
+          message: "entitlement intake request failed",
+        };
+      } finally {
+        clearTimeout(timer);
+        reportOptions?.signal?.removeEventListener("abort", onAbort);
+      }
+    },
+  };
+}
+
+export class EntitlementClient {
+  private readonly enabled: boolean;
+  private readonly transport: EntitlementTransport;
+  private readonly defaultDeliverable: Record<string, unknown> | null;
+
+  constructor(config: EntitlementClientConfig) {
+    this.enabled = config.enabled;
+    this.transport = config.transport;
+    this.defaultDeliverable = config.deliverable ?? null;
+  }
+
+  get isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  /**
+   * Report settle evidence to Autopilot. Fail closed when disabled.
+   * Does not retry settle or mint MG JWTs.
+   */
+  async reportSettle(
+    request: EntitlementReportRequest,
+  ): Promise<EntitlementReportResult> {
+    assertValidSettleEvidenceWire(request.evidence);
+    if (!this.enabled) {
+      return {
+        kind: "disabled",
+        message: "Autopilot entitlement reporter is disabled (fail closed)",
+      };
+    }
+    const deliverable = request.deliverable ?? this.defaultDeliverable;
+    return this.transport.postSettleEvidence(request.evidence, {
+      signal: request.signal,
+      deliverable,
+    });
+  }
+}
+
+/** Factory: disabled client (default for live Worker). */
+export function createDisabledEntitlementClient(): EntitlementClient {
+  return new EntitlementClient({
+    enabled: false,
+    transport: createDisabledEntitlementTransport(),
+  });
+}
