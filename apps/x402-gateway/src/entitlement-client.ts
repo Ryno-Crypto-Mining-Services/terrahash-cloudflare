@@ -8,7 +8,8 @@
  *
  * AppSec (TA-229 Lead 1): intake URL must be https except loopback for tests.
  * Optional HMAC signature headers accompany the shared secret when present.
- * Fetch uses `redirect: "error"` so auth headers are never followed off-origin.
+ * Fetch uses `redirect: "manual"` so auth headers are never followed off-origin
+ * (Workers reject `redirect: "error"` with TypeError — CF Request API).
  *
  * Default: disabled → fail closed (no report). Product settle registration
  * remains off; this client is not wired into the live product route.
@@ -243,13 +244,14 @@ export function createHttpEntitlementTransport(options: {
             await signEntitlementBody(sharedSecret, timestamp, rawBody);
         }
         // Do not follow redirects: secret/HMAC headers must not hop origins
-        // or downgrade to http (Bugbot / TA-229).
+        // or downgrade to http (Bugbot / TA-229). Workers do not implement
+        // redirect:"error" (TypeError); use manual and treat 3xx as failure.
         const response = await fetchImpl(parsed.toString(), {
           method: "POST",
           headers,
           body: rawBody,
           signal: controller.signal,
-          redirect: "error",
+          redirect: "manual",
         });
         if (!response.ok) {
           return {

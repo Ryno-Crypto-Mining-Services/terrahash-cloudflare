@@ -387,7 +387,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
         };
         expect(body.evidence.settle_id).toBe("settle-http");
         expect(body.deliverable).toEqual({ status: "ok" });
-        expect(init?.redirect).toBe("error");
+        expect(init?.redirect).toBe("manual");
         return new Response(
           JSON.stringify({
             kind: "granted",
@@ -410,10 +410,10 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it("Bugbot: fetch uses redirect:error so auth headers never follow", async () => {
+  it("Bugbot: fetch uses redirect:manual (Workers reject error)", async () => {
     const fetchImpl = vi.fn(
       async (_input: RequestInfo | URL, init?: RequestInit) => {
-        expect(init?.redirect).toBe("error");
+        expect(init?.redirect).toBe("manual");
         const headers = init?.headers as Record<string, string>;
         expect(headers["x-terrahash-entitlement-secret"]).toBe(
           "redirect-secret",
@@ -434,6 +434,29 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     await client.reportSettle({
       evidence: confirmedWire({ settle_id: "settle-redir" }),
     });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("Bugbot: 3xx under redirect:manual fails closed (no header follow)", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: "http://evil.example/steal" },
+        }),
+    );
+    const transport = createHttpEntitlementTransport({
+      fetchImpl,
+      intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+      sharedSecret: "redirect-secret",
+      nowSeconds: () => "1700000002",
+    });
+    const client = new EntitlementClient({ enabled: true, transport });
+    const result = await client.reportSettle({
+      evidence: confirmedWire({ settle_id: "settle-302" }),
+    });
+    expect(result.kind).toBe("transport_error");
+    expect(result.message).toMatch(/HTTP 302/);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
