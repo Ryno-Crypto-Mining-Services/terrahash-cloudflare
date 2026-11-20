@@ -17,7 +17,6 @@ import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { paymentMiddleware } from "@x402/hono";
 import {
   buildPaidPingRouteConfig,
-  buildPaidProductRouteConfig,
   PAID_PING_OUTPUT_EXAMPLE,
   PAID_PRODUCT_DESCRIPTION,
 } from "./discovery";
@@ -66,7 +65,10 @@ export function buildPaidRoutes(config: CdpRuntimeConfig) {
   return routes;
 }
 
-/** JSON body for product handler responses (live fail-closed + D2 harness). */
+/**
+ * JSON body for product handler responses (live fail-closed + D2 harness).
+ * Omits `detail` so internal upstream reasons never reach clients (TA-225).
+ */
 export function productDeliveryHttpBody(
   result: ProductDeliveryResult,
 ): Record<string, unknown> {
@@ -182,51 +184,6 @@ export function productFailClosedResponse(
     result.status,
     requestId,
   );
-}
-
-/**
- * Test / D2 harness only: mount product behind paymentMiddleware so a mocked
- * facilitator can prove verify → handler ≥400 → settle cancelled.
- * Not used by the live Worker fetch path (product stays unregistered).
- */
-export function buildProductCancelSettleHarness(options: {
-  config: CdpRuntimeConfig;
-  deliveryStub: OverviewDeliveryStub;
-}): {
-  app: Hono;
-  resourceServer: x402ResourceServer;
-} {
-  const { config, deliveryStub } = options;
-  const facilitatorConfig = createFacilitatorConfig(
-    config.apiKeyId,
-    config.apiKeySecret,
-  );
-  const facilitatorClient = new HTTPFacilitatorClient({
-    url: config.facilitatorEndpoint,
-    createAuthHeaders: facilitatorConfig.createAuthHeaders,
-  });
-  const resourceServer = new x402ResourceServer(facilitatorClient).register(
-    config.network,
-    new ExactEvmScheme(),
-  );
-
-  const routes = buildPaidProductRouteConfig({
-    scheme: "exact",
-    price: config.productPrice,
-    network: config.network,
-    payTo: config.payToAddress,
-  });
-
-  const app = new Hono();
-  app.use(
-    PAID_PRODUCT_PATH,
-    paymentMiddleware(routes, resourceServer, undefined, undefined, false),
-  );
-  app.get(PAID_PRODUCT_PATH, (c) => {
-    const result = resolveProductDelivery(deliveryStub);
-    return c.json(productDeliveryHttpBody(result), result.status);
-  });
-  return { app, resourceServer };
 }
 
 /**

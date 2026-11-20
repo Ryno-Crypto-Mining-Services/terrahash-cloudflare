@@ -1,17 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
   buildPaidRoutes,
-  buildProductCancelSettleHarness,
   productDeliveryHttpBody,
+  productFailClosedResponse,
 } from "../src/cdp";
 import {
   cancelsSettlement,
   DEFAULT_FRESHNESS_LIMIT_SECONDS,
   evaluateOverviewDelivery,
+  PUBLIC_STALE_MESSAGE,
+  PUBLIC_UNAVAILABLE_MESSAGE,
   resolveProductDelivery,
   toProductDeliveryResult,
 } from "../src/product-delivery";
 import { DEFAULT_PRODUCT_PRICE, NETWORK_BASE_SEPOLIA } from "../src/env";
+import { buildProductCancelSettleHarness } from "./product-cancel-settle-harness";
 
 const harnessConfig = {
   apiKeyId: "organizations/test/apiKeys/test-key-id",
@@ -56,6 +59,7 @@ describe("Option B product delivery (D2 fail-closed)", () => {
     if (!result.ok) {
       expect(result.error).toBe("upstream_unavailable");
       expect(result.resource).toBe("btc.network_overview");
+      expect(result.message).toBe(PUBLIC_UNAVAILABLE_MESSAGE);
     }
   });
 
@@ -71,10 +75,53 @@ describe("Option B product delivery (D2 fail-closed)", () => {
     expect(cancelsSettlement(result)).toBe(true);
     if (!result.ok) {
       expect(result.error).toBe("upstream_stale");
+      expect(result.message).toBe(PUBLIC_STALE_MESSAGE);
     }
     const body = productDeliveryHttpBody(result);
     expect(body).not.toHaveProperty("hashrate_eh_s");
+    expect(body).not.toHaveProperty("detail");
     expect(body.error).toBe("upstream_stale");
+    expect(body.message).toBe(PUBLIC_STALE_MESSAGE);
+  });
+
+  it("treats mode fresh with over-age snapshot as stale (TA-225 Lead 1)", () => {
+    const result = resolveProductDelivery({
+      mode: "fresh",
+      ageSeconds: 10_000,
+      freshnessLimitSeconds: 300,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe(503);
+    expect(cancelsSettlement(result)).toBe(true);
+    if (!result.ok) {
+      expect(result.error).toBe("upstream_stale");
+      expect(result.message).toBe(PUBLIC_STALE_MESSAGE);
+      expect(result.detail).toMatch(/10000|300/);
+    }
+  });
+
+  it("keeps internal unavailable reasons out of public JSON (TA-225 Lead 2)", async () => {
+    const leak = "connect ECONNREFUSED 10.0.0.5:8443";
+    const response = productFailClosedResponse("req-ta225", {
+      mode: "unavailable",
+      reason: leak,
+    });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body.error).toBe("upstream_unavailable");
+    expect(body.message).toBe(PUBLIC_UNAVAILABLE_MESSAGE);
+    expect(JSON.stringify(body)).not.toContain(leak);
+    expect(JSON.stringify(body)).not.toContain("10.0.0.5");
+    expect(body).not.toHaveProperty("detail");
+
+    const result = resolveProductDelivery({
+      mode: "unavailable",
+      reason: leak,
+    });
+    if (!result.ok) {
+      expect(result.detail).toBe(leak);
+    }
+    expect(JSON.stringify(productDeliveryHttpBody(result))).not.toContain(leak);
   });
 
   it("fresh Option B envelope omits HI-derived fields", () => {
@@ -177,8 +224,76 @@ describe("D2 cancel-settle harness (mocked facilitator)", () => {
       expect(paid.status).toBeGreaterThanOrEqual(400);
       const body = (await paid.json()) as Record<string, unknown>;
       expect(body.error).toBe("upstream_stale");
+      expect(body.message).toBe(PUBLIC_STALE_MESSAGE);
       expect(body.resource).toBe("btc.network_overview");
       expect(verifyCalls).toBeGreaterThanOrEqual(1);
+      expect(settleCalls).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("cancels settle for over-age mode=fresh after verify (Lead 1)", async () => {
+    const originalFetch = globalThis.fetch;
+    let settleCalls = 0;
+
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/platform/v2/x402/supported")) {
+        return Response.json(CDP_SUPPORTED);
+      }
+      if (url.includes("/platform/v2/x402/verify")) {
+        return Response.json({ isValid: true });
+      }
+      if (url.includes("/platform/v2/x402/settle")) {
+        settleCalls += 1;
+        return new Response("settle must not run", { status: 500 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const { app, resourceServer } = buildProductCancelSettleHarness({
+        config: harnessConfig,
+        deliveryStub: {
+          mode: "fresh",
+          ageSeconds: 10_000,
+          freshnessLimitSeconds: 300,
+        },
+      });
+      await resourceServer.initialize();
+
+      const challenge = await app.request(
+        "https://worker.test/v1/paid/insights/network-overview",
+      );
+      const paymentRequired =
+        challenge.headers.get("PAYMENT-REQUIRED") ||
+        challenge.headers.get("payment-required");
+      const decoded = decodePaymentRequired(paymentRequired);
+      const accepts = decoded.accepts as Array<Record<string, unknown>>;
+      const accepted = accepts[0];
+
+      const paid = await app.request(
+        "https://worker.test/v1/paid/insights/network-overview",
+        {
+          headers: {
+            "PAYMENT-SIGNATURE": encodePaymentSignature({
+              x402Version: 2,
+              resource: decoded.resource,
+              accepted,
+              payload: { signature: "0x" },
+            }),
+          },
+        },
+      );
+
+      expect(paid.status).toBeGreaterThanOrEqual(400);
+      const body = (await paid.json()) as Record<string, unknown>;
+      expect(body.error).toBe("upstream_stale");
+      expect(body.message).toBe(PUBLIC_STALE_MESSAGE);
       expect(settleCalls).toBe(0);
     } finally {
       globalThis.fetch = originalFetch;
@@ -241,6 +356,7 @@ describe("D2 cancel-settle harness (mocked facilitator)", () => {
       expect(paid.status).toBeGreaterThanOrEqual(400);
       const body = (await paid.json()) as Record<string, unknown>;
       expect(body.error).toBe("upstream_unavailable");
+      expect(body.message).toBe(PUBLIC_UNAVAILABLE_MESSAGE);
       expect(settleCalls).toBe(0);
     } finally {
       globalThis.fetch = originalFetch;

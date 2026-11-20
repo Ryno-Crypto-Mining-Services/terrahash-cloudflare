@@ -17,11 +17,23 @@ export type DeliveryFreshness =
   | { kind: "stale"; reason: string; ageSeconds: number; limitSeconds: number }
   | { kind: "unavailable"; reason: string };
 
+/** Fixed client-facing copy — never echo upstream/internal reasons. */
+export const PUBLIC_STALE_MESSAGE =
+  "Upstream overview snapshot is stale." as const;
+export const PUBLIC_UNAVAILABLE_MESSAGE =
+  "Upstream overview is unavailable." as const;
+
 export type ProductDeliveryFailure = {
   ok: false;
   status: 503 | 502;
   error: "upstream_stale" | "upstream_unavailable";
+  /** Safe fixed public message for HTTP responses. */
   message: string;
+  /**
+   * Operator/debug detail (e.g. upstream connect errors). Never include in
+   * client-facing JSON bodies.
+   */
+  detail?: string;
   resource: "btc.network_overview";
 };
 
@@ -47,6 +59,7 @@ export type OverviewDeliveryStub = {
   ageSeconds?: number;
   freshnessLimitSeconds?: number;
   envelope?: NetworkOverviewEnvelope;
+  /** Internal/operator reason only — never returned in public HTTP bodies. */
   reason?: string;
 };
 
@@ -73,7 +86,19 @@ export function evaluateOverviewDelivery(
         limitSeconds: limit,
       };
     }
-    case "fresh":
+    case "fresh": {
+      // Enforce age even when callers label the stub "fresh" (TA-225 Lead 1).
+      // Once TA-217 wires the real builder, over-age snapshots must not settle.
+      if (stub.ageSeconds !== undefined && stub.ageSeconds > limit) {
+        return {
+          kind: "stale",
+          reason:
+            stub.reason ??
+            `Option B overview age ${stub.ageSeconds}s exceeds limit ${limit}s.`,
+          ageSeconds: stub.ageSeconds,
+          limitSeconds: limit,
+        };
+      }
       return {
         kind: "fresh",
         envelope:
@@ -86,6 +111,7 @@ export function evaluateOverviewDelivery(
             },
           } as NetworkOverviewEnvelope),
       };
+    }
     default: {
       const _exhaustive: never = stub.mode;
       return _exhaustive;
@@ -96,6 +122,7 @@ export function evaluateOverviewDelivery(
 /**
  * Map delivery freshness to an HTTP result.
  * Stale/unavailable → ≥400 so payment middleware cancels settle.
+ * Public `message` is fixed; internal `reason` stays in `detail` only.
  */
 export function toProductDeliveryResult(
   freshness: DeliveryFreshness,
@@ -108,7 +135,8 @@ export function toProductDeliveryResult(
         ok: false,
         status: 503,
         error: "upstream_stale",
-        message: freshness.reason,
+        message: PUBLIC_STALE_MESSAGE,
+        detail: freshness.reason,
         resource: "btc.network_overview",
       };
     case "unavailable":
@@ -116,7 +144,8 @@ export function toProductDeliveryResult(
         ok: false,
         status: 503,
         error: "upstream_unavailable",
-        message: freshness.reason,
+        message: PUBLIC_UNAVAILABLE_MESSAGE,
+        detail: freshness.reason,
         resource: "btc.network_overview",
       };
     default: {
