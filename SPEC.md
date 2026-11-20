@@ -32,7 +32,7 @@ no network calls. CORS is not enabled. Static assets do not bypass the Worker:
 | `GET /healthz`                                          | `200` with `status`, `service`, MG mode, settle mode (no credential/arming booleans).          |
 | Other methods on `/healthz`                             | `405`, `Allow: GET`.                                                                           |
 | `GET /v1/paid/ping`                                     | Stub: `404`. CDP mode without secrets: `503`. CDP armed: x402 exact paywall + Bazaar metadata. |
-| `GET /v1/paid/insights/network-overview`                | Stub: `404`. CDP mode: `503` fail-closed (no settle registration until origin contract).       |
+| `GET /v1/paid/insights/network-overview`                | Stub: `404`. CDP mode: `503` fail-closed (Option B offline/mocked; no settle registration).    |
 | Every other path (incl. `/payments`, `/v1/invocations`) | Consistent `404`.                                                                              |
 
 No static assets, no origin proxy, no CORS, no homemade facilitator. CDP Path B

@@ -47,8 +47,9 @@ let paidAppCache: PaidAppCache | null = null;
 
 /**
  * Settle-registered routes for the live Worker. Product path is intentionally
- * omitted — TA-214 keeps `GET /v1/paid/insights/network-overview` fail-closed
- * without settle registration until D1–D7 + TA-221.
+ * omitted — TA-217 wires Option B delivery offline/mocked, but live
+ * `GET /v1/paid/insights/network-overview` stays fail-closed without settle
+ * registration until D1–D7 + TA-221.
  */
 export function buildPaidRoutes(config: CdpRuntimeConfig) {
   const routes = buildPaidPingRouteConfig({
@@ -157,8 +158,10 @@ export function resetPaidAppCacheForTests(): void {
 }
 
 /**
- * Live product path response: Option B stub defaults to unavailable (≥400)
- * and is never settle-registered. Same delivery evaluator as the D2 harness.
+ * Live product path response: defaults to unavailable (≥400) and is never
+ * settle-registered. Offline/mocked Option B fixture delivery is exercised in
+ * unit + harness tests (TA-217); live Worker still withholds a 200 body while
+ * settle registration is off.
  */
 export function productFailClosedResponse(
   requestId: string,

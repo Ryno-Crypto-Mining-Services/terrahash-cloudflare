@@ -35,9 +35,11 @@ retail Coinbase MCP curated-catalog acceptance.
 Product price is **`X402_PRODUCT_PRICE`** (default `$0.01`, founder-approved
 Sepolia intro) and is **distinct** from diagnostic ping **`X402_PRICE`**.
 Product settle registration stays off until pre-payment demonstration gates
-pass; public product examples use the Option B rights-cleared field set only.
-Stale/unavailable Option B stubs return ≥400 so `@x402/hono` would cancel
-settle (D2); the live Worker does not register the product route for payment.
+pass; public product examples use the Option B rights-cleared field set only
+(aligned with BTC Insights fixtures). Offline/mocked Option B delivery returns
+the rights-cleared envelope (D1/D3/D7); stale/unavailable paths return ≥400 so
+`@x402/hono` would cancel settle (D2). The live Worker does not register the
+product route for payment.
 
 Deploy is safe without secrets. **Elvis must set Cloudflare Worker secrets +
 USDC wallet before arming settle.** Live settle is not authorized by deploy

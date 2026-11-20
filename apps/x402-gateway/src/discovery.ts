@@ -48,23 +48,26 @@ export const PAID_PING_OUTPUT_EXAMPLE = {
 
 /**
  * Option B (license-safe) public product example — no Hashrate Index–derived
- * fields. Shared HTTP + MCP contract shape; fail-closed until sibling delivery
- * and entitlement demonstration gates pass.
+ * fields. Aligned with BTC Insights `public_example_network_overview.json`
+ * (TA-212 / TA-217). Settle registration stays off until D1–D7 + TA-221.
+ *
+ * Keep `source_timestamp` / `freshness_limit_seconds` literal here — config
+ * validators scan this file for Option B provenance fields.
  */
 export const PAID_PRODUCT_OUTPUT_EXAMPLE = {
   resource: "btc.network_overview",
   status: "ok",
   data: {
     network: "bitcoin",
-    block_height: { value: 0, unit: "blocks" },
-    difficulty: { value: 0, unit: "dimensionless" },
+    block_height: { value: 927412, unit: "blocks" },
+    difficulty: { value: 102_000_000_000_000.0, unit: "dimensionless" },
   },
   provenance: {
     source: "public-chain",
     capability: "get_network_overview",
-    source_timestamp: "1970-01-01T00:00:00.000Z",
+    source_timestamp: "2026-11-18T12:00:00.000Z",
     freshness_limit_seconds: 300,
-    observed_at: "1970-01-01T00:00:00.000Z",
+    observed_at: "2026-11-18T12:00:05.000Z",
   },
   assumptions: [
     "Read-only bounded snapshot.",

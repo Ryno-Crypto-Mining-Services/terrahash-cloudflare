@@ -5,11 +5,17 @@ import {
   productFailClosedResponse,
 } from "../src/cdp";
 import {
+  assertNoHiFields,
+  DEFAULT_FRESHNESS_LIMIT_SECONDS as CONTRACT_FRESHNESS,
+} from "../src/option-b-contract";
+import { PAID_NETWORK_OVERVIEW_FIXTURE } from "../src/option-b-fixtures";
+import {
   cancelsSettlement,
   DEFAULT_FRESHNESS_LIMIT_SECONDS,
   evaluateOverviewDelivery,
   PUBLIC_STALE_MESSAGE,
   PUBLIC_UNAVAILABLE_MESSAGE,
+  resolveOptionBFixtureDelivery,
   resolveProductDelivery,
   toProductDeliveryResult,
 } from "../src/product-delivery";
@@ -124,18 +130,112 @@ describe("Option B product delivery (D2 fail-closed)", () => {
     expect(JSON.stringify(productDeliveryHttpBody(result))).not.toContain(leak);
   });
 
-  it("fresh Option B envelope omits HI-derived fields", () => {
-    const result = resolveProductDelivery({ mode: "fresh" });
+  it("fresh Option B fixture returns rights-cleared envelope (D1 / D3 / D7)", () => {
+    const now = new Date("2026-11-20T20:00:00.000Z");
+    const result = resolveOptionBFixtureDelivery({ now });
     expect(result.ok).toBe(true);
+    expect(cancelsSettlement(result)).toBe(false);
     if (result.ok) {
+      assertNoHiFields(result.body);
       expect(result.body.data).not.toHaveProperty("hashrate_eh_s");
       expect(result.body.provenance.source).toBe("public-chain");
+      expect(result.body.provenance.capability).toBe("get_network_overview");
       expect(result.body.provenance).toHaveProperty("source_timestamp");
-      expect(result.body.provenance).toHaveProperty("freshness_limit_seconds");
+      expect(result.body.provenance.freshness_limit_seconds).toBe(
+        CONTRACT_FRESHNESS,
+      );
       expect(result.body.data.block_height).toEqual({
-        value: 0,
+        value: 927412,
         unit: "blocks",
       });
+      expect(result.body.data.difficulty.unit).toBe("dimensionless");
+      expect(result.body.data.network).toBe("bitcoin");
+      expect(result.body).toMatchObject({
+        resource: PAID_NETWORK_OVERVIEW_FIXTURE.resource,
+        status: "ok",
+      });
+      // Offline path rebuilds with clock so static fixture stamps are not trusted.
+      expect(result.body.provenance.observed_at).toBe(now.toISOString());
+    }
+  });
+
+  it("Lead 1: ancient source_timestamp on fresh envelope cancels settle (TA-228)", () => {
+    const ancient = {
+      ...PAID_NETWORK_OVERVIEW_FIXTURE,
+      provenance: {
+        ...PAID_NETWORK_OVERVIEW_FIXTURE.provenance,
+        source_timestamp: "2020-01-01T00:00:00.000Z",
+        observed_at: "2020-01-01T00:00:05.000Z",
+      },
+    };
+    const result = resolveProductDelivery({
+      mode: "fresh",
+      envelope: ancient,
+      observedAt: new Date("2026-11-20T20:00:00.000Z"),
+    });
+    expect(result.ok).toBe(false);
+    expect(cancelsSettlement(result)).toBe(true);
+    if (!result.ok) {
+      expect(result.error).toBe("upstream_stale");
+      expect(result.message).toBe(PUBLIC_STALE_MESSAGE);
+    }
+  });
+
+  it("Lead 1: static fixture stamps fail closed against wall clock (TA-228)", () => {
+    // Vendored fixture is dated 2026-11-18; against 2026-11-20 it is stale.
+    const result = resolveProductDelivery({
+      mode: "fresh",
+      envelope: PAID_NETWORK_OVERVIEW_FIXTURE,
+      observedAt: new Date("2026-11-20T20:00:00.000Z"),
+    });
+    expect(result.ok).toBe(false);
+    expect(cancelsSettlement(result)).toBe(true);
+    if (!result.ok) {
+      expect(result.error).toBe("upstream_stale");
+    }
+  });
+
+  it("observation mode rebuilds a fresh Option B envelope", () => {
+    const sourceTs = new Date("2026-11-20T18:00:00.000Z");
+    const observed = new Date("2026-11-20T18:00:03.000Z");
+    const result = resolveProductDelivery({
+      mode: "observation",
+      observation: {
+        blockHeight: 900001,
+        difficulty: 42,
+        sourceTimestamp: sourceTs,
+      },
+      observedAt: observed,
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.body.data.block_height.value).toBe(900001);
+      expect(result.body.provenance.source_timestamp).toBe(
+        sourceTs.toISOString(),
+      );
+      expect(result.body.provenance.observed_at).toBe(observed.toISOString());
+    }
+  });
+
+  it("observation mode fails closed when stale before settle", () => {
+    const sourceTs = new Date("2026-11-20T18:00:00.000Z");
+    const observed = new Date(
+      sourceTs.getTime() + (DEFAULT_FRESHNESS_LIMIT_SECONDS + 10) * 1000,
+    );
+    const result = resolveProductDelivery({
+      mode: "observation",
+      observation: {
+        blockHeight: 1,
+        difficulty: 1,
+        sourceTimestamp: sourceTs,
+      },
+      observedAt: observed,
+    });
+    expect(result.ok).toBe(false);
+    expect(cancelsSettlement(result)).toBe(true);
+    if (!result.ok) {
+      expect(result.error).toBe("upstream_stale");
+      expect(result.message).toBe(PUBLIC_STALE_MESSAGE);
     }
   });
 
@@ -295,6 +395,106 @@ describe("D2 cancel-settle harness (mocked facilitator)", () => {
       expect(body.error).toBe("upstream_stale");
       expect(body.message).toBe(PUBLIC_STALE_MESSAGE);
       expect(settleCalls).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("offline mocked fresh Option B path returns rights-cleared envelope", async () => {
+    const originalFetch = globalThis.fetch;
+    let verifyCalls = 0;
+    let settleCalls = 0;
+
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/platform/v2/x402/supported")) {
+        return Response.json(CDP_SUPPORTED);
+      }
+      if (url.includes("/platform/v2/x402/verify")) {
+        verifyCalls += 1;
+        return Response.json({ isValid: true });
+      }
+      if (url.includes("/platform/v2/x402/settle")) {
+        settleCalls += 1;
+        return Response.json({
+          success: true,
+          transaction: "0xbeef",
+          network: "eip155:84532",
+        });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const now = new Date("2026-11-20T20:00:00.000Z");
+      const { app, resourceServer } = buildProductCancelSettleHarness({
+        config: harnessConfig,
+        deliveryStub: {
+          mode: "observation",
+          observation: {
+            blockHeight: PAID_NETWORK_OVERVIEW_FIXTURE.data.block_height.value,
+            difficulty: PAID_NETWORK_OVERVIEW_FIXTURE.data.difficulty.value,
+            sourceTimestamp: new Date(now.getTime() - 5_000),
+            source: "public-chain",
+          },
+          observedAt: now,
+        },
+      });
+      await resourceServer.initialize();
+
+      const challenge = await app.request(
+        "https://worker.test/v1/paid/insights/network-overview",
+      );
+      expect(challenge.status).toBe(402);
+      const paymentRequired =
+        challenge.headers.get("PAYMENT-REQUIRED") ||
+        challenge.headers.get("payment-required");
+      const decoded = decodePaymentRequired(paymentRequired);
+      const accepts = decoded.accepts as Array<Record<string, unknown>>;
+      const accepted = accepts[0];
+
+      const paid = await app.request(
+        "https://worker.test/v1/paid/insights/network-overview",
+        {
+          headers: {
+            "PAYMENT-SIGNATURE": encodePaymentSignature({
+              x402Version: 2,
+              resource: decoded.resource,
+              accepted,
+              payload: {
+                signature: "0x",
+                authorization: {
+                  from: "0x0000000000000000000000000000000000000001",
+                  to: harnessConfig.payToAddress,
+                  value: accepted.amount,
+                  validAfter: "0",
+                  validBefore: "9999999999",
+                  nonce: "0x02",
+                },
+              },
+            }),
+          },
+        },
+      );
+
+      expect(paid.status).toBe(200);
+      const body = (await paid.json()) as Record<string, unknown>;
+      assertNoHiFields(body);
+      expect(body.resource).toBe("btc.network_overview");
+      expect(body.status).toBe("ok");
+      expect(body).not.toHaveProperty("hashrate_eh_s");
+      const data = body.data as Record<string, unknown>;
+      expect(data.block_height).toEqual({ value: 927412, unit: "blocks" });
+      expect(verifyCalls).toBeGreaterThanOrEqual(1);
+      // Harness mounts middleware for offline proof only; live Worker keeps
+      // product settle registration off (asserted separately).
+      expect(settleCalls).toBeGreaterThanOrEqual(1);
+      expect(Object.keys(buildPaidRoutes(harnessConfig))).toEqual([
+        "GET /v1/paid/ping",
+      ]);
     } finally {
       globalThis.fetch = originalFetch;
     }
