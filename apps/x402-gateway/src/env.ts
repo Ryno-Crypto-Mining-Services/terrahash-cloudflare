@@ -55,6 +55,13 @@ export type WorkerEnv = {
   X402_MAINNET_OPT_IN?: string;
   X402_PRODUCT_ENABLED?: string;
   X402_PRODUCT_DELIVERY_READY?: string;
+  /**
+   * Default-off Autopilot settle-evidence reporter (TA-218).
+   * When false/unset, Worker never posts evidence (fail closed).
+   */
+  X402_ENTITLEMENT_REPORT_ENABLED?: string;
+  /** Absolute Autopilot intake URL; required only when reporting is enabled. */
+  X402_ENTITLEMENT_INTAKE_URL?: string;
   CDP_API_KEY?: string;
   CDP_API_SECRET?: string;
   CDP_API_KEY_ID?: string;
@@ -124,6 +131,15 @@ export function productEnabled(env: WorkerEnv): boolean {
 
 export function productDeliveryReady(env: WorkerEnv): boolean {
   return isTruthyFlag(env.X402_PRODUCT_DELIVERY_READY);
+}
+
+/** TA-218: settle-evidence → Autopilot reporter (default off). */
+export function entitlementReportEnabled(env: WorkerEnv): boolean {
+  return isTruthyFlag(env.X402_ENTITLEMENT_REPORT_ENABLED);
+}
+
+export function entitlementIntakeUrl(env: WorkerEnv): string {
+  return trim(env.X402_ENTITLEMENT_INTAKE_URL);
 }
 
 export function mainnetOptIn(env: WorkerEnv): boolean {

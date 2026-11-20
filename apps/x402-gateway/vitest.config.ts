@@ -18,6 +18,7 @@ export default defineConfig({
             "test/discovery.test.ts",
             "test/option-b-contract.test.ts",
             "test/product-delivery.test.ts",
+            "test/settle-evidence.test.ts",
           ],
           environment: "node",
         },

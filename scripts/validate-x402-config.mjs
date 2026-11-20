@@ -53,6 +53,11 @@ if (config.vars?.X402_PRODUCT_DELIVERY_READY !== "false") {
     "x402 X402_PRODUCT_DELIVERY_READY must default to false until origin contract exists.",
   );
 }
+if (config.vars?.X402_ENTITLEMENT_REPORT_ENABLED !== "false") {
+  throw new Error(
+    "x402 X402_ENTITLEMENT_REPORT_ENABLED must default to false (TA-218 fail closed).",
+  );
+}
 if (config.vars?.SERVICE_NAME !== "x402-gateway") {
   throw new Error("x402 SERVICE_NAME must remain x402-gateway.");
 }
@@ -70,6 +75,8 @@ for (const secretName of [
   "CDP_FACILITATOR_ENDPOINT",
   "PAY_TO_ADDRESS",
   "X402_PAY_TO",
+  "X402_ENTITLEMENT_INTAKE_URL",
+  "X402_ENTITLEMENT_SHARED_SECRET",
 ]) {
   if (config.vars?.[secretName] !== undefined) {
     throw new Error(
@@ -128,6 +135,11 @@ for (const environment of ["staging", "production"]) {
       `x402 ${environment} must keep X402_PRODUCT_DELIVERY_READY=false.`,
     );
   }
+  if (selected.vars?.X402_ENTITLEMENT_REPORT_ENABLED !== "false") {
+    throw new Error(
+      `x402 ${environment} must keep X402_ENTITLEMENT_REPORT_ENABLED=false.`,
+    );
+  }
   if (selected.vars?.ORIGIN_BASE_URL !== undefined) {
     throw new Error(`x402 ${environment} must not set ORIGIN_BASE_URL.`);
   }
@@ -139,6 +151,8 @@ for (const environment of ["staging", "production"]) {
     "CDP_FACILITATOR_ENDPOINT",
     "PAY_TO_ADDRESS",
     "X402_PAY_TO",
+    "X402_ENTITLEMENT_INTAKE_URL",
+    "X402_ENTITLEMENT_SHARED_SECRET",
   ]) {
     if (selected.vars?.[secretName] !== undefined) {
       throw new Error(
@@ -259,6 +273,25 @@ if (!sources.get("cdp.ts")?.includes("PAID_PRODUCT_PATH")) {
 if (!sources.get("env.ts")?.includes("DEFAULT_PRODUCT_PRICE")) {
   throw new Error(
     "x402 must define DEFAULT_PRODUCT_PRICE distinct from diagnostic ping price.",
+  );
+}
+if (
+  !sources.has("settle-evidence.ts") ||
+  !sources.has("settle-evidence-mapper.ts") ||
+  !sources.has("entitlement-client.ts")
+) {
+  throw new Error(
+    "x402 must ship TA-218 settle-evidence DTO/mapper + default-off entitlement client.",
+  );
+}
+if (!sources.get("settle-evidence.ts")?.includes("from_facilitator_receipt")) {
+  throw new Error(
+    "x402 settle-evidence module must document Autopilot from_facilitator_receipt sealing.",
+  );
+}
+if (sources.get("entitlement-client.ts")?.includes("PAYMENT-CONTEXT")) {
+  throw new Error(
+    "x402 entitlement client must not mint or reference MG PAYMENT-CONTEXT for CDP.",
   );
 }
 const discoverySource = sources.get("discovery.ts") ?? "";
