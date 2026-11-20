@@ -131,7 +131,8 @@ describe("Option B product delivery (D2 fail-closed)", () => {
   });
 
   it("fresh Option B fixture returns rights-cleared envelope (D1 / D3 / D7)", () => {
-    const result = resolveOptionBFixtureDelivery();
+    const now = new Date("2026-11-20T20:00:00.000Z");
+    const result = resolveOptionBFixtureDelivery({ now });
     expect(result.ok).toBe(true);
     expect(cancelsSettlement(result)).toBe(false);
     if (result.ok) {
@@ -153,6 +154,44 @@ describe("Option B product delivery (D2 fail-closed)", () => {
         resource: PAID_NETWORK_OVERVIEW_FIXTURE.resource,
         status: "ok",
       });
+      // Offline path rebuilds with clock so static fixture stamps are not trusted.
+      expect(result.body.provenance.observed_at).toBe(now.toISOString());
+    }
+  });
+
+  it("Lead 1: ancient source_timestamp on fresh envelope cancels settle (TA-228)", () => {
+    const ancient = {
+      ...PAID_NETWORK_OVERVIEW_FIXTURE,
+      provenance: {
+        ...PAID_NETWORK_OVERVIEW_FIXTURE.provenance,
+        source_timestamp: "2020-01-01T00:00:00.000Z",
+        observed_at: "2020-01-01T00:00:05.000Z",
+      },
+    };
+    const result = resolveProductDelivery({
+      mode: "fresh",
+      envelope: ancient,
+      observedAt: new Date("2026-11-20T20:00:00.000Z"),
+    });
+    expect(result.ok).toBe(false);
+    expect(cancelsSettlement(result)).toBe(true);
+    if (!result.ok) {
+      expect(result.error).toBe("upstream_stale");
+      expect(result.message).toBe(PUBLIC_STALE_MESSAGE);
+    }
+  });
+
+  it("Lead 1: static fixture stamps fail closed against wall clock (TA-228)", () => {
+    // Vendored fixture is dated 2026-11-18; against 2026-11-20 it is stale.
+    const result = resolveProductDelivery({
+      mode: "fresh",
+      envelope: PAID_NETWORK_OVERVIEW_FIXTURE,
+      observedAt: new Date("2026-11-20T20:00:00.000Z"),
+    });
+    expect(result.ok).toBe(false);
+    expect(cancelsSettlement(result)).toBe(true);
+    if (!result.ok) {
+      expect(result.error).toBe("upstream_stale");
     }
   });
 
@@ -390,11 +429,18 @@ describe("D2 cancel-settle harness (mocked facilitator)", () => {
     }) as typeof fetch;
 
     try {
+      const now = new Date("2026-11-20T20:00:00.000Z");
       const { app, resourceServer } = buildProductCancelSettleHarness({
         config: harnessConfig,
         deliveryStub: {
-          mode: "fresh",
-          envelope: PAID_NETWORK_OVERVIEW_FIXTURE,
+          mode: "observation",
+          observation: {
+            blockHeight: PAID_NETWORK_OVERVIEW_FIXTURE.data.block_height.value,
+            difficulty: PAID_NETWORK_OVERVIEW_FIXTURE.data.difficulty.value,
+            sourceTimestamp: new Date(now.getTime() - 5_000),
+            source: "public-chain",
+          },
+          observedAt: now,
         },
       });
       await resourceServer.initialize();

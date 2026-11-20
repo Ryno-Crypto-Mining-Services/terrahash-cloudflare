@@ -13,6 +13,8 @@
 import {
   buildOptionBEnvelope,
   DEFAULT_FRESHNESS_LIMIT_SECONDS,
+  parseIsoTimestampUtc,
+  PUBLIC_CHAIN_SOURCE,
   validateOptionBEnvelope,
   type NetworkOverviewEnvelope,
   type OptionBContractErrorCode,
@@ -59,10 +61,10 @@ export type ProductDeliveryResult =
 export { DEFAULT_FRESHNESS_LIMIT_SECONDS };
 
 /**
- * Delivery input for offline/mocked Option B wiring (TA-217).
+ * Delivery input for offline/mocked Option B wiring (TA-217 / TA-228).
  *
  * - `unavailable` / `stale`: fail closed (≥400, cancel settle)
- * - `fresh`: rights-cleared envelope (fixture by default, or explicit)
+ * - `fresh`: validate envelope then re-check wall-clock age via builder
  * - `observation`: rebuild via shared Option B contract (freshness enforced)
  */
 export type OverviewDeliveryStub = {
@@ -76,7 +78,7 @@ export type OverviewDeliveryStub = {
    * public-chain observation (BTC Insights builder semantics).
    */
   observation?: PublicChainOverviewObservation;
-  /** Assembly clock for observation mode (defaults to now). */
+  /** Assembly clock for freshness (defaults to now). */
   observedAt?: Date;
   /** Internal/operator reason only — never returned in public HTTP bodies. */
   reason?: string;
@@ -157,16 +159,39 @@ export function evaluateOverviewDelivery(
           limit,
         );
       }
-      return {
-        kind: "fresh",
-        envelope: {
-          ...validated.envelope,
-          provenance: {
-            ...validated.envelope.provenance,
-            freshness_limit_seconds: limit,
-          },
+
+      // TA-228 Lead 1: re-check wall-clock age via builder (do not trust
+      // caller-labeled "fresh" or overwrite freshness_limit alone).
+      const sourceTs = parseIsoTimestampUtc(
+        validated.envelope.provenance.source_timestamp,
+      );
+      if (sourceTs === null) {
+        return {
+          kind: "unavailable",
+          reason: "Option B overview source_timestamp is invalid.",
+        };
+      }
+      const built = buildOptionBEnvelope(
+        {
+          blockHeight: validated.envelope.data.block_height.value,
+          difficulty: validated.envelope.data.difficulty.value,
+          sourceTimestamp: sourceTs,
+          source: validated.envelope.provenance.source,
         },
-      };
+        {
+          observedAt: stub.observedAt ?? new Date(),
+          freshnessLimitSeconds: limit,
+          capability: validated.envelope.provenance.capability,
+        },
+      );
+      if (!built.ok) {
+        return mapContractErrorToFreshness(
+          built.error.code,
+          built.error.message,
+          limit,
+        );
+      }
+      return { kind: "fresh", envelope: built.envelope };
     }
     case "observation": {
       if (!stub.observation) {
@@ -241,17 +266,27 @@ export function resolveProductDelivery(
 }
 
 /**
- * Offline/mocked Option B path: return the rights-cleared paid fixture after
- * contract validation (D1 / D3 / D7). Does not open settle registration.
+ * Offline/mocked Option B path: rebuild rights-cleared envelope from fixture
+ * metrics with the current clock (D1 / D3 / D7). Static fixture stamps are
+ * not trusted for freshness (TA-228 Lead 1). Does not open settle registration.
  */
 export function resolveOptionBFixtureDelivery(options?: {
   freshnessLimitSeconds?: number;
+  now?: Date;
 }): ProductDeliveryResult {
+  const now = options?.now ?? new Date();
+  const sourceTimestamp = new Date(now.getTime() - 5_000);
   return resolveProductDelivery({
-    mode: "fresh",
+    mode: "observation",
+    observation: {
+      blockHeight: PAID_NETWORK_OVERVIEW_FIXTURE.data.block_height.value,
+      difficulty: PAID_NETWORK_OVERVIEW_FIXTURE.data.difficulty.value,
+      sourceTimestamp,
+      source: PUBLIC_CHAIN_SOURCE,
+    },
+    observedAt: now,
     freshnessLimitSeconds:
       options?.freshnessLimitSeconds ?? DEFAULT_FRESHNESS_LIMIT_SECONDS,
-    envelope: PAID_NETWORK_OVERVIEW_FIXTURE,
   });
 }
 

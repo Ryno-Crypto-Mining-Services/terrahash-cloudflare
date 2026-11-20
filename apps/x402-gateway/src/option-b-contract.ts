@@ -127,6 +127,18 @@ function ageSeconds(sourceTimestamp: Date, now: Date): number {
   return (now.getTime() - sourceTimestamp.getTime()) / 1000;
 }
 
+/** Parse an ISO-8601 timestamp; returns null when unparseable. */
+export function parseIsoTimestampUtc(value: unknown): Date | null {
+  if (typeof value !== "string" || !value.trim()) {
+    return null;
+  }
+  const ms = Date.parse(value.trim());
+  if (!Number.isFinite(ms)) {
+    return null;
+  }
+  return new Date(ms);
+}
+
 /** Collect HI-forbidden field names found anywhere in a JSON-like payload. */
 export function collectForbiddenHiFields(payload: unknown): Set<string> {
   const found = new Set<string>();
@@ -164,12 +176,18 @@ export function assertNoHiFields(payload: unknown, context = "payload"): void {
   }
 }
 
+/**
+ * Resolve provenance source.
+ * - Observation builder may omit source (`allowDefault`) → `public-chain`.
+ * - Envelope validation requires `source === "public-chain"` exactly (TA-228).
+ */
 function resolveProvenanceSource(
-  value: string | undefined,
+  value: unknown,
+  options?: { allowDefault?: boolean },
 ):
   | { ok: true; source: typeof PUBLIC_CHAIN_SOURCE }
   | { ok: false; error: OptionBContractError } {
-  if (value === undefined || value === "") {
+  if (options?.allowDefault && (value === undefined || value === "")) {
     return { ok: true, source: PUBLIC_CHAIN_SOURCE };
   }
   if (value !== PUBLIC_CHAIN_SOURCE) {
@@ -218,7 +236,9 @@ export function buildOptionBEnvelope(
     };
   }
 
-  const sourceResult = resolveProvenanceSource(rawSource);
+  const sourceResult = resolveProvenanceSource(rawSource, {
+    allowDefault: true,
+  });
   if (!sourceResult.ok) {
     return sourceResult;
   }
@@ -423,17 +443,14 @@ export function validateOptionBEnvelope(payload: unknown): OptionBBuildResult {
   }
 
   const prov = provenance as Record<string, unknown>;
-  const sourceResult = resolveProvenanceSource(
-    typeof prov.source === "string" ? prov.source : undefined,
-  );
+  // TA-228 Lead 2: require exact public-chain; no soft default for envelopes.
+  const sourceResult = resolveProvenanceSource(prov.source);
   if (!sourceResult.ok) {
     return sourceResult;
   }
 
   if (
     typeof prov.capability !== "string" ||
-    typeof prov.source_timestamp !== "string" ||
-    typeof prov.observed_at !== "string" ||
     typeof prov.freshness_limit_seconds !== "number" ||
     !isFiniteNumber(prov.freshness_limit_seconds) ||
     prov.freshness_limit_seconds < 0
@@ -443,6 +460,18 @@ export function validateOptionBEnvelope(payload: unknown): OptionBBuildResult {
       error: {
         code: "network_overview_unavailable",
         message: "Network overview provenance fields are incomplete.",
+      },
+    };
+  }
+
+  const sourceTimestamp = parseIsoTimestampUtc(prov.source_timestamp);
+  const observedAt = parseIsoTimestampUtc(prov.observed_at);
+  if (sourceTimestamp === null || observedAt === null) {
+    return {
+      ok: false,
+      error: {
+        code: "network_overview_unavailable",
+        message: "Network overview provenance timestamps are invalid.",
       },
     };
   }
@@ -468,9 +497,9 @@ export function validateOptionBEnvelope(payload: unknown): OptionBBuildResult {
     provenance: {
       source: sourceResult.source,
       capability: prov.capability,
-      source_timestamp: prov.source_timestamp,
+      source_timestamp: toIsoUtc(sourceTimestamp),
       freshness_limit_seconds: prov.freshness_limit_seconds,
-      observed_at: prov.observed_at,
+      observed_at: toIsoUtc(observedAt),
     },
     assumptions: body.assumptions.map(String),
   };

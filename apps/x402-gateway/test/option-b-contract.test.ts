@@ -159,4 +159,46 @@ describe("Option B contract (D1 / D3 / D7)", () => {
       expect(result.error.code).toBe("network_overview_hi_fields_blocked");
     }
   });
+
+  it("Lead 2: provenance.source must be exactly public-chain (TA-228)", () => {
+    for (const source of [
+      undefined,
+      null,
+      123,
+      "",
+      "hashrate-index",
+    ] as const) {
+      const payload = structuredClone(PAID_NETWORK_OVERVIEW_FIXTURE) as Record<
+        string,
+        unknown
+      >;
+      const provenance = {
+        ...(payload.provenance as Record<string, unknown>),
+      };
+      if (source === undefined) {
+        delete provenance.source;
+      } else {
+        provenance.source = source as unknown as string;
+      }
+      payload.provenance = provenance;
+      const result = validateOptionBEnvelope(payload);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.code).toBe("network_overview_source_invalid");
+      }
+    }
+  });
+
+  it("Lead 2: unparseable source_timestamp fails closed (TA-228)", () => {
+    const payload = structuredClone(PAID_NETWORK_OVERVIEW_FIXTURE);
+    payload.provenance = {
+      ...payload.provenance,
+      source_timestamp: "not-a-date",
+    };
+    const result = validateOptionBEnvelope(payload);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("network_overview_unavailable");
+    }
+  });
 });
