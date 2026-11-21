@@ -300,11 +300,12 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
   });
 
   it("TA-250: CDP success with tx and no settleId reports confirmed tx:{hash}", async () => {
+    const tx = `0x${"11".repeat(32)}`;
     const transport: EntitlementTransport = {
       async postSettleEvidence(body) {
         expect(body.settle_status).toBe("confirmed");
-        expect(body.settle_id).toBe("tx:0xonlytx");
-        expect(body.settle_tx_hash).toBe("0xonlytx");
+        expect(body.settle_id).toBe(`tx:${tx}`);
+        expect(body.settle_tx_hash).toBe(tx);
         return {
           kind: "granted",
           payment_id: `cdp:${body.network}:settle:${body.settle_id}`,
@@ -315,7 +316,7 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
     const client = new EntitlementClient({ enabled: true, transport });
     const outcome = await reportProductSettleEvidence({
       client,
-      receipt: { success: true, transaction: "0xonlytx" },
+      receipt: { success: true, transaction: tx },
       network: NETWORK_BASE_SEPOLIA,
       price: DEFAULT_PRODUCT_PRICE,
       payTo: PAY_TO,

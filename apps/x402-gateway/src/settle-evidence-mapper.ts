@@ -58,17 +58,26 @@ export type MapSettleEvidenceInput = {
   idempotencyKey?: string | null;
 };
 
-function normalizeTxHash(receipt: FacilitatorSettleReceipt): string | null {
+/** EVM tx hash: 0x + 64 hex (AppSec PR #45 Lead 1). */
+const EVM_TX_HASH_RE = /^0x[0-9a-f]{64}$/;
+
+/**
+ * Normalize facilitator tx fields to lowercase 0x+64 hex, or null.
+ * Rejects empty / malformed values so they cannot become Autopilot grant keys.
+ */
+export function normalizeTxHash(
+  receipt: FacilitatorSettleReceipt,
+): string | null {
   const raw =
     receipt.transactionHash ?? receipt.txHash ?? receipt.transaction ?? null;
   if (raw === null || raw === undefined) {
     return null;
   }
-  const value = String(raw).trim();
-  if (value.length === 0) {
+  const value = String(raw).trim().toLowerCase();
+  if (!EVM_TX_HASH_RE.test(value)) {
     return null;
   }
-  return value.toLowerCase();
+  return value;
 }
 
 function normalizeSettleId(receipt: FacilitatorSettleReceipt): string | null {
@@ -82,26 +91,25 @@ function normalizeSettleId(receipt: FacilitatorSettleReceipt): string | null {
 /**
  * Canonical settle_id for Autopilot payment_id (`cdp:{caip2}:settle:{id}`).
  *
- * Prefers an explicit facilitator `settleId`. When absent, @x402/core
- * `SettleResponse` only carries `transaction` (no settleId field) — for CDP
- * Path B that on-chain hash **is** the facilitator settle identity. Encode it
- * as `tx:{lowercase_hash}` so payment_id stays settle_id-keyed (TA-224) and
- * never dual-keys with a later bare-tx payment_id.
+ * When a valid EVM tx hash is present, always key as `tx:{hash}` — even if an
+ * explicit facilitator `settleId` also appears. That closes the Autopilot #58 /
+ * PR #45 Lead 2 dual-grant shape (same settlement reported once with settleId
+ * and once as tx-only → two payment_ids).
  *
- * Returns null when neither settleId nor a settle tx is present (unknown path).
+ * Without a valid tx, fall back to explicit `settleId`. @x402/core
+ * `SettleResponse` has no settleId field; CDP Path B therefore relies on the
+ * tx-derived form when the facilitator returns success+transaction only.
+ *
+ * Returns null when neither a valid tx nor settleId is present (unknown path).
  */
 export function resolveFacilitatorSettleId(
   receipt: FacilitatorSettleReceipt,
 ): string | null {
-  const explicit = normalizeSettleId(receipt);
-  if (explicit) {
-    return explicit;
-  }
   const tx = normalizeTxHash(receipt);
-  if (!tx) {
-    return null;
+  if (tx) {
+    return `tx:${tx}`;
   }
-  return `tx:${tx}`;
+  return normalizeSettleId(receipt);
 }
 
 function normalizeCaip2Network(network: string): string {
@@ -220,11 +228,11 @@ export function resolveEvidencePayTo(
 /**
  * Build Autopilot wire evidence from a facilitator settle receipt + resource context.
  *
- * Confirmed requires `settle_id` (Autopilot payment_id). Explicit facilitator
- * `settleId` wins; otherwise CDP/@x402 success receipts that only carry
- * `transaction` use `tx:{hash}` as settle_id (TA-250 — SettleResponse has no
- * settleId field). Confirmed with neither settleId nor tx still downgrades to
- * `unknown` for reconcile (must not invent an id).
+ * Confirmed requires `settle_id` (Autopilot payment_id). Valid EVM
+ * `transaction` canonicalizes to `tx:{0x+64hex}` (TA-250 / AppSec #45);
+ * explicit settleId is used only when no valid tx is present. Confirmed with
+ * neither valid tx nor settleId downgrades to `unknown` (no invented id;
+ * malformed tx must not become a grant key).
  */
 export function mapFacilitatorReceiptToSettleEvidence(
   input: MapSettleEvidenceInput,

@@ -143,7 +143,8 @@ export function serverAuthoredProductResourceUrl(
 
 /**
  * Pull facilitator settle id from loose CDP / mock receipt shapes.
- * Never invent from tx hash (Autopilot dual payment_id rule).
+ * Mapper still canonicalizes on valid tx (`tx:{hash}`) when present so this
+ * value cannot dual-key with a later tx-only report (PR #45 Lead 2).
  */
 export function extractSettleIdFromSettleResult(result: {
   extra?: Record<string, unknown> | null;
@@ -317,9 +318,10 @@ export function attachProductEntitlementReporter(
         resourceUrl,
         requestId,
         paymentPayloadDigest,
-        // afterSettle has no handler body; product path only runs settle after
-        // a successful handler, so commit a minimal deliverable for Gate 2
-        // grant→replay (TA-250).
+        // afterSettle has no handler body. Pinned @x402/hono: settle runs only
+        // after handler success (>=400 cancels settle). Commit a minimal
+        // deliverable for Gate 2 grant→replay (TA-250). Residual: if middleware
+        // ordering regresses (#41), this still reports ok without handler body.
         deliverable: {
           resource: PRODUCT_RESOURCE_ID,
           status: "ok",

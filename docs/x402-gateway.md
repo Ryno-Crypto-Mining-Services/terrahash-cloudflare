@@ -64,12 +64,14 @@ Ping settles are not reported. Live report enable needs separate Elvis yes
 no MG `PAYMENT-CONTEXT` mint.
 
 **TA-250 settle identity:** `@x402/core` `SettleResponse` has no `settleId`
-field (only `transaction` / `success` / `network`). When the facilitator omits
-`settleId` but returns a settle tx, the mapper sets wire `settle_id` to
+field (only `transaction` / `success` / `network`). When the facilitator returns
+a valid EVM settle tx (`0x` + 64 hex), the mapper sets wire `settle_id` to
 `tx:{lowercase_hash}` so Autopilot confirmed grants stay settle_id-keyed
-(`cdp:{caip2}:settle:…`) and do not fall through to reconcile. Explicit
-facilitator `settleId` still wins when present. Confirmed with neither id nor
-tx remains `unknown`.
+(`cdp:{caip2}:settle:…`) and do not fall through to reconcile. A valid tx
+always wins over a bare `settleId` (avoids dual `payment_id` when the same
+settlement is reported once with settleId and once as tx-only). Explicit
+`settleId` is used only when no valid tx is present. Malformed tx or neither
+id nor tx → `unknown`.
 
 Deploy is safe without secrets. **Elvis must set Cloudflare Worker secrets +
 USDC wallet before arming settle.** Live settle is not authorized by deploy
