@@ -8,6 +8,9 @@
  * Settlement timing (pinned @x402/hono): verify → handler → settle on success.
  * Handler status >= 400 cancels settlement (no charge). Product delivery that
  * is not ready therefore must not register a settleable route.
+ *
+ * TA-221: product settle registration opens only when both
+ * `X402_PRODUCT_ENABLED` and `X402_PRODUCT_DELIVERY_READY` are truthy.
  */
 
 import { Hono } from "hono";
@@ -17,6 +20,7 @@ import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { paymentMiddleware } from "@x402/hono";
 import {
   buildPaidPingRouteConfig,
+  buildPaidProductRouteConfig,
   PAID_PING_OUTPUT_EXAMPLE,
   PAID_PRODUCT_DESCRIPTION,
 } from "./discovery";
@@ -25,6 +29,8 @@ import {
   PAID_PING_PATH,
   PAID_PRODUCT_PATH,
   PAID_PRODUCT_ROUTE,
+  productDeliveryReady,
+  productEnabled,
   resolveCdpConfig,
 } from "./env";
 import {
@@ -33,6 +39,7 @@ import {
   type OverviewDeliveryStub,
   type ProductDeliveryResult,
 } from "./product-delivery";
+import { fetchPublicChainObservation } from "./public-chain";
 import { jsonResponse, withRequestId } from "./response";
 
 type Bindings = WorkerEnv;
@@ -45,22 +52,45 @@ type PaidAppCache = {
 
 let paidAppCache: PaidAppCache | null = null;
 
+/** Both flags required before the product route may settle-register. */
+export function productSettleRegistrationOpen(
+  config: CdpRuntimeConfig,
+): boolean {
+  return config.productEnabled && config.productDeliveryReady;
+}
+
+type PaidRouteConfig = ReturnType<typeof buildPaidPingRouteConfig> &
+  Partial<ReturnType<typeof buildPaidProductRouteConfig>>;
+
 /**
- * Settle-registered routes for the live Worker. Product path is intentionally
- * omitted — TA-217 wires Option B delivery offline/mocked, but live
- * `GET /v1/paid/insights/network-overview` stays fail-closed without settle
- * registration until D1–D7 + TA-221.
+ * Settle-registered routes for the live Worker. Product path is included only
+ * when TA-221 dual flags are on (Option B network-overview only).
  */
-export function buildPaidRoutes(config: CdpRuntimeConfig) {
-  const routes = buildPaidPingRouteConfig({
-    scheme: "exact",
-    price: config.price,
-    network: config.network,
-    payTo: config.payToAddress,
-  });
+export function buildPaidRoutes(config: CdpRuntimeConfig): PaidRouteConfig {
+  const routes: PaidRouteConfig = {
+    ...buildPaidPingRouteConfig({
+      scheme: "exact",
+      price: config.price,
+      network: config.network,
+      payTo: config.payToAddress,
+    }),
+  };
+
+  if (productSettleRegistrationOpen(config)) {
+    return {
+      ...routes,
+      ...buildPaidProductRouteConfig({
+        scheme: "exact",
+        price: config.productPrice,
+        network: config.network,
+        payTo: config.payToAddress,
+      }),
+    };
+  }
+
   if (PAID_PRODUCT_ROUTE in routes) {
     throw new Error(
-      "Product route must not be settle-registered on the live Worker",
+      "Product route must not be settle-registered without delivery-ready flags",
     );
   }
   return routes;
@@ -97,6 +127,20 @@ function configFingerprint(config: CdpRuntimeConfig): string {
   ].join("|");
 }
 
+async function resolveLiveProductDelivery(): Promise<ProductDeliveryResult> {
+  const fetched = await fetchPublicChainObservation();
+  if (!fetched.ok) {
+    return resolveProductDelivery({
+      mode: "unavailable",
+      reason: fetched.reason,
+    });
+  }
+  return resolveProductDelivery({
+    mode: "observation",
+    observation: fetched.observation,
+  });
+}
+
 function buildPaidApp(config: CdpRuntimeConfig): {
   app: Hono<{ Bindings: Bindings }>;
   resourceServer: x402ResourceServer;
@@ -115,6 +159,7 @@ function buildPaidApp(config: CdpRuntimeConfig): {
   );
 
   const routes = buildPaidRoutes(config);
+  const productOpen = productSettleRegistrationOpen(config);
 
   const app = new Hono<{ Bindings: Bindings }>();
   // Initialize once via getOrCreatePaidApp; syncFacilitatorOnStart=false avoids
@@ -128,6 +173,18 @@ function buildPaidApp(config: CdpRuntimeConfig): {
       ...PAID_PING_OUTPUT_EXAMPLE,
     }),
   );
+
+  if (productOpen) {
+    app.use(
+      PAID_PRODUCT_PATH,
+      paymentMiddleware(routes, resourceServer, undefined, undefined, false),
+    );
+    app.get(PAID_PRODUCT_PATH, async (c) => {
+      const result = await resolveLiveProductDelivery();
+      return c.json(productDeliveryHttpBody(result), result.status);
+    });
+  }
+
   return { app, resourceServer };
 }
 
@@ -158,10 +215,9 @@ export function resetPaidAppCacheForTests(): void {
 }
 
 /**
- * Live product path response: defaults to unavailable (≥400) and is never
- * settle-registered. Static Option B fixture stamps stay as authored and are
- * never relabeled fresh in production (TA-235); live Worker still withholds a
- * 200 body while settle registration is off.
+ * Live product path when settle registration is off: defaults to unavailable
+ * (≥400) and is never settle-registered. Static Option B fixture stamps stay
+ * as authored and are never relabeled fresh in production (TA-235).
  */
 export function productFailClosedResponse(
   requestId: string,
@@ -189,27 +245,11 @@ export function productFailClosedResponse(
   );
 }
 
-/**
- * Handle Path B traffic when settle mode is cdp.
- * Returns null when this module should not handle the request.
- */
-export async function handleCdpRequest(
+async function handlePaidPath(
   request: Request,
   env: WorkerEnv,
   requestId: string,
-): Promise<Response | null> {
-  const url = new URL(request.url);
-
-  if (url.pathname === PAID_PRODUCT_PATH) {
-    // Fail closed: no settleable product registration (TA-214 / Decision 2).
-    // Stale/unavailable stub returns ≥400 before any settle could run.
-    return productFailClosedResponse(requestId);
-  }
-
-  if (url.pathname !== PAID_PING_PATH) {
-    return null;
-  }
-
+): Promise<Response> {
   const resolved = resolveCdpConfig(env);
   if (!resolved.ok) {
     return jsonResponse(
@@ -242,4 +282,30 @@ export async function handleCdpRequest(
       requestId,
     );
   }
+}
+
+/**
+ * Handle Path B traffic when settle mode is cdp.
+ * Returns null when this module should not handle the request.
+ */
+export async function handleCdpRequest(
+  request: Request,
+  env: WorkerEnv,
+  requestId: string,
+): Promise<Response | null> {
+  const url = new URL(request.url);
+
+  if (url.pathname === PAID_PRODUCT_PATH) {
+    // Dual flags gate settle registration even before CDP config resolves.
+    if (!productEnabled(env) || !productDeliveryReady(env)) {
+      return productFailClosedResponse(requestId);
+    }
+    return handlePaidPath(request, env, requestId);
+  }
+
+  if (url.pathname !== PAID_PING_PATH) {
+    return null;
+  }
+
+  return handlePaidPath(request, env, requestId);
 }

@@ -104,7 +104,9 @@ npx wrangler secret put CDP_FACILITATOR_ENDPOINT --name terrahash-x402-gateway-p
    tests. **Do not enable live settle casually.**
 7. Bazaar: metadata is already declared on `/v1/paid/ping`; indexing still
    needs one successful CDP settle against the public URL (authorized separately).
-8. Keep `X402_PRODUCT_*` false until sibling origin/entitlement delivery exists.
+8. Keep production `X402_PRODUCT_*` false until TA-221 staging proof + separate
+   mainnet/product prod yes (TA-223). Staging may arm dual product flags after
+   Elvis product-open yes (Option B only; HI fields still forbidden).
 
 **Agents must not mint, revoke, or paste CDP secrets.**
 

@@ -6,8 +6,8 @@
  * JSON shape the Worker emits; it does **not** call Autopilot, mint MG JWTs,
  * or keep a durable ledger.
  *
- * Product settle registration stays off until TA-221. Live reporting is
- * default-off via the entitlement client.
+ * Product settle registration is gated by dual TA-221 flags. Live reporting
+ * remains default-off via the entitlement client.
  */
 
 /** Wire schema version for Autopilot intake. Bump only with sibling contract. */

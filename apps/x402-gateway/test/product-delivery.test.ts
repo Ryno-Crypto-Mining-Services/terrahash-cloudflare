@@ -229,10 +229,29 @@ describe("Option B product delivery (D2 fail-closed)", () => {
     }
   });
 
-  it("keeps product out of live settle-registered routes", () => {
+  it("keeps product out of live settle-registered routes when flags off", () => {
     const routes = buildPaidRoutes(harnessConfig);
     expect(Object.keys(routes)).toEqual(["GET /v1/paid/ping"]);
     expect(routes).not.toHaveProperty("GET /v1/paid/insights/network-overview");
+  });
+
+  it("settle-registers product only when dual TA-221 flags are on", () => {
+    const closed = buildPaidRoutes({
+      ...harnessConfig,
+      productEnabled: true,
+      productDeliveryReady: false,
+    });
+    expect(closed).not.toHaveProperty("GET /v1/paid/insights/network-overview");
+
+    const open = buildPaidRoutes({
+      ...harnessConfig,
+      productEnabled: true,
+      productDeliveryReady: true,
+    });
+    expect(open).toHaveProperty("GET /v1/paid/insights/network-overview");
+    const product = open["GET /v1/paid/insights/network-overview"];
+    expect(product?.accepts.price).toBe(DEFAULT_PRODUCT_PRICE);
+    expect(product?.accepts.network).toBe(NETWORK_BASE_SEPOLIA);
   });
 });
 

@@ -30,23 +30,24 @@ retail Coinbase MCP curated-catalog acceptance.
 | `stub` (Wrangler default) | any                                  | Health only; paid paths `404`; **no settle**                                       |
 | `cdp`                     | incomplete / mainnet without opt-in  | `/v1/paid/ping` → `503`                                                            |
 | `cdp`                     | complete (testnet or mainnet+opt-in) | `GET /v1/paid/ping` gated by x402 exact USDC via CDP + Bazaar metadata             |
-| any                       | product delivery not ready (default) | `GET /v1/paid/insights/network-overview` → `≥400` / `503` (no settle registration) |
+| any                       | product dual flags off (default)     | `GET /v1/paid/insights/network-overview` → `≥400` / `503` (no settle registration) |
+| `cdp`                     | product dual flags on + secrets      | Product route settle-registered at `X402_PRODUCT_PRICE`; live Option B delivery    |
 
 Product price is **`X402_PRODUCT_PRICE`** (default `$0.01`, founder-approved
 Sepolia intro) and is **distinct** from diagnostic ping **`X402_PRICE`**.
-Product settle registration stays off until pre-payment demonstration gates
-pass; public product examples use the Option B rights-cleared field set only
-(aligned with BTC Insights fixtures). Offline/mocked Option B delivery returns
-the rights-cleared envelope (D1/D3/D7); stale/unavailable paths return ≥400 so
-`@x402/hono` would cancel settle (D2). The live Worker does not register the
-product route for payment.
+Product settle registration requires **both** `X402_PRODUCT_ENABLED=true` and
+`X402_PRODUCT_DELIVERY_READY=true` (TA-221). Public product examples use the
+Option B rights-cleared field set only (HI-derived fields forbidden). When open,
+the Worker fetches tip height + difficulty from an allowlisted public-chain
+explorer and builds the Option B envelope; stale/unavailable → ≥400 so
+`@x402/hono` cancels settle (D2). Production Wrangler defaults keep both flags
+false; staging may arm them at runtime after Elvis yes.
 
 **TA-218 (offline):** the Worker can map a CDP facilitator settle receipt into
 Autopilot settle-evidence wire JSON (`settle-evidence.ts` + mapper) and report
 it through a **default-off** entitlement client
 (`X402_ENTITLEMENT_REPORT_ENABLED=false`). Autopilot seals grants via
-`from_facilitator_receipt`. Product settle registration remains off until
-TA-221.
+`from_facilitator_receipt`.
 
 Deploy is safe without secrets. **Elvis must set Cloudflare Worker secrets +
 USDC wallet before arming settle.** Live settle is not authorized by deploy
