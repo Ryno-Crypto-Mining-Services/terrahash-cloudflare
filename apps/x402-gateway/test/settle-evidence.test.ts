@@ -134,11 +134,11 @@ describe("facilitator receipt mapper", () => {
     expect(wire.settle_status).toBe("failed");
   });
 
-  it("Bugbot: success without settleId maps to unknown (no throw)", () => {
+  it("TA-250: CDP success with tx and no settleId confirms via tx:{hash}", () => {
     const wire = mapFacilitatorReceiptToSettleEvidence({
       receipt: {
         success: true,
-        transaction: "0xdeadbeef",
+        transaction: "0xDeadBeef",
         network: NETWORK_BASE_SEPOLIA,
       },
       network: NETWORK_BASE_SEPOLIA,
@@ -149,9 +149,29 @@ describe("facilitator receipt mapper", () => {
       requestId: "req-bugbot-settleid",
       paymentPayloadDigest: "digest-no-settle-id",
     });
+    // @x402 SettleResponse has no settleId; transaction is the settle identity.
+    expect(wire.settle_status).toBe("confirmed");
+    expect(wire.settle_id).toBe("tx:0xdeadbeef");
+    expect(wire.settle_tx_hash).toBe("0xdeadbeef");
+  });
+
+  it("TA-250: confirmed success with neither settleId nor tx stays unknown", () => {
+    const wire = mapFacilitatorReceiptToSettleEvidence({
+      receipt: {
+        success: true,
+        network: NETWORK_BASE_SEPOLIA,
+      },
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: RESOURCE_URL,
+      resourceId: RESOURCE_ID,
+      requestId: "req-no-identity",
+      paymentPayloadDigest: "digest-no-identity",
+    });
     expect(wire.settle_status).toBe("unknown");
     expect(wire.settle_id).toBeNull();
-    expect(wire.settle_tx_hash).toBe("0xdeadbeef");
+    expect(wire.settle_tx_hash).toBeNull();
   });
 
   it("TA-229 Lead 4: failure indicators win over settleStatus confirmed", () => {

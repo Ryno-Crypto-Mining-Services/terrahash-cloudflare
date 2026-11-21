@@ -63,6 +63,14 @@ Ping settles are not reported. Live report enable needs separate Elvis yes
 (after paid product settle proof). HMAC shared secret ≠ settlement proof;
 no MG `PAYMENT-CONTEXT` mint.
 
+**TA-250 settle identity:** `@x402/core` `SettleResponse` has no `settleId`
+field (only `transaction` / `success` / `network`). When the facilitator omits
+`settleId` but returns a settle tx, the mapper sets wire `settle_id` to
+`tx:{lowercase_hash}` so Autopilot confirmed grants stay settle_id-keyed
+(`cdp:{caip2}:settle:…`) and do not fall through to reconcile. Explicit
+facilitator `settleId` still wins when present. Confirmed with neither id nor
+tx remains `unknown`.
+
 Deploy is safe without secrets. **Elvis must set Cloudflare Worker secrets +
 USDC wallet before arming settle.** Live settle is not authorized by deploy
 alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.

@@ -79,6 +79,31 @@ function normalizeSettleId(receipt: FacilitatorSettleReceipt): string | null {
   return value.length > 0 ? value : null;
 }
 
+/**
+ * Canonical settle_id for Autopilot payment_id (`cdp:{caip2}:settle:{id}`).
+ *
+ * Prefers an explicit facilitator `settleId`. When absent, @x402/core
+ * `SettleResponse` only carries `transaction` (no settleId field) — for CDP
+ * Path B that on-chain hash **is** the facilitator settle identity. Encode it
+ * as `tx:{lowercase_hash}` so payment_id stays settle_id-keyed (TA-224) and
+ * never dual-keys with a later bare-tx payment_id.
+ *
+ * Returns null when neither settleId nor a settle tx is present (unknown path).
+ */
+export function resolveFacilitatorSettleId(
+  receipt: FacilitatorSettleReceipt,
+): string | null {
+  const explicit = normalizeSettleId(receipt);
+  if (explicit) {
+    return explicit;
+  }
+  const tx = normalizeTxHash(receipt);
+  if (!tx) {
+    return null;
+  }
+  return `tx:${tx}`;
+}
+
 function normalizeCaip2Network(network: string): string {
   return network.trim().toLowerCase();
 }
@@ -195,22 +220,27 @@ export function resolveEvidencePayTo(
 /**
  * Build Autopilot wire evidence from a facilitator settle receipt + resource context.
  *
- * Confirmed requires `settle_id` (Autopilot payment_id). CDP receipts that only
- * carry `success` + `transaction` (no settleId) must not throw after settle —
- * they downgrade to `unknown` for reconcile (Bugbot / TA-229).
+ * Confirmed requires `settle_id` (Autopilot payment_id). Explicit facilitator
+ * `settleId` wins; otherwise CDP/@x402 success receipts that only carry
+ * `transaction` use `tx:{hash}` as settle_id (TA-250 — SettleResponse has no
+ * settleId field). Confirmed with neither settleId nor tx still downgrades to
+ * `unknown` for reconcile (must not invent an id).
  */
 export function mapFacilitatorReceiptToSettleEvidence(
   input: MapSettleEvidenceInput,
 ): WorkerSettleEvidenceWire {
   let settleStatus = deriveSettleStatus(input.receipt);
-  const settleId = normalizeSettleId(input.receipt);
   const settleTxHash = normalizeTxHash(input.receipt);
+  let settleId =
+    settleStatus === "confirmed"
+      ? resolveFacilitatorSettleId(input.receipt)
+      : normalizeSettleId(input.receipt);
   const network = resolveEvidenceNetwork(input.network, input.receipt.network);
   const amount = resolveEvidenceAmount(input.receipt, input.price);
   const payTo = resolveEvidencePayTo(input.receipt, input.payTo);
 
   if (settleStatus === "confirmed" && !settleId) {
-    // Do not invent settle_id from tx hash (Autopilot #58 dual payment_id).
+    // No facilitator settle identity at all — reconcile, do not invent.
     settleStatus = "unknown";
   }
 

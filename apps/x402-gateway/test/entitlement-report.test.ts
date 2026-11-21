@@ -299,15 +299,16 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
     expect(outcome.kind).toBe("disabled");
   });
 
-  it("CDP success without settleId downgrades to unknown (no invented id)", async () => {
+  it("TA-250: CDP success with tx and no settleId reports confirmed tx:{hash}", async () => {
     const transport: EntitlementTransport = {
       async postSettleEvidence(body) {
-        expect(body.settle_status).toBe("unknown");
-        expect(body.settle_id).toBeNull();
+        expect(body.settle_status).toBe("confirmed");
+        expect(body.settle_id).toBe("tx:0xonlytx");
+        expect(body.settle_tx_hash).toBe("0xonlytx");
         return {
-          kind: "reconcile",
-          payment_id: null,
-          reconcile_ticket_id: "no-settle-id",
+          kind: "granted",
+          payment_id: `cdp:${body.network}:settle:${body.settle_id}`,
+          entitlement_id: "ent-tx-only",
         };
       },
     };
@@ -322,7 +323,7 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
       requestId: "req-no-id",
       paymentPayloadDigest: "digest-no-id",
     });
-    expect(outcome.kind).toBe("reconcile");
+    expect(outcome.kind).toBe("granted");
   });
 });
 
