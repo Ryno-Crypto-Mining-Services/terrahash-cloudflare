@@ -3,6 +3,7 @@
  * retry without recharge. Live report flag stays default-off.
  */
 
+import type { SettleResultContext, x402ResourceServer } from "@x402/core/server";
 import { describe, expect, it, vi } from "vitest";
 import {
   createDisabledEntitlementClient,
@@ -17,7 +18,9 @@ import {
   PAID_PRODUCT_PATH,
 } from "../src/env";
 import {
+  attachProductEntitlementReporter,
   createEntitlementClientFromEnv,
+  deriveSettleRequestId,
   extractSettleIdFromSettleResult,
   isProductSettleRequestPath,
   PRODUCT_RESOURCE_ID,
@@ -26,6 +29,12 @@ import {
   resolveSettledRequestPath,
   serverAuthoredProductResourceUrl,
 } from "../src/entitlement-report";
+import { usdMoneyToAtomicUsdc } from "../src/settle-evidence";
+import {
+  digestPaymentPayloadMaterial,
+  mapFacilitatorReceiptToSettleEvidence,
+  resolveEvidenceAmount,
+} from "../src/settle-evidence-mapper";
 
 const PAY_TO = "0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4";
 const PRODUCT_URL = `https://terrahash-x402.example${PAID_PRODUCT_PATH}`;
@@ -51,10 +60,36 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
         X402_ENTITLEMENT_REPORT_ENABLED: "true",
         X402_ENTITLEMENT_INTAKE_URL:
           "http://evil.example/v1/entitlement/cdp-settle",
+        X402_ENTITLEMENT_SHARED_SECRET: "test-secret",
       },
       vi.fn(),
     );
     expect(client.isEnabled).toBe(false);
+  });
+
+  it("PR #44 Lead 4: enabled without shared secret fail-closes", () => {
+    const client = createEntitlementClientFromEnv(
+      {
+        X402_ENTITLEMENT_REPORT_ENABLED: "true",
+        X402_ENTITLEMENT_INTAKE_URL:
+          "https://autopilot.example/v1/entitlement/cdp-settle",
+      },
+      vi.fn(),
+    );
+    expect(client.isEnabled).toBe(false);
+  });
+
+  it("enabled with https intake + secret arms client", () => {
+    const client = createEntitlementClientFromEnv(
+      {
+        X402_ENTITLEMENT_REPORT_ENABLED: "true",
+        X402_ENTITLEMENT_INTAKE_URL:
+          "https://autopilot.example/v1/entitlement/cdp-settle",
+        X402_ENTITLEMENT_SHARED_SECRET: "test-secret",
+      },
+      vi.fn(),
+    );
+    expect(client.isEnabled).toBe(true);
   });
 
   it("gates product settle on server request path (not client URL)", () => {
@@ -285,5 +320,263 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
       paymentPayloadDigest: "digest-no-id",
     });
     expect(outcome.kind).toBe("reconcile");
+  });
+});
+
+describe("PR #44 AppSec leads 2–5 (entitlement-report)", () => {
+  it("Lead 2: buyer requestId ignored; unsigned extras change digest", async () => {
+    const digestA = await digestPaymentPayloadMaterial(
+      JSON.stringify({
+        authorization: { nonce: "0x01" },
+        requestId: "same-buyer-id",
+      }),
+    );
+    const digestB = await digestPaymentPayloadMaterial(
+      JSON.stringify({
+        authorization: { nonce: "0x02" },
+        requestId: "same-buyer-id",
+      }),
+    );
+    expect(digestA).not.toBe(digestB);
+
+    expect(
+      deriveSettleRequestId({
+        transaction: "0xaaa",
+        extra: { settleId: "sid-1" },
+      }),
+    ).toBe("settle-id-sid-1");
+    expect(deriveSettleRequestId({ transaction: "0xBBB" })).toBe(
+      "settle-tx-0xbbb",
+    );
+  });
+
+  it("Lead 2: afterSettle request_id is server-derived (not buyer payload)", async () => {
+    const posts: Array<{ request_id: string; payment_payload_digest: string | null }> =
+      [];
+    const transport: EntitlementTransport = {
+      async postSettleEvidence(body) {
+        posts.push({
+          request_id: body.request_id,
+          payment_payload_digest: body.payment_payload_digest,
+        });
+        return {
+          kind: "granted",
+          payment_id: `cdp:${body.network}:settle:${body.settle_id}`,
+        };
+      },
+    };
+    const client = new EntitlementClient({ enabled: true, transport });
+    let hook: ((context: SettleResultContext) => Promise<void>) | undefined;
+    const resourceServer = {
+      onAfterSettle(h: (context: SettleResultContext) => Promise<void>) {
+        hook = h;
+        return resourceServer;
+      },
+    } as unknown as x402ResourceServer;
+
+    attachProductEntitlementReporter(resourceServer, {
+      client,
+      network: NETWORK_BASE_SEPOLIA,
+      productPrice: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+    });
+
+    const baseResult = {
+      success: true as const,
+      transaction: "0xauth1",
+      network: NETWORK_BASE_SEPOLIA,
+      extra: { settleId: "settle-a" },
+    };
+
+    await hook!({
+      paymentPayload: {
+        x402Version: 2,
+        resource: { url: PRODUCT_URL },
+        accepted: {
+          scheme: "exact",
+          network: NETWORK_BASE_SEPOLIA,
+          asset: "USDC",
+          amount: "10000",
+          payTo: PAY_TO,
+          maxTimeoutSeconds: 60,
+          extra: {},
+        },
+        payload: {
+          authorization: { nonce: "0x01" },
+          requestId: "buyer-same-id",
+        },
+      },
+      requirements: {
+        scheme: "exact",
+        network: NETWORK_BASE_SEPOLIA,
+        asset: "USDC",
+        amount: "10000",
+        payTo: PAY_TO,
+        maxTimeoutSeconds: 60,
+        extra: {},
+      },
+      declaredExtensions: {},
+      phase: "after-handler",
+      transportContext: {
+        request: {
+          path: PAID_PRODUCT_PATH,
+          method: "GET",
+          adapter: { getUrl: () => PRODUCT_URL },
+        },
+      },
+      result: baseResult,
+    } as SettleResultContext);
+
+    await hook!({
+      paymentPayload: {
+        x402Version: 2,
+        resource: { url: PRODUCT_URL },
+        accepted: {
+          scheme: "exact",
+          network: NETWORK_BASE_SEPOLIA,
+          asset: "USDC",
+          amount: "10000",
+          payTo: PAY_TO,
+          maxTimeoutSeconds: 60,
+          extra: {},
+        },
+        payload: {
+          authorization: { nonce: "0x02" },
+          requestId: "buyer-same-id",
+        },
+      },
+      requirements: {
+        scheme: "exact",
+        network: NETWORK_BASE_SEPOLIA,
+        asset: "USDC",
+        amount: "10000",
+        payTo: PAY_TO,
+        maxTimeoutSeconds: 60,
+        extra: {},
+      },
+      declaredExtensions: {},
+      phase: "after-handler",
+      transportContext: {
+        request: {
+          path: PAID_PRODUCT_PATH,
+          method: "GET",
+          adapter: { getUrl: () => PRODUCT_URL },
+        },
+      },
+      result: {
+        ...baseResult,
+        transaction: "0xauth2",
+        extra: { settleId: "settle-b" },
+      },
+    } as SettleResultContext);
+
+    expect(posts).toHaveLength(2);
+    expect(posts[0]?.request_id).toBe("settle-id-settle-a");
+    expect(posts[1]?.request_id).toBe("settle-id-settle-b");
+    expect(posts[0]?.request_id).not.toBe("buyer-same-id");
+    expect(posts[0]?.payment_payload_digest).not.toBe(
+      posts[1]?.payment_payload_digest,
+    );
+  });
+
+  it("Lead 3: facilitator omits amount → configured product price atomic", () => {
+    const amount = resolveEvidenceAmount({}, DEFAULT_PRODUCT_PRICE);
+    expect(amount).toBe(usdMoneyToAtomicUsdc(DEFAULT_PRODUCT_PRICE));
+    const wire = mapFacilitatorReceiptToSettleEvidence({
+      receipt: { success: true, settleId: "settle-no-amt" },
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: PRODUCT_URL,
+      resourceId: PRODUCT_RESOURCE_ID,
+      requestId: "req-no-amt",
+    });
+    expect(wire.amount).toBe(usdMoneyToAtomicUsdc(DEFAULT_PRODUCT_PRICE));
+  });
+
+  it("Lead 5: receipt payTo preferred over config (mapper not defeated)", () => {
+    const mismatched = "0x00000000000000000000000000000000000000bb";
+    const wire = mapFacilitatorReceiptToSettleEvidence({
+      receipt: {
+        success: true,
+        settleId: "settle-payee",
+        payTo: mismatched,
+      },
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: PRODUCT_URL,
+      resourceId: PRODUCT_RESOURCE_ID,
+      requestId: "req-payee",
+    });
+    expect(wire.pay_to.toLowerCase()).toBe(mismatched.toLowerCase());
+  });
+
+  it("Lead 5: afterSettle omits config payTo from receipt (fallback still works)", async () => {
+    const posts: Array<{ pay_to: string }> = [];
+    const transport: EntitlementTransport = {
+      async postSettleEvidence(body) {
+        posts.push({ pay_to: body.pay_to });
+        return { kind: "granted", payment_id: "ok" };
+      },
+    };
+    const client = new EntitlementClient({ enabled: true, transport });
+    let hook: ((context: SettleResultContext) => Promise<void>) | undefined;
+    const resourceServer = {
+      onAfterSettle(h: (context: SettleResultContext) => Promise<void>) {
+        hook = h;
+        return resourceServer;
+      },
+    } as unknown as x402ResourceServer;
+
+    attachProductEntitlementReporter(resourceServer, {
+      client,
+      network: NETWORK_BASE_SEPOLIA,
+      productPrice: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+    });
+
+    await hook!({
+      paymentPayload: {
+        x402Version: 2,
+        accepted: {
+          scheme: "exact",
+          network: NETWORK_BASE_SEPOLIA,
+          asset: "USDC",
+          amount: "10000",
+          payTo: PAY_TO,
+          maxTimeoutSeconds: 60,
+          extra: {},
+        },
+        payload: {},
+      },
+      requirements: {
+        scheme: "exact",
+        network: NETWORK_BASE_SEPOLIA,
+        asset: "USDC",
+        amount: "10000",
+        payTo: PAY_TO,
+        maxTimeoutSeconds: 60,
+        extra: {},
+      },
+      declaredExtensions: {},
+      phase: "after-handler",
+      transportContext: {
+        request: {
+          path: PAID_PRODUCT_PATH,
+          method: "GET",
+          adapter: { getUrl: () => PRODUCT_URL },
+        },
+      },
+      result: {
+        success: true,
+        transaction: "0xpayee",
+        network: NETWORK_BASE_SEPOLIA,
+        extra: { settleId: "settle-payee-fb" },
+      },
+    } as SettleResultContext);
+
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.pay_to).toBe(PAY_TO);
   });
 });

@@ -168,6 +168,28 @@ export function extractSettleIdFromSettleResult(result: {
 }
 
 /**
+ * Server-derived request_id (PR #44 Lead 2). Never trust buyer payload extras
+ * (`requestId` / `request_id` are not in the EVM authorization signature).
+ */
+export function deriveSettleRequestId(result: {
+  transaction?: string;
+  extra?: Record<string, unknown> | null;
+  extensions?: Record<string, unknown> | null;
+  settleId?: unknown;
+}): string {
+  const settleId = extractSettleIdFromSettleResult(result);
+  if (settleId) {
+    return `settle-id-${settleId}`;
+  }
+  const tx =
+    typeof result.transaction === "string" ? result.transaction.trim() : "";
+  if (tx.length > 0) {
+    return `settle-tx-${tx.toLowerCase()}`;
+  }
+  return "settle-unknown";
+}
+
+/**
  * Map mocked/live settle receipt → Autopilot wire → entitlement report.
  * Offline Gate 2 entry point (D4/D5/D6). Caller supplies server-authored URL.
  */
@@ -212,8 +234,9 @@ export type EntitlementFetchImpl = (
 
 /**
  * Build EntitlementClient from Worker env. Default-off; requires intake URL
- * when enabled. Inject fetchImpl — never call the global network API here.
- * Misconfigured intake URL fails closed to a disabled client (never throws).
+ * **and** shared secret when enabled (PR #44 Lead 4 / Autopilot #60). Inject
+ * fetchImpl — never call the global network API here.
+ * Misconfigured intake URL fails soft to a disabled client (never throws).
  */
 export function createEntitlementClientFromEnv(
   env: WorkerEnv,
@@ -227,12 +250,16 @@ export function createEntitlementClientFromEnv(
     // Enabled without URL → fail closed (disabled client), not open outbound.
     return createDisabledEntitlementClient();
   }
+  const secret = entitlementSharedSecret(env);
+  if (!secret) {
+    // PR #44 Lead 4: enabled without secret → fail closed (no unsigned posts).
+    return createDisabledEntitlementClient();
+  }
   try {
-    const secret = entitlementSharedSecret(env);
     const transport = createHttpEntitlementTransport({
       fetchImpl,
       intakeUrl,
-      ...(secret.length > 0 ? { sharedSecret: secret } : {}),
+      sharedSecret: secret,
     });
     return new EntitlementClient({ enabled: true, transport });
   } catch {
@@ -271,14 +298,7 @@ export function attachProductEntitlementReporter(
     } catch {
       paymentPayloadDigest = null;
     }
-    const requestId =
-      (typeof context.paymentPayload.payload?.requestId === "string"
-        ? context.paymentPayload.payload.requestId
-        : null) ||
-      (typeof context.paymentPayload.payload?.request_id === "string"
-        ? context.paymentPayload.payload.request_id
-        : null) ||
-      `settle-${result.transaction || "unknown"}`;
+    const requestId = deriveSettleRequestId(result);
     try {
       await reportProductSettleEvidence({
         client: options.client,
@@ -288,13 +308,14 @@ export function attachProductEntitlementReporter(
           settleId: extractSettleIdFromSettleResult(result),
           network: result.network,
           amount: result.amount ?? null,
-          payTo: options.payTo,
+          // PR #44 Lead 5: omit config payTo from receipt so TA-229
+          // prefer-receipt payee still works when facilitator returns one.
         },
         network: options.network,
         price: options.productPrice,
         payTo: options.payTo,
         resourceUrl,
-        requestId: String(requestId),
+        requestId,
         paymentPayloadDigest,
       });
     } catch {

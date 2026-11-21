@@ -7,7 +7,8 @@
  * inject a fetchImpl once Autopilot intake URL + auth are approved.
  *
  * AppSec (TA-229 Lead 1): intake URL must be https except loopback for tests.
- * Optional HMAC signature headers accompany the shared secret when present.
+ * AppSec (PR #44 Lead 4 / Autopilot #60): HMAC + timestamp only — never send
+ * the shared secret in plaintext. Shared secret is required for HTTP transport.
  * Fetch uses `redirect: "manual"` so auth headers are never followed off-origin
  * (Workers reject `redirect: "error"` with TypeError — CF Request API).
  *
@@ -172,8 +173,9 @@ function parseEntitlementOutcome(json: unknown): EntitlementReportResult {
 }
 
 /**
- * HMAC-SHA256 hex of `timestamp + "." + rawBody` (TA-229 optional signed body).
- * Autopilot sibling verifies when present; shared secret alone is not settle proof.
+ * HMAC-SHA256 hex of `timestamp + "." + rawBody` (Autopilot A4 / PR #44 Lead 4).
+ * Autopilot verifies when present; shared secret alone is not settle proof.
+ * Never send the secret as a request header.
  */
 export async function signEntitlementBody(
   secret: string,
@@ -197,6 +199,8 @@ export async function signEntitlementBody(
 /**
  * HTTP transport factory. Callers must inject `fetchImpl` — this source must
  * not invoke the global network API (validate-x402-config outbound forbid).
+ *
+ * PR #44 Lead 4: `sharedSecret` is required; headers are timestamp + HMAC only.
  */
 export function createHttpEntitlementTransport(options: {
   fetchImpl: (
@@ -205,8 +209,8 @@ export function createHttpEntitlementTransport(options: {
   ) => Promise<Response>;
   /** Absolute Autopilot intake URL (POST settle evidence). */
   intakeUrl: string;
-  /** Optional shared secret (header + HMAC); never log. */
-  sharedSecret?: string;
+  /** Required shared secret for HMAC (never logged; never sent plaintext). */
+  sharedSecret: string;
   timeoutMs?: number;
   /** Injected clock for tests (unix seconds string). */
   nowSeconds?: () => string;
@@ -218,6 +222,12 @@ export function createHttpEntitlementTransport(options: {
     timeoutMs = 5_000,
     nowSeconds = () => String(Math.floor(Date.now() / 1000)),
   } = options;
+  if (!sharedSecret || sharedSecret.trim().length === 0) {
+    throw new Error(
+      "entitlement sharedSecret is required for HTTP intake transport",
+    );
+  }
+  const secret = sharedSecret.trim();
   const parsed = assertAllowedEntitlementIntakeUrl(intakeUrl);
 
   return {
@@ -228,23 +238,23 @@ export function createHttpEntitlementTransport(options: {
       const onAbort = () => controller.abort();
       reportOptions?.signal?.addEventListener("abort", onAbort, { once: true });
       try {
-        const headers: Record<string, string> = {
-          "content-type": "application/json",
-          accept: "application/json",
-        };
         const payload: Record<string, unknown> = { evidence: body };
         if (reportOptions?.deliverable !== undefined) {
           payload.deliverable = reportOptions.deliverable;
         }
         const rawBody = JSON.stringify(payload);
-        if (sharedSecret && sharedSecret.length > 0) {
-          headers["x-terrahash-entitlement-secret"] = sharedSecret;
-          const timestamp = nowSeconds();
-          headers["x-terrahash-entitlement-timestamp"] = timestamp;
-          headers["x-terrahash-entitlement-signature"] =
-            await signEntitlementBody(sharedSecret, timestamp, rawBody);
-        }
-        // Do not follow redirects: secret/HMAC headers must not hop origins
+        const timestamp = nowSeconds();
+        const headers: Record<string, string> = {
+          "content-type": "application/json",
+          accept: "application/json",
+          "x-terrahash-entitlement-timestamp": timestamp,
+          "x-terrahash-entitlement-signature": await signEntitlementBody(
+            secret,
+            timestamp,
+            rawBody,
+          ),
+        };
+        // Do not follow redirects: HMAC headers must not hop origins
         // or downgrade to http (Bugbot / TA-229). Workers do not implement
         // redirect:"error" (TypeError); use manual and treat 3xx as failure.
         const response = await fetchImpl(parsed.toString(), {
