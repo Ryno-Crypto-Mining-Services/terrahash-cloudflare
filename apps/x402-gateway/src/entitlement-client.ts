@@ -7,6 +7,9 @@
  * inject a fetchImpl once Autopilot intake URL + auth are approved.
  *
  * AppSec (TA-229 Lead 1): intake URL must be https except loopback for tests.
+ * AppSec (TA-255 / PR #47 Lead 1): https intake hostname must be pinned
+ * (`origin.api.rynocrypto.com`) so Access service-token + HMAC settle evidence
+ * cannot be posted to an arbitrary https host via a tampered intake URL.
  * AppSec (PR #44 Lead 4 / Autopilot #60): HMAC + timestamp only — never send
  * the shared secret in plaintext. Shared secret is required for HTTP transport.
  * Fetch uses `redirect: "manual"` so auth headers are never followed off-origin
@@ -99,7 +102,15 @@ function isLoopbackHostname(hostname: string): boolean {
 }
 
 /**
+ * Production Autopilot Tunnel intake host (E7). Only this https hostname may
+ * receive Worker entitlement posts (Access token + HMAC settle evidence).
+ */
+export const ALLOWED_ENTITLEMENT_INTAKE_HOSTNAMES: ReadonlySet<string> =
+  new Set(["origin.api.rynocrypto.com"]);
+
+/**
  * TA-229 Lead 1: require https except loopback (unit/dev only).
+ * TA-255 / PR #47 Lead 1: pin https hostname to Autopilot origin intake.
  */
 export function assertAllowedEntitlementIntakeUrl(intakeUrl: string): URL {
   let parsed: URL;
@@ -109,7 +120,7 @@ export function assertAllowedEntitlementIntakeUrl(intakeUrl: string): URL {
     throw new Error("entitlement intakeUrl must be an absolute URL");
   }
   if (parsed.protocol === "https:") {
-    // ok
+    // ok — hostname pin below
   } else if (
     parsed.protocol === "http:" &&
     isLoopbackHostname(parsed.hostname)
@@ -127,6 +138,13 @@ export function assertAllowedEntitlementIntakeUrl(intakeUrl: string): URL {
     throw new Error(
       "entitlement intakeUrl must not include userinfo, query, or fragment",
     );
+  }
+  if (isLoopbackHostname(parsed.hostname)) {
+    return parsed;
+  }
+  const host = parsed.hostname.trim().toLowerCase();
+  if (!ALLOWED_ENTITLEMENT_INTAKE_HOSTNAMES.has(host)) {
+    throw new Error(`entitlement intakeUrl hostname not allowed (got ${host})`);
   }
   return parsed;
 }

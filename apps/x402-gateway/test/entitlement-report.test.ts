@@ -74,12 +74,29 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
     expect(client.isEnabled).toBe(false);
   });
 
+  it("TA-255 / PR #47 Lead 1: non-pinned https intake fail-closes (Access not attached)", () => {
+    const fetchImpl = vi.fn();
+    const client = createEntitlementClientFromEnv(
+      {
+        X402_ENTITLEMENT_REPORT_ENABLED: "true",
+        X402_ENTITLEMENT_INTAKE_URL:
+          "https://evil.example/v1/entitlement/cdp-settle",
+        X402_ENTITLEMENT_SHARED_SECRET: "test-secret",
+        CF_ACCESS_CLIENT_ID: "access-client-id",
+        CF_ACCESS_CLIENT_SECRET: "access-client-secret",
+      },
+      fetchImpl,
+    );
+    expect(client.isEnabled).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("PR #44 Lead 4: enabled without shared secret fail-closes", () => {
     const client = createEntitlementClientFromEnv(
       {
         X402_ENTITLEMENT_REPORT_ENABLED: "true",
         X402_ENTITLEMENT_INTAKE_URL:
-          "https://autopilot.example/v1/entitlement/cdp-settle",
+          "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
       },
       vi.fn(),
     );
@@ -105,7 +122,7 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
       {
         X402_ENTITLEMENT_REPORT_ENABLED: "true",
         X402_ENTITLEMENT_INTAKE_URL:
-          "https://autopilot.example/v1/entitlement/cdp-settle",
+          "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
         X402_ENTITLEMENT_SHARED_SECRET: "test-secret",
       },
       vi.fn(),

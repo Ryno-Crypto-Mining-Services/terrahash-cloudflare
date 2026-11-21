@@ -532,7 +532,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     );
     const transport = createHttpEntitlementTransport({
       fetchImpl,
-      intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+      intakeUrl: "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
       sharedSecret: "http-test-secret",
     });
     const client = new EntitlementClient({ enabled: true, transport });
@@ -563,7 +563,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     );
     const transport = createHttpEntitlementTransport({
       fetchImpl,
-      intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+      intakeUrl: "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
       sharedSecret: "redirect-secret",
       nowSeconds: () => "1700000001",
     });
@@ -617,7 +617,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     );
     const transport = createHttpEntitlementTransport({
       fetchImpl,
-      intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+      intakeUrl: "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
       sharedSecret: "redirect-secret",
       nowSeconds: () => "1700000002",
     });
@@ -645,7 +645,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     );
     const transport = createHttpEntitlementTransport({
       fetchImpl,
-      intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+      intakeUrl: "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
       sharedSecret: "deliverable-test-secret",
     });
     const client = new EntitlementClient({ enabled: true, transport });
@@ -676,6 +676,30 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     ).toBe("localhost");
   });
 
+  it("TA-255 / PR #47 Lead 1: rejects non-pinned https intake hostname", () => {
+    expect(() =>
+      assertAllowedEntitlementIntakeUrl(
+        "https://evil.example/v1/entitlement/cdp-settle",
+      ),
+    ).toThrow(/hostname not allowed/);
+    expect(() =>
+      createHttpEntitlementTransport({
+        fetchImpl: vi.fn(),
+        intakeUrl: "https://evil.example/v1/entitlement/cdp-settle",
+        sharedSecret: "hmac-secret",
+        accessServiceToken: {
+          clientId: "access-client-id",
+          clientSecret: "access-client-secret",
+        },
+      }),
+    ).toThrow(/hostname not allowed/);
+    expect(
+      assertAllowedEntitlementIntakeUrl(
+        "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
+      ).hostname,
+    ).toBe("origin.api.rynocrypto.com");
+  });
+
   it("PR #44 Lead 4 / Autopilot #60: HMAC+timestamp only (no plaintext secret)", async () => {
     const fetchImpl = vi.fn(
       async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -693,7 +717,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     );
     const transport = createHttpEntitlementTransport({
       fetchImpl,
-      intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+      intakeUrl: "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
       sharedSecret: "test-secret",
       nowSeconds: () => "1700000000",
     });
@@ -708,7 +732,8 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     expect(() =>
       createHttpEntitlementTransport({
         fetchImpl: vi.fn(),
-        intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+        intakeUrl:
+          "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
         sharedSecret: "",
       }),
     ).toThrow(/sharedSecret is required/);
@@ -724,7 +749,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     );
     const transport = createHttpEntitlementTransport({
       fetchImpl,
-      intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+      intakeUrl: "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
       sharedSecret: "bogus-test-secret",
     });
     const client = new EntitlementClient({ enabled: true, transport });
