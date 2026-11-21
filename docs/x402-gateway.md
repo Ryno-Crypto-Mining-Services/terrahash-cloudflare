@@ -58,13 +58,13 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 
 ## Secrets (Worker secrets — never Wrangler vars / never commit)
 
-| Binding                          | Role                                                              |
-| -------------------------------- | ----------------------------------------------------------------- |
-| `CDP_API_KEY`                    | CDP API key id (alias `CDP_API_KEY_ID`)                           |
-| `CDP_API_SECRET`                 | CDP API key secret (alias `CDP_API_KEY_SECRET`)                   |
-| `CDP_FACILITATOR_ENDPOINT`       | Optional; default `https://api.cdp.coinbase.com/platform/v2/x402` |
-| `PAY_TO_ADDRESS`                 | USDC receiving wallet (`0x…`); alias `X402_PAY_TO`                |
-| `X402_ENTITLEMENT_INTAKE_URL`    | Autopilot intake URL (required when reporting enabled)            |
+| Binding                          | Role                                                                                                                                         |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CDP_API_KEY`                    | CDP API key id (alias `CDP_API_KEY_ID`)                                                                                                      |
+| `CDP_API_SECRET`                 | CDP API key secret (alias `CDP_API_KEY_SECRET`)                                                                                              |
+| `CDP_FACILITATOR_ENDPOINT`       | Optional; default `https://api.cdp.coinbase.com/platform/v2/x402`                                                                            |
+| `PAY_TO_ADDRESS`                 | USDC receiving wallet (`0x…`); alias `X402_PAY_TO`                                                                                           |
+| `X402_ENTITLEMENT_INTAKE_URL`    | Autopilot intake URL (required when reporting enabled)                                                                                       |
 | `X402_ENTITLEMENT_SHARED_SECRET` | Worker→Autopilot HMAC secret (required when reporting enabled; never sent plaintext — timestamp + signature only; aligns with Autopilot #60) |
 
 ## What this Worker is not

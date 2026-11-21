@@ -3,7 +3,10 @@
  * retry without recharge. Live report flag stays default-off.
  */
 
-import type { SettleResultContext, x402ResourceServer } from "@x402/core/server";
+import type {
+  SettleResultContext,
+  x402ResourceServer,
+} from "@x402/core/server";
 import { describe, expect, it, vi } from "vitest";
 import {
   createDisabledEntitlementClient,
@@ -351,8 +354,10 @@ describe("PR #44 AppSec leads 2–5 (entitlement-report)", () => {
   });
 
   it("Lead 2: afterSettle request_id is server-derived (not buyer payload)", async () => {
-    const posts: Array<{ request_id: string; payment_payload_digest: string | null }> =
-      [];
+    const posts: Array<{
+      request_id: string;
+      payment_payload_digest: string | null;
+    }> = [];
     const transport: EntitlementTransport = {
       async postSettleEvidence(body) {
         posts.push({

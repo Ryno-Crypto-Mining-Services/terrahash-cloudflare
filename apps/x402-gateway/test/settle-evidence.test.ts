@@ -418,9 +418,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
         const headers = init?.headers as Record<string, string>;
         // Autopilot #60 / PR #44 Lead 4: HMAC only — no plaintext secret.
         expect(headers["x-terrahash-entitlement-secret"]).toBeUndefined();
-        expect(headers["x-terrahash-entitlement-timestamp"]).toBe(
-          "1700000001",
-        );
+        expect(headers["x-terrahash-entitlement-timestamp"]).toBe("1700000001");
         expect(headers["x-terrahash-entitlement-signature"]).toMatch(
           /^[0-9a-f]{64}$/,
         );
