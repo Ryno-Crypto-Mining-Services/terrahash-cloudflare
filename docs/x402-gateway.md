@@ -43,11 +43,14 @@ explorer and builds the Option B envelope; stale/unavailable → ≥400 so
 `@x402/hono` cancels settle (D2). Production Wrangler defaults keep both flags
 false; staging may arm them at runtime after Elvis yes.
 
-**TA-218 (offline):** the Worker can map a CDP facilitator settle receipt into
-Autopilot settle-evidence wire JSON (`settle-evidence.ts` + mapper) and report
-it through a **default-off** entitlement client
-(`X402_ENTITLEMENT_REPORT_ENABLED=false`). Autopilot seals grants via
-`from_facilitator_receipt`.
+**TA-218 / F-02 Gate 2 (offline):** after a CDP **product** settle, the Worker
+maps the facilitator receipt into Autopilot settle-evidence wire JSON and can
+report it through a **default-off** entitlement client
+(`X402_ENTITLEMENT_REPORT_ENABLED=false`; wire via `entitlement-report.ts`
+`onAfterSettle`). Autopilot seals grants via `from_facilitator_receipt`.
+Ping settles are not reported. Live report enable needs separate Elvis yes
+(after paid product settle proof). HMAC shared secret ≠ settlement proof;
+no MG `PAYMENT-CONTEXT` mint.
 
 Deploy is safe without secrets. **Elvis must set Cloudflare Worker secrets +
 USDC wallet before arming settle.** Live settle is not authorized by deploy
@@ -55,13 +58,14 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 
 ## Secrets (Worker secrets — never Wrangler vars / never commit)
 
-| Binding                       | Role                                                              |
-| ----------------------------- | ----------------------------------------------------------------- |
-| `CDP_API_KEY`                 | CDP API key id (alias `CDP_API_KEY_ID`)                           |
-| `CDP_API_SECRET`              | CDP API key secret (alias `CDP_API_KEY_SECRET`)                   |
-| `CDP_FACILITATOR_ENDPOINT`    | Optional; default `https://api.cdp.coinbase.com/platform/v2/x402` |
-| `PAY_TO_ADDRESS`              | USDC receiving wallet (`0x…`); alias `X402_PAY_TO`                |
-| `X402_ENTITLEMENT_INTAKE_URL` | Optional Autopilot intake URL (only when reporting enabled)       |
+| Binding                          | Role                                                              |
+| -------------------------------- | ----------------------------------------------------------------- |
+| `CDP_API_KEY`                    | CDP API key id (alias `CDP_API_KEY_ID`)                           |
+| `CDP_API_SECRET`                 | CDP API key secret (alias `CDP_API_KEY_SECRET`)                   |
+| `CDP_FACILITATOR_ENDPOINT`       | Optional; default `https://api.cdp.coinbase.com/platform/v2/x402` |
+| `PAY_TO_ADDRESS`                 | USDC receiving wallet (`0x…`); alias `X402_PAY_TO`                |
+| `X402_ENTITLEMENT_INTAKE_URL`    | Optional Autopilot intake URL (only when reporting enabled)       |
+| `X402_ENTITLEMENT_SHARED_SECRET` | Optional Worker→Autopilot HMAC secret (transport auth only)       |
 
 ## What this Worker is not
 

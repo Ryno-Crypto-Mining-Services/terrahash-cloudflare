@@ -27,7 +27,10 @@ import {
   PAID_PRODUCT_DESCRIPTION,
 } from "./discovery";
 import type { CdpRuntimeConfig, WorkerEnv } from "./env";
+import type { EntitlementClient } from "./entitlement-client";
 import {
+  entitlementIntakeUrl,
+  entitlementReportEnabled,
   NETWORK_BASE_MAINNET,
   PAID_PING_PATH,
   PAID_PRODUCT_PATH,
@@ -37,6 +40,11 @@ import {
   resolveCdpConfig,
   resolveConfiguredNetwork,
 } from "./env";
+import {
+  attachProductEntitlementReporter,
+  createEntitlementClientFromEnv,
+  type EntitlementFetchImpl,
+} from "./entitlement-report";
 import {
   cancelsSettlement,
   resolveProductDelivery,
@@ -128,7 +136,10 @@ export function productDeliveryHttpBody(
   };
 }
 
-function configFingerprint(config: CdpRuntimeConfig): string {
+function configFingerprint(
+  config: CdpRuntimeConfig,
+  entitlement?: { reportEnabled: boolean; intakeUrl: string },
+): string {
   return [
     config.apiKeyId,
     config.payToAddress,
@@ -138,6 +149,8 @@ function configFingerprint(config: CdpRuntimeConfig): string {
     config.facilitatorEndpoint,
     config.productEnabled ? "product:on" : "product:off",
     config.productDeliveryReady ? "delivery:ready" : "delivery:blocked",
+    entitlement?.reportEnabled ? "entitlement:on" : "entitlement:off",
+    entitlement?.intakeUrl || "intake:none",
   ].join("|");
 }
 
@@ -155,7 +168,10 @@ async function resolveLiveProductDelivery(): Promise<ProductDeliveryResult> {
   });
 }
 
-function buildPaidApp(config: CdpRuntimeConfig): {
+function buildPaidApp(
+  config: CdpRuntimeConfig,
+  entitlementClient?: EntitlementClient,
+): {
   app: Hono<{ Bindings: Bindings }>;
   resourceServer: x402ResourceServer;
 } {
@@ -171,6 +187,16 @@ function buildPaidApp(config: CdpRuntimeConfig): {
     config.network,
     new ExactEvmScheme(),
   );
+
+  // Gate 2: after product settle → Autopilot entitlement (client may be disabled).
+  if (entitlementClient) {
+    attachProductEntitlementReporter(resourceServer, {
+      client: entitlementClient,
+      network: config.network,
+      productPrice: config.productPrice,
+      payTo: config.payToAddress,
+    });
+  }
 
   const routes = buildPaidRoutes(config);
   const productOpen = productSettleRegistrationOpen(config);
@@ -204,14 +230,24 @@ function buildPaidApp(config: CdpRuntimeConfig): {
 
 async function getOrCreatePaidApp(
   config: CdpRuntimeConfig,
+  options?: {
+    entitlementClient?: EntitlementClient;
+    entitlementFingerprint?: { reportEnabled: boolean; intakeUrl: string };
+  },
 ): Promise<Hono<{ Bindings: Bindings }>> {
-  const fingerprint = configFingerprint(config);
+  const fingerprint = configFingerprint(
+    config,
+    options?.entitlementFingerprint,
+  );
   if (paidAppCache?.fingerprint === fingerprint) {
     await paidAppCache.ready;
     return paidAppCache.app;
   }
 
-  const { app, resourceServer } = buildPaidApp(config);
+  const { app, resourceServer } = buildPaidApp(
+    config,
+    options?.entitlementClient,
+  );
   const ready = resourceServer.initialize();
   paidAppCache = { fingerprint, app, ready };
   try {
@@ -263,6 +299,7 @@ async function handlePaidPath(
   request: Request,
   env: WorkerEnv,
   requestId: string,
+  fetchImpl?: EntitlementFetchImpl,
 ): Promise<Response> {
   const resolved = resolveCdpConfig(env);
   if (!resolved.ok) {
@@ -283,7 +320,20 @@ async function handlePaidPath(
   }
 
   try {
-    const app = await getOrCreatePaidApp(resolved.config);
+    // Injected fetchImpl for entitlement HTTP transport (forbid-outbound-fetch).
+    // Default to the Workers runtime binding via alias (call through the alias only).
+    const entitlementFetch: EntitlementFetchImpl = fetchImpl ?? fetch;
+    const entitlementClient = createEntitlementClientFromEnv(
+      env,
+      entitlementFetch,
+    );
+    const app = await getOrCreatePaidApp(resolved.config, {
+      entitlementClient,
+      entitlementFingerprint: {
+        reportEnabled: entitlementReportEnabled(env),
+        intakeUrl: entitlementIntakeUrl(env),
+      },
+    });
     const upstream = await app.fetch(request, env);
     return withRequestId(upstream, requestId);
   } catch {

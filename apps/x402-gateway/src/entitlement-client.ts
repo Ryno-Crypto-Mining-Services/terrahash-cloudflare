@@ -12,7 +12,8 @@
  * (Workers reject `redirect: "error"` with TypeError — CF Request API).
  *
  * Default: disabled → fail closed (no report). Product settle registration
- * remains off; this client is not wired into the live product route.
+ * remains separately gated (TA-221). Live report enable needs Elvis yes.
+ * Wired via entitlement-report afterSettle when the report flag is on.
  */
 
 import {

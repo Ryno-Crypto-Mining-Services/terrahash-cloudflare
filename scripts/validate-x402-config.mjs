@@ -278,10 +278,11 @@ if (!sources.get("env.ts")?.includes("DEFAULT_PRODUCT_PRICE")) {
 if (
   !sources.has("settle-evidence.ts") ||
   !sources.has("settle-evidence-mapper.ts") ||
-  !sources.has("entitlement-client.ts")
+  !sources.has("entitlement-client.ts") ||
+  !sources.has("entitlement-report.ts")
 ) {
   throw new Error(
-    "x402 must ship TA-218 settle-evidence DTO/mapper + default-off entitlement client.",
+    "x402 must ship TA-218 settle-evidence DTO/mapper + default-off entitlement client/report wire.",
   );
 }
 if (!sources.get("settle-evidence.ts")?.includes("from_facilitator_receipt")) {
@@ -292,6 +293,16 @@ if (!sources.get("settle-evidence.ts")?.includes("from_facilitator_receipt")) {
 if (sources.get("entitlement-client.ts")?.includes("PAYMENT-CONTEXT")) {
   throw new Error(
     "x402 entitlement client must not mint or reference MG PAYMENT-CONTEXT for CDP.",
+  );
+}
+if (sources.get("entitlement-report.ts")?.includes("PAYMENT-CONTEXT")) {
+  throw new Error(
+    "x402 entitlement report must not mint or reference MG PAYMENT-CONTEXT for CDP.",
+  );
+}
+if (!sources.get("cdp.ts")?.includes("attachProductEntitlementReporter")) {
+  throw new Error(
+    "x402 Path B must attach product entitlement reporter (Gate 2 / F-02 wire).",
   );
 }
 const discoverySource = sources.get("discovery.ts") ?? "";
