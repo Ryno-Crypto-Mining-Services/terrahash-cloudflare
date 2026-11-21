@@ -400,6 +400,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     const transport = createHttpEntitlementTransport({
       fetchImpl,
       intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+      sharedSecret: "http-test-secret",
     });
     const client = new EntitlementClient({ enabled: true, transport });
     const result = await client.reportSettle({
@@ -415,8 +416,11 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
       async (_input: RequestInfo | URL, init?: RequestInit) => {
         expect(init?.redirect).toBe("manual");
         const headers = init?.headers as Record<string, string>;
-        expect(headers["x-terrahash-entitlement-secret"]).toBe(
-          "redirect-secret",
+        // Autopilot #60 / PR #44 Lead 4: HMAC only — no plaintext secret.
+        expect(headers["x-terrahash-entitlement-secret"]).toBeUndefined();
+        expect(headers["x-terrahash-entitlement-timestamp"]).toBe("1700000001");
+        expect(headers["x-terrahash-entitlement-signature"]).toMatch(
+          /^[0-9a-f]{64}$/,
         );
         return new Response(JSON.stringify({ kind: "granted" }), {
           status: 200,
@@ -476,6 +480,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     const transport = createHttpEntitlementTransport({
       fetchImpl,
       intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+      sharedSecret: "deliverable-test-secret",
     });
     const client = new EntitlementClient({ enabled: true, transport });
     const result = await client.reportSettle({
@@ -495,6 +500,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
       createHttpEntitlementTransport({
         fetchImpl: vi.fn(),
         intakeUrl: "http://evil.example/v1/entitlement/cdp-settle",
+        sharedSecret: "unused-when-url-rejected",
       }),
     ).toThrow(/must use https/);
     expect(
@@ -504,11 +510,11 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     ).toBe("localhost");
   });
 
-  it("TA-229 Lead 1: signs body when shared secret present", async () => {
+  it("PR #44 Lead 4 / Autopilot #60: HMAC+timestamp only (no plaintext secret)", async () => {
     const fetchImpl = vi.fn(
       async (_input: RequestInfo | URL, init?: RequestInit) => {
         const headers = init?.headers as Record<string, string>;
-        expect(headers["x-terrahash-entitlement-secret"]).toBe("test-secret");
+        expect(headers["x-terrahash-entitlement-secret"]).toBeUndefined();
         expect(headers["x-terrahash-entitlement-timestamp"]).toBe("1700000000");
         expect(headers["x-terrahash-entitlement-signature"]).toMatch(
           /^[0-9a-f]{64}$/,
@@ -532,6 +538,16 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     expect(result.kind).toBe("granted");
   });
 
+  it("PR #44 Lead 4: HTTP transport requires sharedSecret", () => {
+    expect(() =>
+      createHttpEntitlementTransport({
+        fetchImpl: vi.fn(),
+        intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+        sharedSecret: "",
+      }),
+    ).toThrow(/sharedSecret is required/);
+  });
+
   it("rejects unknown intake outcome kinds", async () => {
     const fetchImpl = vi.fn(
       async () =>
@@ -543,6 +559,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     const transport = createHttpEntitlementTransport({
       fetchImpl,
       intakeUrl: "https://autopilot.example/v1/entitlement/cdp-settle",
+      sharedSecret: "bogus-test-secret",
     });
     const client = new EntitlementClient({ enabled: true, transport });
     const result = await client.reportSettle({

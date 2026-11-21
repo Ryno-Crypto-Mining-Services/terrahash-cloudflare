@@ -1,0 +1,325 @@
+/**
+ * Gate 2 (F-02 / TA-243): after CDP product settle → Autopilot entitlement report.
+ *
+ * Wires `x402ResourceServer.onAfterSettle` to the default-off EntitlementClient.
+ * Live reporting stays fail-closed (`X402_ENTITLEMENT_REPORT_ENABLED=false`).
+ * Report failures must not abort an on-chain-successful settle (buyer already paid).
+ *
+ * Product identity is gated on the **server request path** from settle
+ * transportContext (not client-supplied PAYMENT-SIGNATURE resource.url).
+ * No MG JWT mint for CDP Path B. HMAC shared secret ≠ settlement proof.
+ */
+
+import type { x402ResourceServer } from "@x402/core/server";
+import {
+  createDisabledEntitlementClient,
+  createHttpEntitlementTransport,
+  EntitlementClient,
+  type EntitlementReportResult,
+} from "./entitlement-client";
+import {
+  entitlementIntakeUrl,
+  entitlementReportEnabled,
+  entitlementSharedSecret,
+  PAID_PRODUCT_PATH,
+  type WorkerEnv,
+} from "./env";
+import {
+  digestPaymentPayloadMaterial,
+  mapFacilitatorReceiptToSettleEvidence,
+  type FacilitatorSettleReceipt,
+} from "./settle-evidence-mapper";
+
+export const PRODUCT_RESOURCE_ID = "btc.network_overview";
+
+/** Fallback host when transport adapter URL is unavailable (offline fixtures). */
+export const PRODUCT_RESOURCE_URL_FALLBACK = `https://terrahash-x402.local${PAID_PRODUCT_PATH}`;
+
+export type ProductSettleReportInput = {
+  client: EntitlementClient;
+  receipt: FacilitatorSettleReceipt;
+  network: string;
+  price: string;
+  payTo: string;
+  /** Server-authored product resource URL (never client PAYMENT-SIGNATURE URL). */
+  resourceUrl: string;
+  resourceId?: string;
+  requestId: string;
+  deliverable?: Record<string, unknown> | null;
+  paymentPayloadDigest?: string | null;
+};
+
+/**
+ * True when the settled **server** path is the Option B product route.
+ * Do not use client-supplied resource.url for this gate.
+ */
+export function isProductSettleRequestPath(requestPath: string): boolean {
+  const path = requestPath.trim();
+  if (!path) {
+    return false;
+  }
+  try {
+    // Absolute URLs are accepted only for offline helpers; live gate uses path.
+    if (path.includes("://")) {
+      return new URL(path).pathname === PAID_PRODUCT_PATH;
+    }
+  } catch {
+    return false;
+  }
+  return path === PAID_PRODUCT_PATH;
+}
+
+/**
+ * Extract the HTTP request path the resource server actually settled.
+ * Prefers `HTTPTransportContext.request.path` / adapter.getPath().
+ */
+export function resolveSettledRequestPath(
+  transportContext: unknown,
+): string | null {
+  if (!transportContext || typeof transportContext !== "object") {
+    return null;
+  }
+  const root = transportContext as Record<string, unknown>;
+  const request = root.request;
+  if (request && typeof request === "object") {
+    const req = request as Record<string, unknown>;
+    if (typeof req.path === "string" && req.path.trim().length > 0) {
+      return req.path.trim();
+    }
+    if (
+      typeof req.decodedPath === "string" &&
+      req.decodedPath.trim().length > 0
+    ) {
+      return req.decodedPath.trim();
+    }
+    const adapter = req.adapter;
+    if (adapter && typeof adapter === "object") {
+      const getPath = (adapter as { getPath?: () => string }).getPath;
+      if (typeof getPath === "function") {
+        const path = String(getPath.call(adapter) ?? "").trim();
+        if (path.length > 0) {
+          return path;
+        }
+      }
+    }
+  }
+  if (typeof root.path === "string" && root.path.trim().length > 0) {
+    return root.path.trim();
+  }
+  return null;
+}
+
+/**
+ * Build a server-authored absolute resource URL for Autopilot evidence.
+ * Never copies client PAYMENT-SIGNATURE resource.url.
+ */
+export function serverAuthoredProductResourceUrl(
+  transportContext: unknown,
+): string {
+  if (!transportContext || typeof transportContext !== "object") {
+    return PRODUCT_RESOURCE_URL_FALLBACK;
+  }
+  const root = transportContext as Record<string, unknown>;
+  const request = root.request;
+  if (request && typeof request === "object") {
+    const adapter = (request as Record<string, unknown>).adapter;
+    if (adapter && typeof adapter === "object") {
+      const getUrl = (adapter as { getUrl?: () => string }).getUrl;
+      if (typeof getUrl === "function") {
+        try {
+          const parsed = new URL(String(getUrl.call(adapter)));
+          parsed.pathname = PAID_PRODUCT_PATH;
+          parsed.search = "";
+          parsed.hash = "";
+          return parsed.toString();
+        } catch {
+          // fall through
+        }
+      }
+    }
+  }
+  return PRODUCT_RESOURCE_URL_FALLBACK;
+}
+
+/**
+ * Pull facilitator settle id from loose CDP / mock receipt shapes.
+ * Never invent from tx hash (Autopilot dual payment_id rule).
+ */
+export function extractSettleIdFromSettleResult(result: {
+  extra?: Record<string, unknown> | null;
+  extensions?: Record<string, unknown> | null;
+  settleId?: unknown;
+}): string | null {
+  const direct = result.settleId;
+  if (typeof direct === "string" && direct.trim().length > 0) {
+    return direct.trim();
+  }
+  for (const bag of [result.extra, result.extensions]) {
+    if (!bag || typeof bag !== "object") {
+      continue;
+    }
+    const candidate =
+      bag.settleId ?? bag.settle_id ?? bag.settlementId ?? bag.settlement_id;
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * Server-derived request_id (PR #44 Lead 2). Never trust buyer payload extras
+ * (`requestId` / `request_id` are not in the EVM authorization signature).
+ */
+export function deriveSettleRequestId(result: {
+  transaction?: string;
+  extra?: Record<string, unknown> | null;
+  extensions?: Record<string, unknown> | null;
+  settleId?: unknown;
+}): string {
+  const settleId = extractSettleIdFromSettleResult(result);
+  if (settleId) {
+    return `settle-id-${settleId}`;
+  }
+  const tx =
+    typeof result.transaction === "string" ? result.transaction.trim() : "";
+  if (tx.length > 0) {
+    return `settle-tx-${tx.toLowerCase()}`;
+  }
+  return "settle-unknown";
+}
+
+/**
+ * Map mocked/live settle receipt → Autopilot wire → entitlement report.
+ * Offline Gate 2 entry point (D4/D5/D6). Caller supplies server-authored URL.
+ */
+export async function reportProductSettleEvidence(
+  input: ProductSettleReportInput,
+): Promise<EntitlementReportResult> {
+  if (!isProductSettleRequestPath(input.resourceUrl)) {
+    // Defense in depth: reject non-product URLs even in the offline helper.
+    return {
+      kind: "disabled",
+      message: "entitlement report skipped: not product settle resource",
+    };
+  }
+  if (!input.client.isEnabled) {
+    return {
+      kind: "disabled",
+      message: "Autopilot entitlement reporter is disabled (fail closed)",
+    };
+  }
+  const evidence = mapFacilitatorReceiptToSettleEvidence({
+    receipt: input.receipt,
+    network: input.network,
+    price: input.price,
+    payTo: input.payTo,
+    resourceUrl: input.resourceUrl,
+    resourceId: input.resourceId ?? PRODUCT_RESOURCE_ID,
+    requestId: input.requestId,
+    paymentPayloadDigest: input.paymentPayloadDigest ?? null,
+  });
+  return input.client.reportSettle({
+    evidence,
+    ...(input.deliverable !== undefined
+      ? { deliverable: input.deliverable }
+      : {}),
+  });
+}
+
+export type EntitlementFetchImpl = (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+) => Promise<Response>;
+
+/**
+ * Build EntitlementClient from Worker env. Default-off; requires intake URL
+ * **and** shared secret when enabled (PR #44 Lead 4 / Autopilot #60). Inject
+ * fetchImpl — never call the global network API here.
+ * Misconfigured intake URL fails soft to a disabled client (never throws).
+ */
+export function createEntitlementClientFromEnv(
+  env: WorkerEnv,
+  fetchImpl: EntitlementFetchImpl,
+): EntitlementClient {
+  if (!entitlementReportEnabled(env)) {
+    return createDisabledEntitlementClient();
+  }
+  const intakeUrl = entitlementIntakeUrl(env);
+  if (!intakeUrl) {
+    // Enabled without URL → fail closed (disabled client), not open outbound.
+    return createDisabledEntitlementClient();
+  }
+  const secret = entitlementSharedSecret(env);
+  if (!secret) {
+    // PR #44 Lead 4: enabled without secret → fail closed (no unsigned posts).
+    return createDisabledEntitlementClient();
+  }
+  try {
+    const transport = createHttpEntitlementTransport({
+      fetchImpl,
+      intakeUrl,
+      sharedSecret: secret,
+    });
+    return new EntitlementClient({ enabled: true, transport });
+  } catch {
+    // Disallowed URL / transport construction must not 503 paid routes.
+    return createDisabledEntitlementClient();
+  }
+}
+
+/**
+ * Register afterSettle → product entitlement report on the resource server.
+ * Hook errors are swallowed (must not AfterSettleAbortError for report fail).
+ */
+export function attachProductEntitlementReporter(
+  resourceServer: x402ResourceServer,
+  options: {
+    client: EntitlementClient;
+    network: string;
+    productPrice: string;
+    payTo: string;
+  },
+): void {
+  resourceServer.onAfterSettle(async (context) => {
+    const serverPath = resolveSettledRequestPath(context.transportContext);
+    if (!serverPath || !isProductSettleRequestPath(serverPath)) {
+      return;
+    }
+    const resourceUrl = serverAuthoredProductResourceUrl(
+      context.transportContext,
+    );
+    const result = context.result;
+    let paymentPayloadDigest: string | null = null;
+    try {
+      paymentPayloadDigest = await digestPaymentPayloadMaterial(
+        JSON.stringify(context.paymentPayload.payload ?? {}),
+      );
+    } catch {
+      paymentPayloadDigest = null;
+    }
+    const requestId = deriveSettleRequestId(result);
+    try {
+      await reportProductSettleEvidence({
+        client: options.client,
+        receipt: {
+          success: result.success,
+          transaction: result.transaction,
+          settleId: extractSettleIdFromSettleResult(result),
+          network: result.network,
+          amount: result.amount ?? null,
+          // PR #44 Lead 5: omit config payTo from receipt so TA-229
+          // prefer-receipt payee still works when facilitator returns one.
+        },
+        network: options.network,
+        price: options.productPrice,
+        payTo: options.payTo,
+        resourceUrl,
+        requestId,
+        paymentPayloadDigest,
+      });
+    } catch {
+      // Buyer already settled; entitlement report must not fail the settle closed.
+    }
+  });
+}

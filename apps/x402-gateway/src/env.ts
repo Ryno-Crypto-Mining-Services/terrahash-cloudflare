@@ -62,6 +62,11 @@ export type WorkerEnv = {
   X402_ENTITLEMENT_REPORT_ENABLED?: string;
   /** Absolute Autopilot intake URL; required only when reporting is enabled. */
   X402_ENTITLEMENT_INTAKE_URL?: string;
+  /**
+   * Optional shared secret for Worker→Autopilot HMAC (Worker secret only).
+   * Transport authenticity — not settlement proof. Never put in Wrangler vars.
+   */
+  X402_ENTITLEMENT_SHARED_SECRET?: string;
   CDP_API_KEY?: string;
   CDP_API_SECRET?: string;
   CDP_API_KEY_ID?: string;
@@ -142,6 +147,11 @@ export function entitlementReportEnabled(env: WorkerEnv): boolean {
 
 export function entitlementIntakeUrl(env: WorkerEnv): string {
   return trim(env.X402_ENTITLEMENT_INTAKE_URL);
+}
+
+/** Worker→Autopilot intake HMAC secret (empty when unset). */
+export function entitlementSharedSecret(env: WorkerEnv): string {
+  return trim(env.X402_ENTITLEMENT_SHARED_SECRET);
 }
 
 export function mainnetOptIn(env: WorkerEnv): boolean {

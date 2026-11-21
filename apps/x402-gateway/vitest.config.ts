@@ -20,6 +20,7 @@ export default defineConfig({
             "test/product-delivery.test.ts",
             "test/public-chain.test.ts",
             "test/settle-evidence.test.ts",
+            "test/entitlement-report.test.ts",
           ],
           environment: "node",
         },
