@@ -167,7 +167,11 @@ export function entitlementSharedSecret(env: WorkerEnv): string {
 
 export type AccessServiceTokenPair =
   | { readonly kind: "none" }
-  | { readonly kind: "pair"; readonly clientId: string; readonly clientSecret: string }
+  | {
+      readonly kind: "pair";
+      readonly clientId: string;
+      readonly clientSecret: string;
+    }
   | { readonly kind: "incomplete" };
 
 /**
