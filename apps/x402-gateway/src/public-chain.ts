@@ -5,13 +5,18 @@
  * Never returns HI-derived fields. Fail closed on any parse/network error so
  * payment middleware can cancel settle (handler ≥400).
  *
- * Freshness provenance uses the **observation/fetch wall clock**, not block
- * nTime. Bitcoin tip nTime is routinely older than the Option B 300s freshness
- * window (~10m block interval), so using nTime as `sourceTimestamp` would make
- * ordinary tips fail closed after verify (settle cancelled).
+ * Option B observation freshness (300s) uses the **fetch wall clock** as
+ * `sourceTimestamp` — tip nTime is routinely older than 300s (~10m blocks), so
+ * using nTime alone would 503-after-verify on ordinary tips.
+ *
+ * Tip nTime is still enforced with a separate max age (~2h) and reported
+ * honestly as `tipTimestamp` / envelope `provenance.tip_timestamp`.
  */
 
-import type { PublicChainOverviewObservation } from "./option-b-contract";
+import {
+  SOURCE_TIMESTAMP_MAX_SKEW_SECONDS,
+  type PublicChainOverviewObservation,
+} from "./option-b-contract";
 
 /** Allowlisted Blockstream Esplora tip listing (height + difficulty + time). */
 export const DEFAULT_PUBLIC_CHAIN_BLOCKS_URL =
@@ -21,6 +26,12 @@ const ALLOWED_PUBLIC_CHAIN_HOSTS = new Set(["blockstream.info"]);
 
 /** Bound outbound tip fetch so a hung explorer cannot stall settle cancellation. */
 export const PUBLIC_CHAIN_FETCH_TIMEOUT_MS = 10_000;
+
+/**
+ * Max age of tip block nTime vs observation wall clock. Ordinary tips (~10m)
+ * pass; day-old tips fail closed before settle registration delivers.
+ */
+export const MAX_TIP_AGE_SECONDS = 2 * 60 * 60;
 
 export type PublicChainFetchResult =
   | { ok: true; observation: PublicChainOverviewObservation }
@@ -90,6 +101,8 @@ export async function fetchPublicChainObservation(options?: {
   fetchImpl?: typeof fetch;
   /** Wall clock when the observation is assembled (defaults to now). */
   observedAt?: Date;
+  /** Override tip-age bound (seconds); defaults to MAX_TIP_AGE_SECONDS. */
+  maxTipAgeSeconds?: number;
 }): Promise<PublicChainFetchResult> {
   const blocksUrl = options?.blocksUrl ?? DEFAULT_PUBLIC_CHAIN_BLOCKS_URL;
   if (!isAllowedPublicChainUrl(blocksUrl)) {
@@ -139,8 +152,6 @@ export async function fetchPublicChainObservation(options?: {
     };
   }
 
-  // Tip nTime is validated as present/parseable but is NOT used for Option B
-  // freshness — ordinary tips are often older than DEFAULT_FRESHNESS_LIMIT_SECONDS.
   const tipNTime = new Date(tip.timestamp * 1000);
   if (!Number.isFinite(tipNTime.getTime())) {
     return {
@@ -149,20 +160,40 @@ export async function fetchPublicChainObservation(options?: {
     };
   }
 
-  const sourceTimestamp = options?.observedAt ?? new Date();
-  if (!Number.isFinite(sourceTimestamp.getTime())) {
+  const observedAt = options?.observedAt ?? new Date();
+  if (!Number.isFinite(observedAt.getTime())) {
     return {
       ok: false,
       reason: "Public-chain overview observation clock is invalid.",
     };
   }
 
+  const tipAgeSeconds = (observedAt.getTime() - tipNTime.getTime()) / 1000;
+  const maxTipAge = options?.maxTipAgeSeconds ?? MAX_TIP_AGE_SECONDS;
+  if (tipAgeSeconds > maxTipAge) {
+    return {
+      ok: false,
+      reason: `Public-chain tip nTime age ${Math.floor(tipAgeSeconds)}s exceeds max ${maxTipAge}s.`,
+    };
+  }
+
+  const tipSkewSeconds = (tipNTime.getTime() - observedAt.getTime()) / 1000;
+  if (tipSkewSeconds > SOURCE_TIMESTAMP_MAX_SKEW_SECONDS) {
+    return {
+      ok: false,
+      reason: "Public-chain tip nTime is ahead of the observation clock.",
+    };
+  }
+
+  // Option B 300s freshness uses observation wall clock; tip nTime is reported
+  // separately so ordinary ~10m tips do not 503-after-verify.
   return {
     ok: true,
     observation: {
       blockHeight: tip.height,
       difficulty: tip.difficulty,
-      sourceTimestamp,
+      sourceTimestamp: observedAt,
+      tipTimestamp: tipNTime,
     },
   };
 }

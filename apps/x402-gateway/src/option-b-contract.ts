@@ -78,9 +78,15 @@ export type NetworkOverviewProductData = {
 export type NetworkOverviewProductProvenance = {
   source: typeof PUBLIC_CHAIN_SOURCE;
   capability: string;
+  /**
+   * Producer / observation stamp used for Option B freshness (300s).
+   * For live public-chain fetches this is the fetch wall clock — not tip nTime.
+   */
   source_timestamp: string;
   freshness_limit_seconds: number;
   observed_at: string;
+  /** Tip block nTime when known (honest chain time; not the 300s freshness stamp). */
+  tip_timestamp?: string;
 };
 
 export type NetworkOverviewEnvelope = {
@@ -94,7 +100,10 @@ export type NetworkOverviewEnvelope = {
 export type PublicChainOverviewObservation = {
   blockHeight: number;
   difficulty: number;
+  /** Observation / freshness stamp (Option B 300s window). */
   sourceTimestamp: Date;
+  /** Tip block nTime when known (separate from freshness stamp). */
+  tipTimestamp?: Date;
   source?: string;
 };
 
@@ -218,6 +227,7 @@ export function buildOptionBEnvelope(
     blockHeight,
     difficulty,
     sourceTimestamp,
+    tipTimestamp,
     source: rawSource,
   } = observation;
 
@@ -290,17 +300,31 @@ export function buildOptionBEnvelope(
     }
   }
 
+  const provenance: NetworkOverviewProductProvenance = {
+    source: sourceResult.source,
+    capability,
+    source_timestamp: toIsoUtc(sourceTimestamp),
+    freshness_limit_seconds: freshnessLimit,
+    observed_at: toIsoUtc(assembled),
+  };
+  if (tipTimestamp !== undefined) {
+    if (!Number.isFinite(tipTimestamp.getTime())) {
+      return {
+        ok: false,
+        error: {
+          code: "network_overview_unavailable",
+          message: "Network overview tip timestamp is invalid.",
+        },
+      };
+    }
+    provenance.tip_timestamp = toIsoUtc(tipTimestamp);
+  }
+
   const envelope: NetworkOverviewEnvelope = {
     resource: RESOURCE_ID,
     status: "ok",
     data,
-    provenance: {
-      source: sourceResult.source,
-      capability,
-      source_timestamp: toIsoUtc(sourceTimestamp),
-      freshness_limit_seconds: freshnessLimit,
-      observed_at: toIsoUtc(assembled),
-    },
+    provenance,
     assumptions: [...DEFAULT_ASSUMPTIONS],
   };
 
@@ -476,6 +500,21 @@ export function validateOptionBEnvelope(payload: unknown): OptionBBuildResult {
     };
   }
 
+  let tipTimestamp: Date | undefined;
+  if (prov.tip_timestamp !== undefined) {
+    const parsedTip = parseIsoTimestampUtc(prov.tip_timestamp);
+    if (parsedTip === null) {
+      return {
+        ok: false,
+        error: {
+          code: "network_overview_unavailable",
+          message: "Network overview tip_timestamp is invalid.",
+        },
+      };
+    }
+    tipTimestamp = parsedTip;
+  }
+
   if (!Array.isArray(body.assumptions)) {
     return {
       ok: false,
@@ -486,6 +525,17 @@ export function validateOptionBEnvelope(payload: unknown): OptionBBuildResult {
     };
   }
 
+  const normalizedProvenance: NetworkOverviewProductProvenance = {
+    source: sourceResult.source,
+    capability: prov.capability,
+    source_timestamp: toIsoUtc(sourceTimestamp),
+    freshness_limit_seconds: prov.freshness_limit_seconds,
+    observed_at: toIsoUtc(observedAt),
+  };
+  if (tipTimestamp !== undefined) {
+    normalizedProvenance.tip_timestamp = toIsoUtc(tipTimestamp);
+  }
+
   const envelope: NetworkOverviewEnvelope = {
     resource: RESOURCE_ID,
     status: "ok",
@@ -494,13 +544,7 @@ export function validateOptionBEnvelope(payload: unknown): OptionBBuildResult {
       block_height: { value: heightValue, unit: "blocks" },
       difficulty: { value: diffValue, unit: "dimensionless" },
     },
-    provenance: {
-      source: sourceResult.source,
-      capability: prov.capability,
-      source_timestamp: toIsoUtc(sourceTimestamp),
-      freshness_limit_seconds: prov.freshness_limit_seconds,
-      observed_at: toIsoUtc(observedAt),
-    },
+    provenance: normalizedProvenance,
     assumptions: body.assumptions.map(String),
   };
 
