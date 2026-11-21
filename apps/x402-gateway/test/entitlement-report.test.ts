@@ -19,9 +19,12 @@ import {
 import {
   createEntitlementClientFromEnv,
   extractSettleIdFromSettleResult,
-  isProductSettleResourceUrl,
+  isProductSettleRequestPath,
   PRODUCT_RESOURCE_ID,
+  PRODUCT_RESOURCE_URL_FALLBACK,
   reportProductSettleEvidence,
+  resolveSettledRequestPath,
+  serverAuthoredProductResourceUrl,
 } from "../src/entitlement-report";
 
 const PAY_TO = "0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4";
@@ -42,24 +45,65 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
     expect(client.isEnabled).toBe(false);
   });
 
-  it("identifies product vs ping settle resources", () => {
-    expect(isProductSettleResourceUrl(PRODUCT_URL)).toBe(true);
-    expect(isProductSettleResourceUrl(PING_URL)).toBe(false);
+  it("Bugbot: disallowed intake URL fails closed (no throw / no paid 503)", () => {
+    const client = createEntitlementClientFromEnv(
+      {
+        X402_ENTITLEMENT_REPORT_ENABLED: "true",
+        X402_ENTITLEMENT_INTAKE_URL:
+          "http://evil.example/v1/entitlement/cdp-settle",
+      },
+      vi.fn(),
+    );
+    expect(client.isEnabled).toBe(false);
+  });
+
+  it("gates product settle on server request path (not client URL)", () => {
+    expect(isProductSettleRequestPath(PAID_PRODUCT_PATH)).toBe(true);
+    expect(isProductSettleRequestPath(PAID_PING_PATH)).toBe(false);
+    expect(isProductSettleRequestPath(PRODUCT_URL)).toBe(true);
+    expect(isProductSettleRequestPath(PING_URL)).toBe(false);
+  });
+
+  it("resolves settled path from HTTP transportContext.request.path", () => {
+    expect(
+      resolveSettledRequestPath({
+        request: { path: PAID_PRODUCT_PATH, method: "GET" },
+      }),
+    ).toBe(PAID_PRODUCT_PATH);
+    expect(
+      resolveSettledRequestPath({
+        request: { path: PAID_PING_PATH, method: "GET" },
+      }),
+    ).toBe(PAID_PING_PATH);
+    expect(resolveSettledRequestPath(undefined)).toBeNull();
+  });
+
+  it("server-authored resource URL ignores client PAYMENT-SIGNATURE url", () => {
+    const forgedClientUrl = PRODUCT_URL;
+    const url = serverAuthoredProductResourceUrl({
+      request: {
+        path: PAID_PING_PATH,
+        method: "GET",
+        adapter: {
+          getUrl: () =>
+            forgedClientUrl.replace(PAID_PRODUCT_PATH, PAID_PING_PATH),
+          getPath: () => PAID_PING_PATH,
+        },
+      },
+    });
+    expect(new URL(url).pathname).toBe(PAID_PRODUCT_PATH);
+    expect(serverAuthoredProductResourceUrl(undefined)).toBe(
+      PRODUCT_RESOURCE_URL_FALLBACK,
+    );
   });
 
   it("extracts settleId from extra without inventing from tx hash", () => {
     expect(
       extractSettleIdFromSettleResult({
-        transaction: "0xabc",
         extra: { settleId: "settle-from-extra" },
-      } as { extra?: Record<string, unknown> }),
+      }),
     ).toBe("settle-from-extra");
-    expect(
-      extractSettleIdFromSettleResult({
-        transaction: "0xabc",
-        extra: {},
-      } as { extra?: Record<string, unknown> }),
-    ).toBeNull();
+    expect(extractSettleIdFromSettleResult({ extra: {} })).toBeNull();
   });
 
   it("D4: mocked confirmed product settle grants once", async () => {

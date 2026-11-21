@@ -5,6 +5,8 @@
  * Live reporting stays fail-closed (`X402_ENTITLEMENT_REPORT_ENABLED=false`).
  * Report failures must not abort an on-chain-successful settle (buyer already paid).
  *
+ * Product identity is gated on the **server request path** from settle
+ * transportContext (not client-supplied PAYMENT-SIGNATURE resource.url).
  * No MG JWT mint for CDP Path B. HMAC shared secret ≠ settlement proof.
  */
 
@@ -30,12 +32,16 @@ import {
 
 export const PRODUCT_RESOURCE_ID = "btc.network_overview";
 
+/** Fallback host when transport adapter URL is unavailable (offline fixtures). */
+export const PRODUCT_RESOURCE_URL_FALLBACK = `https://terrahash-x402.local${PAID_PRODUCT_PATH}`;
+
 export type ProductSettleReportInput = {
   client: EntitlementClient;
   receipt: FacilitatorSettleReceipt;
   network: string;
   price: string;
   payTo: string;
+  /** Server-authored product resource URL (never client PAYMENT-SIGNATURE URL). */
   resourceUrl: string;
   resourceId?: string;
   requestId: string;
@@ -44,15 +50,95 @@ export type ProductSettleReportInput = {
 };
 
 /**
- * True when the settled resource is the Option B product path (not ping).
+ * True when the settled **server** path is the Option B product route.
+ * Do not use client-supplied resource.url for this gate.
  */
-export function isProductSettleResourceUrl(resourceUrl: string): boolean {
-  try {
-    const path = new URL(resourceUrl).pathname;
-    return path === PAID_PRODUCT_PATH;
-  } catch {
-    return resourceUrl.includes(PAID_PRODUCT_PATH);
+export function isProductSettleRequestPath(requestPath: string): boolean {
+  const path = requestPath.trim();
+  if (!path) {
+    return false;
   }
+  try {
+    // Absolute URLs are accepted only for offline helpers; live gate uses path.
+    if (path.includes("://")) {
+      return new URL(path).pathname === PAID_PRODUCT_PATH;
+    }
+  } catch {
+    return false;
+  }
+  return path === PAID_PRODUCT_PATH;
+}
+
+/**
+ * Extract the HTTP request path the resource server actually settled.
+ * Prefers `HTTPTransportContext.request.path` / adapter.getPath().
+ */
+export function resolveSettledRequestPath(
+  transportContext: unknown,
+): string | null {
+  if (!transportContext || typeof transportContext !== "object") {
+    return null;
+  }
+  const root = transportContext as Record<string, unknown>;
+  const request = root.request;
+  if (request && typeof request === "object") {
+    const req = request as Record<string, unknown>;
+    if (typeof req.path === "string" && req.path.trim().length > 0) {
+      return req.path.trim();
+    }
+    if (
+      typeof req.decodedPath === "string" &&
+      req.decodedPath.trim().length > 0
+    ) {
+      return req.decodedPath.trim();
+    }
+    const adapter = req.adapter;
+    if (adapter && typeof adapter === "object") {
+      const getPath = (adapter as { getPath?: () => string }).getPath;
+      if (typeof getPath === "function") {
+        const path = String(getPath.call(adapter) ?? "").trim();
+        if (path.length > 0) {
+          return path;
+        }
+      }
+    }
+  }
+  if (typeof root.path === "string" && root.path.trim().length > 0) {
+    return root.path.trim();
+  }
+  return null;
+}
+
+/**
+ * Build a server-authored absolute resource URL for Autopilot evidence.
+ * Never copies client PAYMENT-SIGNATURE resource.url.
+ */
+export function serverAuthoredProductResourceUrl(
+  transportContext: unknown,
+): string {
+  if (!transportContext || typeof transportContext !== "object") {
+    return PRODUCT_RESOURCE_URL_FALLBACK;
+  }
+  const root = transportContext as Record<string, unknown>;
+  const request = root.request;
+  if (request && typeof request === "object") {
+    const adapter = (request as Record<string, unknown>).adapter;
+    if (adapter && typeof adapter === "object") {
+      const getUrl = (adapter as { getUrl?: () => string }).getUrl;
+      if (typeof getUrl === "function") {
+        try {
+          const parsed = new URL(String(getUrl.call(adapter)));
+          parsed.pathname = PAID_PRODUCT_PATH;
+          parsed.search = "";
+          parsed.hash = "";
+          return parsed.toString();
+        } catch {
+          // fall through
+        }
+      }
+    }
+  }
+  return PRODUCT_RESOURCE_URL_FALLBACK;
 }
 
 /**
@@ -83,12 +169,13 @@ export function extractSettleIdFromSettleResult(result: {
 
 /**
  * Map mocked/live settle receipt → Autopilot wire → entitlement report.
- * Offline Gate 2 entry point (D4/D5/D6). Skips non-product resources.
+ * Offline Gate 2 entry point (D4/D5/D6). Caller supplies server-authored URL.
  */
 export async function reportProductSettleEvidence(
   input: ProductSettleReportInput,
 ): Promise<EntitlementReportResult> {
-  if (!isProductSettleResourceUrl(input.resourceUrl)) {
+  if (!isProductSettleRequestPath(input.resourceUrl)) {
+    // Defense in depth: reject non-product URLs even in the offline helper.
     return {
       kind: "disabled",
       message: "entitlement report skipped: not product settle resource",
@@ -126,6 +213,7 @@ export type EntitlementFetchImpl = (
 /**
  * Build EntitlementClient from Worker env. Default-off; requires intake URL
  * when enabled. Inject fetchImpl — never call the global network API here.
+ * Misconfigured intake URL fails closed to a disabled client (never throws).
  */
 export function createEntitlementClientFromEnv(
   env: WorkerEnv,
@@ -139,13 +227,18 @@ export function createEntitlementClientFromEnv(
     // Enabled without URL → fail closed (disabled client), not open outbound.
     return createDisabledEntitlementClient();
   }
-  const secret = entitlementSharedSecret(env);
-  const transport = createHttpEntitlementTransport({
-    fetchImpl,
-    intakeUrl,
-    ...(secret.length > 0 ? { sharedSecret: secret } : {}),
-  });
-  return new EntitlementClient({ enabled: true, transport });
+  try {
+    const secret = entitlementSharedSecret(env);
+    const transport = createHttpEntitlementTransport({
+      fetchImpl,
+      intakeUrl,
+      ...(secret.length > 0 ? { sharedSecret: secret } : {}),
+    });
+    return new EntitlementClient({ enabled: true, transport });
+  } catch {
+    // Disallowed URL / transport construction must not 503 paid routes.
+    return createDisabledEntitlementClient();
+  }
 }
 
 /**
@@ -162,10 +255,13 @@ export function attachProductEntitlementReporter(
   },
 ): void {
   resourceServer.onAfterSettle(async (context) => {
-    const resourceUrl = context.paymentPayload.resource?.url ?? "";
-    if (!isProductSettleResourceUrl(resourceUrl)) {
+    const serverPath = resolveSettledRequestPath(context.transportContext);
+    if (!serverPath || !isProductSettleRequestPath(serverPath)) {
       return;
     }
+    const resourceUrl = serverAuthoredProductResourceUrl(
+      context.transportContext,
+    );
     const result = context.result;
     let paymentPayloadDigest: string | null = null;
     try {
