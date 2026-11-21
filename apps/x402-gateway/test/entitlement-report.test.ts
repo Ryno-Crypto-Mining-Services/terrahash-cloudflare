@@ -3,6 +3,9 @@
  * retry without recharge. Live report flag stays default-off.
  */
 
+import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import type {
   SettleResultContext,
   x402ResourceServer,
@@ -38,6 +41,9 @@ import {
   mapFacilitatorReceiptToSettleEvidence,
   resolveEvidenceAmount,
 } from "../src/settle-evidence-mapper";
+
+const testRequire = createRequire(import.meta.url);
+const PINNED_X402_HONO_VERSION = "2.31.0";
 
 const PAY_TO = "0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4";
 const PRODUCT_URL = `https://terrahash-x402.example${PAID_PRODUCT_PATH}`;
@@ -168,12 +174,13 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
       },
     };
     const client = new EntitlementClient({ enabled: true, transport });
+    const tx = `0x${"d4".repeat(32)}`;
     const first = await reportProductSettleEvidence({
       client,
       receipt: {
         success: true,
         settleId: "settle-gate2-d4",
-        transaction: "0xdeadbeef",
+        transaction: tx,
       },
       network: NETWORK_BASE_SEPOLIA,
       price: DEFAULT_PRODUCT_PRICE,
@@ -185,7 +192,7 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
     });
     expect(first.kind).toBe("granted");
     expect(first.payment_id).toBe(
-      `cdp:${NETWORK_BASE_SEPOLIA}:settle:settle-gate2-d4`,
+      `cdp:${NETWORK_BASE_SEPOLIA}:settle:tx:${tx}`,
     );
     expect(grants.size).toBe(1);
   });
@@ -214,12 +221,13 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
       },
     };
     const client = new EntitlementClient({ enabled: true, transport });
+    const tx = `0x${"d5".repeat(32)}`;
     const input = {
       client,
       receipt: {
         success: true,
         settleId: "settle-gate2-d5",
-        transaction: "0xretry",
+        transaction: tx,
       },
       network: NETWORK_BASE_SEPOLIA,
       price: DEFAULT_PRODUCT_PRICE,
@@ -517,6 +525,103 @@ describe("PR #44 AppSec leads 2–5 (entitlement-report)", () => {
       requestId: "req-payee",
     });
     expect(wire.pay_to.toLowerCase()).toBe(mismatched.toLowerCase());
+  });
+
+  it("PR #46 Lead 2: afterSettle always posts deliverable status ok", async () => {
+    const posts: Array<{
+      settle_status: string;
+      deliverable: Record<string, unknown> | null | undefined;
+    }> = [];
+    const transport: EntitlementTransport = {
+      async postSettleEvidence(body, options) {
+        posts.push({
+          settle_status: body.settle_status,
+          deliverable: options?.deliverable as
+            | Record<string, unknown>
+            | null
+            | undefined,
+        });
+        return { kind: "granted", payment_id: "ok" };
+      },
+    };
+    const client = new EntitlementClient({ enabled: true, transport });
+    let hook: ((context: SettleResultContext) => Promise<void>) | undefined;
+    const resourceServer = {
+      onAfterSettle(h: (context: SettleResultContext) => Promise<void>) {
+        hook = h;
+        return resourceServer;
+      },
+    } as unknown as x402ResourceServer;
+
+    attachProductEntitlementReporter(resourceServer, {
+      client,
+      network: NETWORK_BASE_SEPOLIA,
+      productPrice: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+    });
+
+    const tx = `0x${"46".repeat(32)}`;
+    await hook!({
+      paymentPayload: {
+        x402Version: 2,
+        accepted: {
+          scheme: "exact",
+          network: NETWORK_BASE_SEPOLIA,
+          asset: "USDC",
+          amount: "10000",
+          payTo: PAY_TO,
+          maxTimeoutSeconds: 60,
+          extra: {},
+        },
+        payload: {},
+      },
+      requirements: {
+        scheme: "exact",
+        network: NETWORK_BASE_SEPOLIA,
+        asset: "USDC",
+        amount: "10000",
+        payTo: PAY_TO,
+        maxTimeoutSeconds: 60,
+        extra: {},
+      },
+      declaredExtensions: {},
+      phase: "after-handler",
+      transportContext: {
+        request: {
+          path: PAID_PRODUCT_PATH,
+          method: "GET",
+          adapter: { getUrl: () => PRODUCT_URL },
+        },
+      },
+      result: {
+        success: true,
+        transaction: tx,
+        network: NETWORK_BASE_SEPOLIA,
+      },
+    } as SettleResultContext);
+
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.settle_status).toBe("confirmed");
+    expect(posts[0]?.deliverable).toEqual({
+      resource: PRODUCT_RESOURCE_ID,
+      status: "ok",
+    });
+  });
+
+  it("PR #46 Lead 2: pin @x402/hono settle-after-handler (≥400 cancels)", () => {
+    const honoEntry = testRequire.resolve("@x402/hono");
+    // Walk to package root (dist/cjs/index.js → package.json).
+    const honoPkgPath = join(dirname(honoEntry), "..", "..", "package.json");
+    const honoPkg = JSON.parse(readFileSync(honoPkgPath, "utf8")) as {
+      version: string;
+      name: string;
+    };
+    expect(honoPkg.name).toBe("@x402/hono");
+    expect(honoPkg.version).toBe(PINNED_X402_HONO_VERSION);
+    // Source-level invariant used by entitlement ok-deliverable assumption.
+    const src = readFileSync(honoEntry, "utf8");
+    expect(src).toMatch(/status\s*>=\s*400/);
+    expect(src).toMatch(/processSettlement/);
   });
 
   it("Lead 5: afterSettle omits config payTo from receipt (fallback still works)", async () => {

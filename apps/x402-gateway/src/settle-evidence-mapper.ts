@@ -91,25 +91,23 @@ function normalizeSettleId(receipt: FacilitatorSettleReceipt): string | null {
 /**
  * Canonical settle_id for Autopilot payment_id (`cdp:{caip2}:settle:{id}`).
  *
- * When a valid EVM tx hash is present, always key as `tx:{hash}` — even if an
- * explicit facilitator `settleId` also appears. That closes the Autopilot #58 /
- * PR #45 Lead 2 dual-grant shape (same settlement reported once with settleId
- * and once as tx-only → two payment_ids).
+ * Confirmed grants key **only** on a valid EVM tx as `tx:{hash}`. @x402/core
+ * `SettleResponse` has no `settleId` field (CDP returns success+transaction);
+ * bare / extra-sourced settleIds are **not** used for confirmed payment_id so a
+ * settleId+bad-tx report cannot dual-grant with a later valid tx-only report
+ * (PR #46 Lead 1 / Autopilot #58 shape). settleId that looks like `tx:0x…`
+ * without a valid receipt tx is likewise ignored (no keyspace collision).
  *
- * Without a valid tx, fall back to explicit `settleId`. @x402/core
- * `SettleResponse` has no settleId field; CDP Path B therefore relies on the
- * tx-derived form when the facilitator returns success+transaction only.
- *
- * Returns null when neither a valid tx nor settleId is present (unknown path).
+ * Returns null when no valid tx is present → confirmed downgrades to unknown.
  */
 export function resolveFacilitatorSettleId(
   receipt: FacilitatorSettleReceipt,
 ): string | null {
   const tx = normalizeTxHash(receipt);
-  if (tx) {
-    return `tx:${tx}`;
+  if (!tx) {
+    return null;
   }
-  return normalizeSettleId(receipt);
+  return `tx:${tx}`;
 }
 
 function normalizeCaip2Network(network: string): string {
@@ -228,11 +226,10 @@ export function resolveEvidencePayTo(
 /**
  * Build Autopilot wire evidence from a facilitator settle receipt + resource context.
  *
- * Confirmed requires `settle_id` (Autopilot payment_id). Valid EVM
- * `transaction` canonicalizes to `tx:{0x+64hex}` (TA-250 / AppSec #45);
- * explicit settleId is used only when no valid tx is present. Confirmed with
- * neither valid tx nor settleId downgrades to `unknown` (no invented id;
- * malformed tx must not become a grant key).
+ * Confirmed requires `settle_id` (Autopilot payment_id). Only a valid EVM
+ * `transaction` (`0x`+64 hex) yields `tx:{hash}` (TA-250 / AppSec #45/#46).
+ * Bare settleId is never a confirmed key (avoids dual payment_ids). Confirmed
+ * without a valid tx downgrades to `unknown`.
  */
 export function mapFacilitatorReceiptToSettleEvidence(
   input: MapSettleEvidenceInput,
