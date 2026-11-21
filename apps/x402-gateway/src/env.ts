@@ -148,6 +148,14 @@ export function mainnetOptIn(env: WorkerEnv): boolean {
   return isTruthyFlag(env.X402_MAINNET_OPT_IN);
 }
 
+/**
+ * Network string used for Path B (defaults to Sepolia when unset).
+ * Does not validate allowlist — callers that need CDP arming use resolveCdpConfig.
+ */
+export function resolveConfiguredNetwork(env: WorkerEnv): string {
+  return trim(env.X402_NETWORK) || DEFAULT_NETWORK;
+}
+
 export function cdpCredentialsPresent(env: WorkerEnv): boolean {
   return (
     cdpApiKeyId(env).length > 0 &&
@@ -230,7 +238,7 @@ export function resolveCdpConfig(
   const apiKeySecret = cdpApiKeySecret(env);
   const payTo = payToAddress(env);
   const endpoint = facilitatorEndpoint(env);
-  const networkRaw = trim(env.X402_NETWORK) || DEFAULT_NETWORK;
+  const networkRaw = resolveConfiguredNetwork(env);
   const price = trim(env.X402_PRICE) || DEFAULT_PAID_PRICE;
   const productPrice = trim(env.X402_PRODUCT_PRICE) || DEFAULT_PRODUCT_PRICE;
 

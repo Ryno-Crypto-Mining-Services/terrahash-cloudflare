@@ -3,6 +3,7 @@ import {
   buildPaidRoutes,
   productDeliveryHttpBody,
   productFailClosedResponse,
+  productSettleRegistrationOpen,
 } from "../src/cdp";
 import { assertNoHiFields } from "../src/option-b-contract";
 import { PAID_NETWORK_OVERVIEW_FIXTURE } from "../src/option-b-fixtures";
@@ -15,7 +16,11 @@ import {
   resolveProductDelivery,
   toProductDeliveryResult,
 } from "../src/product-delivery";
-import { DEFAULT_PRODUCT_PRICE, NETWORK_BASE_SEPOLIA } from "../src/env";
+import {
+  DEFAULT_PRODUCT_PRICE,
+  NETWORK_BASE_MAINNET,
+  NETWORK_BASE_SEPOLIA,
+} from "../src/env";
 import { buildProductCancelSettleHarness } from "./product-cancel-settle-harness";
 
 const harnessConfig = {
@@ -252,6 +257,19 @@ describe("Option B product delivery (D2 fail-closed)", () => {
     const product = open["GET /v1/paid/insights/network-overview"];
     expect(product?.accepts.price).toBe(DEFAULT_PRODUCT_PRICE);
     expect(product?.accepts.network).toBe(NETWORK_BASE_SEPOLIA);
+  });
+
+  it("Lead 2 / TA-223: eip155:8453 + dual flags keep product route ABSENT", () => {
+    const mainnetOpenFlags = {
+      ...harnessConfig,
+      network: NETWORK_BASE_MAINNET,
+      productEnabled: true,
+      productDeliveryReady: true,
+    };
+    expect(productSettleRegistrationOpen(mainnetOpenFlags)).toBe(false);
+    const routes = buildPaidRoutes(mainnetOpenFlags);
+    expect(routes).not.toHaveProperty("GET /v1/paid/insights/network-overview");
+    expect(Object.keys(routes)).toEqual(["GET /v1/paid/ping"]);
   });
 });
 
@@ -645,6 +663,225 @@ describe("D2 cancel-settle harness (mocked facilitator)", () => {
       expect(body.error).toBe("upstream_unavailable");
       expect(body.message).toBe(PUBLIC_UNAVAILABLE_MESSAGE);
       expect(settleCalls).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe("Lead 1: verify→handler→settle content withhold (@x402/hono 2.31.0)", () => {
+  const freshObservationStub = {
+    mode: "observation" as const,
+    observation: {
+      blockHeight: PAID_NETWORK_OVERVIEW_FIXTURE.data.block_height.value,
+      difficulty: PAID_NETWORK_OVERVIEW_FIXTURE.data.difficulty.value,
+      sourceTimestamp: new Date("2026-11-20T19:59:55.000Z"),
+      source: "public-chain" as const,
+    },
+    observedAt: new Date("2026-11-20T20:00:00.000Z"),
+  };
+
+  function looksLikeOptionBBody(body: Record<string, unknown>): boolean {
+    return (
+      body.resource === "btc.network_overview" &&
+      body.status === "ok" &&
+      typeof body.data === "object" &&
+      body.data !== null
+    );
+  }
+
+  async function paidChallengeAndHeaders(app: {
+    request: (
+      input: string,
+      init?: RequestInit,
+    ) => Response | Promise<Response>;
+  }): Promise<{
+    paymentHeaders: HeadersInit;
+    accepted: Record<string, unknown>;
+  }> {
+    const challenge = await app.request(
+      "https://worker.test/v1/paid/insights/network-overview",
+    );
+    expect(challenge.status).toBe(402);
+    const paymentRequired =
+      challenge.headers.get("PAYMENT-REQUIRED") ||
+      challenge.headers.get("payment-required");
+    const decoded = decodePaymentRequired(paymentRequired);
+    const accepts = decoded.accepts as Array<Record<string, unknown>>;
+    const accepted = accepts[0];
+    const paymentHeaders = {
+      "PAYMENT-SIGNATURE": encodePaymentSignature({
+        x402Version: 2,
+        resource: decoded.resource,
+        accepted,
+        payload: {
+          signature: "0x",
+          authorization: {
+            from: "0x0000000000000000000000000000000000000001",
+            to: harnessConfig.payToAddress,
+            value: accepted.amount,
+            validAfter: "0",
+            validBefore: "9999999999",
+            nonce: "0xdeadbeef",
+          },
+        },
+      }),
+    };
+    return { paymentHeaders, accepted };
+  }
+
+  it("withholds Option B body when concurrent same X-PAYMENT second settle fails", async () => {
+    const originalFetch = globalThis.fetch;
+    let verifyCalls = 0;
+    let settleCalls = 0;
+
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/platform/v2/x402/supported")) {
+        return Response.json(CDP_SUPPORTED);
+      }
+      if (url.includes("/platform/v2/x402/verify")) {
+        verifyCalls += 1;
+        return Response.json({ isValid: true });
+      }
+      if (url.includes("/platform/v2/x402/settle")) {
+        // Sync increment: first settle succeeds, later settles fail (replay).
+        settleCalls += 1;
+        if (settleCalls === 1) {
+          return Response.json({
+            success: true,
+            transaction: "0xfirst",
+            network: "eip155:84532",
+            settleId: "settle-first",
+          });
+        }
+        return Response.json({
+          success: false,
+          errorReason: "invalid_exact_evm_payload_authorization_invalid",
+          errorMessage: "payment already settled / replay",
+          network: "eip155:84532",
+          transaction: "",
+        });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const { app, resourceServer } = buildProductCancelSettleHarness({
+        config: {
+          ...harnessConfig,
+          productEnabled: true,
+          productDeliveryReady: true,
+        },
+        deliveryStub: freshObservationStub,
+      });
+      await resourceServer.initialize();
+      const { paymentHeaders } = await paidChallengeAndHeaders(app);
+
+      const [first, second] = await Promise.all([
+        app.request("https://worker.test/v1/paid/insights/network-overview", {
+          headers: paymentHeaders,
+        }),
+        app.request("https://worker.test/v1/paid/insights/network-overview", {
+          headers: paymentHeaders,
+        }),
+      ]);
+
+      expect(verifyCalls).toBeGreaterThanOrEqual(2);
+      expect(settleCalls).toBe(2);
+
+      const bodies = [
+        {
+          status: first.status,
+          body: (await first.json()) as Record<string, unknown>,
+        },
+        {
+          status: second.status,
+          body: (await second.json()) as Record<string, unknown>,
+        },
+      ];
+      const successes = bodies.filter(
+        (entry) => entry.status === 200 && looksLikeOptionBBody(entry.body),
+      );
+      const failures = bodies.filter((entry) => entry.status !== 200);
+
+      expect(successes).toHaveLength(1);
+      expect(failures).toHaveLength(1);
+      // Failed settle must replace/withhold the buffered handler body.
+      expect(looksLikeOptionBBody(failures[0].body)).toBe(false);
+      expect(failures[0].status).toBe(402);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("withholds Option B body on sequential replay after successful settle", async () => {
+    const originalFetch = globalThis.fetch;
+    let settleCalls = 0;
+
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/platform/v2/x402/supported")) {
+        return Response.json(CDP_SUPPORTED);
+      }
+      if (url.includes("/platform/v2/x402/verify")) {
+        return Response.json({ isValid: true });
+      }
+      if (url.includes("/platform/v2/x402/settle")) {
+        settleCalls += 1;
+        if (settleCalls === 1) {
+          return Response.json({
+            success: true,
+            transaction: "0xok",
+            network: "eip155:84532",
+            settleId: "settle-ok",
+          });
+        }
+        return Response.json({
+          success: false,
+          errorReason: "invalid_exact_evm_payload_authorization_invalid",
+          errorMessage: "payment already settled / replay",
+          network: "eip155:84532",
+          transaction: "",
+        });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const { app, resourceServer } = buildProductCancelSettleHarness({
+        config: {
+          ...harnessConfig,
+          productEnabled: true,
+          productDeliveryReady: true,
+        },
+        deliveryStub: freshObservationStub,
+      });
+      await resourceServer.initialize();
+      const { paymentHeaders } = await paidChallengeAndHeaders(app);
+
+      const first = await app.request(
+        "https://worker.test/v1/paid/insights/network-overview",
+        { headers: paymentHeaders },
+      );
+      expect(first.status).toBe(200);
+      const firstBody = (await first.json()) as Record<string, unknown>;
+      expect(looksLikeOptionBBody(firstBody)).toBe(true);
+
+      const replay = await app.request(
+        "https://worker.test/v1/paid/insights/network-overview",
+        { headers: paymentHeaders },
+      );
+      expect(settleCalls).toBe(2);
+      expect(replay.status).toBe(402);
+      const replayBody = (await replay.json()) as Record<string, unknown>;
+      expect(looksLikeOptionBBody(replayBody)).toBe(false);
     } finally {
       globalThis.fetch = originalFetch;
     }
