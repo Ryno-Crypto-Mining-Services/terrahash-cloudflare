@@ -86,6 +86,20 @@ describe("Gate 2 entitlement report wire (F-02 offline)", () => {
     expect(client.isEnabled).toBe(false);
   });
 
+  it("TA-252: incomplete Access service token fail-closes", () => {
+    const client = createEntitlementClientFromEnv(
+      {
+        X402_ENTITLEMENT_REPORT_ENABLED: "true",
+        X402_ENTITLEMENT_INTAKE_URL:
+          "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
+        X402_ENTITLEMENT_SHARED_SECRET: "test-secret",
+        CF_ACCESS_CLIENT_ID: "only-id",
+      },
+      vi.fn(),
+    );
+    expect(client.isEnabled).toBe(false);
+  });
+
   it("enabled with https intake + secret arms client", () => {
     const client = createEntitlementClientFromEnv(
       {

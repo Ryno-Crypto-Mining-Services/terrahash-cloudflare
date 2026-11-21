@@ -18,6 +18,7 @@ import {
   type EntitlementReportResult,
 } from "./entitlement-client";
 import {
+  entitlementAccessServiceToken,
   entitlementIntakeUrl,
   entitlementReportEnabled,
   entitlementSharedSecret,
@@ -256,11 +257,24 @@ export function createEntitlementClientFromEnv(
     // PR #44 Lead 4: enabled without secret → fail closed (no unsigned posts).
     return createDisabledEntitlementClient();
   }
+  const access = entitlementAccessServiceToken(env);
+  if (access.kind === "incomplete") {
+    // Both-or-neither for Access service token (edge-gateway pattern).
+    return createDisabledEntitlementClient();
+  }
   try {
     const transport = createHttpEntitlementTransport({
       fetchImpl,
       intakeUrl,
       sharedSecret: secret,
+      ...(access.kind === "pair"
+        ? {
+            accessServiceToken: {
+              clientId: access.clientId,
+              clientSecret: access.clientSecret,
+            },
+          }
+        : {}),
     });
     return new EntitlementClient({ enabled: true, transport });
   } catch {

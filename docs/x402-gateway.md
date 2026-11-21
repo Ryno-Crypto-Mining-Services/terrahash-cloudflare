@@ -86,6 +86,8 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 | `PAY_TO_ADDRESS`                 | USDC receiving wallet (`0x…`); alias `X402_PAY_TO`                                                                                           |
 | `X402_ENTITLEMENT_INTAKE_URL`    | Autopilot intake URL (required when reporting enabled)                                                                                       |
 | `X402_ENTITLEMENT_SHARED_SECRET` | Worker→Autopilot HMAC secret (required when reporting enabled; never sent plaintext — timestamp + signature only; aligns with Autopilot #60) |
+| `CF_ACCESS_CLIENT_ID`            | Optional Access service-token Client ID for intake behind Cloudflare Access (`origin.api`). Pair with secret — both or neither               |
+| `CF_ACCESS_CLIENT_SECRET`        | Optional Access service-token Client Secret → `CF-Access-Client-Secret`. Required with Client ID for Access-gated intake                     |
 
 ## What this Worker is not
 
