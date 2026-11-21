@@ -49,7 +49,7 @@ export const PAID_PING_OUTPUT_EXAMPLE = {
 /**
  * Option B (license-safe) public product example — no Hashrate Index–derived
  * fields. Aligned with BTC Insights `public_example_network_overview.json`
- * (TA-212 / TA-217). Settle registration stays off until D1–D7 + TA-221.
+ * (TA-212 / TA-217). Settle registration opens only with dual TA-221 flags.
  *
  * Keep `source_timestamp` / `freshness_limit_seconds` literal here — config
  * validators scan this file for Option B provenance fields.
@@ -112,8 +112,8 @@ export function buildPaidPingRouteConfig(accepts: PaidRouteAccepts) {
 }
 
 /**
- * Proposed product route config for docs/fixtures. Not registered for settlement
- * until an approved origin delivery contract exists (`productDeliveryReady`).
+ * Product route config for Option B network-overview. Live Worker registers
+ * this only when `productEnabled` and `productDeliveryReady` are both true.
  */
 export function buildPaidProductRouteConfig(accepts: PaidRouteAccepts) {
   return {

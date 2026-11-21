@@ -79,9 +79,11 @@ export type CdpRuntimeConfig = {
   network: Caip2Network;
   /** Diagnostic ping price (`X402_PRICE`). */
   price: string;
-  /** Proposed HTTP product price (`X402_PRODUCT_PRICE`); not settle-registered yet. */
+  /** HTTP product price (`X402_PRODUCT_PRICE`); settle-registered only with dual flags. */
   productPrice: string;
+  /** `X402_PRODUCT_ENABLED` — required with delivery-ready for settle registration. */
   productEnabled: boolean;
+  /** `X402_PRODUCT_DELIVERY_READY` — required with product-enabled for settle registration. */
   productDeliveryReady: boolean;
 };
 

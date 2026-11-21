@@ -6,7 +6,8 @@
  * mocked rights-cleared path. Stale or unavailable snapshots must fail closed
  * with HTTP ≥400 so `@x402/hono` cancels settle (no charge).
  *
- * Live settle registration stays off until D1–D7 + TA-221.
+ * Live settle registration opens only when dual TA-221 flags are set
+ * (`X402_PRODUCT_ENABLED` + `X402_PRODUCT_DELIVERY_READY`).
  * This module does not mint MG JWTs or keep a ledger.
  */
 

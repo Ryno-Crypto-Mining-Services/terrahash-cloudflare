@@ -7,7 +7,8 @@
  * Worker emits settle-evidence wire for Autopilot `from_facilitator_receipt`.
  *
  * This Worker must not invent an independent ledger or mint MG JWTs for CDP.
- * Settle registration stays off; stale/unavailable → handler ≥400 cancels settle.
+ * Settle registration opens only with dual TA-221 flags; stale/unavailable →
+ * handler ≥400 cancels settle.
  */
 
 import {
@@ -88,7 +89,7 @@ export function proposedNetworkOverviewContract(): ProposedProductContract {
       network: NETWORK_BASE_SEPOLIA,
       recipientBinding: "Worker pay-to binding aliases",
       approved: true,
-      note: "Founder-approved $0.01 intro on Base Sepolia (Decision 1). Distinct from diagnostic X402_PRICE / ping. Mainnet and product settle registration remain separately gated.",
+      note: "Founder-approved $0.01 intro on Base Sepolia (Decision 1). Distinct from diagnostic X402_PRICE / ping. Product settle registration requires dual TA-221 flags; mainnet remains separately gated (TA-223).",
     },
     upstream: {
       repo: "btc-insights-mcp-server",

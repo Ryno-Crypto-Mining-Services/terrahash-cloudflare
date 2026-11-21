@@ -553,22 +553,38 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
   });
 });
 
-describe("product settle registration stays off", () => {
-  it("does not settle-register the product route on the live Worker", () => {
+describe("product settle registration gating (TA-221)", () => {
+  const baseConfig = {
+    apiKeyId: "organizations/test/apiKeys/test",
+    apiKeySecret: "test-secret",
+    facilitatorEndpoint: "https://api.cdp.coinbase.com/platform/v2/x402",
+    payToAddress: "0x00000000000000000000000000000000000000aA" as `0x${string}`,
+    network: NETWORK_BASE_SEPOLIA,
+    price: "$0.01",
+    productPrice: DEFAULT_PRODUCT_PRICE,
+  };
+
+  it("does not settle-register the product route when flags are off", () => {
     const routes = buildPaidRoutes({
-      apiKeyId: "organizations/test/apiKeys/test",
-      apiKeySecret: "test-secret",
-      facilitatorEndpoint: "https://api.cdp.coinbase.com/platform/v2/x402",
-      payToAddress: "0x00000000000000000000000000000000000000aA",
-      network: NETWORK_BASE_SEPOLIA,
-      price: "$0.01",
-      productPrice: DEFAULT_PRODUCT_PRICE,
+      ...baseConfig,
       productEnabled: false,
       productDeliveryReady: false,
     });
     expect(PAID_PRODUCT_ROUTE in routes).toBe(false);
     expect(Object.keys(routes).some((k) => k.includes(PAID_PRODUCT_PATH))).toBe(
       false,
+    );
+  });
+
+  it("settle-registers product at productPrice when dual flags are on", () => {
+    const routes = buildPaidRoutes({
+      ...baseConfig,
+      productEnabled: true,
+      productDeliveryReady: true,
+    });
+    expect(PAID_PRODUCT_ROUTE in routes).toBe(true);
+    expect(routes[PAID_PRODUCT_ROUTE]?.accepts.price).toBe(
+      DEFAULT_PRODUCT_PRICE,
     );
   });
 });
