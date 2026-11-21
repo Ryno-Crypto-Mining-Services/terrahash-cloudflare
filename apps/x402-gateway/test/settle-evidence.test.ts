@@ -82,6 +82,30 @@ describe("settle evidence DTO (TA-218)", () => {
 
 describe("facilitator receipt mapper", () => {
   it("maps a successful mocked settle receipt to confirmed wire", () => {
+    const tx = `0x${"ab".repeat(32)}`;
+    const wire = mapFacilitatorReceiptToSettleEvidence({
+      receipt: {
+        success: true,
+        settleId: "settle-abc",
+        transaction: tx,
+        network: NETWORK_BASE_SEPOLIA,
+      },
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: RESOURCE_URL,
+      resourceId: RESOURCE_ID,
+      requestId: "req-map-1",
+    });
+    expect(wire.settle_status).toBe("confirmed");
+    // Valid tx canonicalizes settle_id (PR #45 Lead 2); settleId alone is fallback.
+    expect(wire.settle_id).toBe(`tx:${tx}`);
+    expect(wire.settle_tx_hash).toBe(tx);
+    expect(wire.amount).toBe("10000");
+    expect(wire.resource_id).toBe(RESOURCE_ID);
+  });
+
+  it("PR #46 Lead 1: settleId + malformed tx does not confirm (no bare settleId key)", () => {
     const wire = mapFacilitatorReceiptToSettleEvidence({
       receipt: {
         success: true,
@@ -94,13 +118,55 @@ describe("facilitator receipt mapper", () => {
       payTo: PAY_TO,
       resourceUrl: RESOURCE_URL,
       resourceId: RESOURCE_ID,
-      requestId: "req-map-1",
+      requestId: "req-map-sid-only",
+      paymentPayloadDigest: "digest-sid-only",
     });
-    expect(wire.settle_status).toBe("confirmed");
-    expect(wire.settle_id).toBe("settle-abc");
-    expect(wire.settle_tx_hash).toBe("0xabc123");
-    expect(wire.amount).toBe("10000");
-    expect(wire.resource_id).toBe(RESOURCE_ID);
+    expect(wire.settle_status).toBe("unknown");
+    expect(wire.settle_id).toBeNull();
+    expect(wire.settle_tx_hash).toBeNull();
+  });
+
+  it("PR #46 Lead 1: settleId-only then valid tx-only cannot dual-key", () => {
+    const tx = `0x${"cd".repeat(32)}`;
+    const withSidBadTx = mapFacilitatorReceiptToSettleEvidence({
+      receipt: { success: true, settleId: "sid-1", transaction: "0xABC" },
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: RESOURCE_URL,
+      resourceId: RESOURCE_ID,
+      requestId: "req-dual-a",
+      paymentPayloadDigest: "digest-dual-a",
+    });
+    const txOnly = mapFacilitatorReceiptToSettleEvidence({
+      receipt: { success: true, transaction: tx },
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: RESOURCE_URL,
+      resourceId: RESOURCE_ID,
+      requestId: "req-dual-b",
+    });
+    expect(withSidBadTx.settle_status).toBe("unknown");
+    expect(withSidBadTx.settle_id).toBeNull();
+    expect(txOnly.settle_status).toBe("confirmed");
+    expect(txOnly.settle_id).toBe(`tx:${tx}`);
+  });
+
+  it("PR #46 Lead 1: settleId looking like tx:… without valid receipt tx is ignored", () => {
+    const tx = `0x${"ef".repeat(32)}`;
+    const wire = mapFacilitatorReceiptToSettleEvidence({
+      receipt: { success: true, settleId: `tx:${tx}` },
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: RESOURCE_URL,
+      resourceId: RESOURCE_ID,
+      requestId: "req-collide",
+      paymentPayloadDigest: "digest-collide",
+    });
+    expect(wire.settle_status).toBe("unknown");
+    expect(wire.settle_id).toBeNull();
   });
 
   it("maps timeout / indeterminate to unknown (reconcile path)", () => {
@@ -135,10 +201,11 @@ describe("facilitator receipt mapper", () => {
   });
 
   it("TA-250: CDP success with tx and no settleId confirms via tx:{hash}", () => {
+    const tx = `0x${"ab".repeat(32)}`;
     const wire = mapFacilitatorReceiptToSettleEvidence({
       receipt: {
         success: true,
-        transaction: "0xDeadBeef",
+        transaction: `0x${"AB".repeat(32)}`,
         network: NETWORK_BASE_SEPOLIA,
       },
       network: NETWORK_BASE_SEPOLIA,
@@ -149,10 +216,55 @@ describe("facilitator receipt mapper", () => {
       requestId: "req-bugbot-settleid",
       paymentPayloadDigest: "digest-no-settle-id",
     });
-    // @x402 SettleResponse has no settleId; transaction is the settle identity.
+    // @x402 SettleResponse has no settleId; valid transaction is the settle identity.
     expect(wire.settle_status).toBe("confirmed");
-    expect(wire.settle_id).toBe("tx:0xdeadbeef");
-    expect(wire.settle_tx_hash).toBe("0xdeadbeef");
+    expect(wire.settle_id).toBe(`tx:${tx}`);
+    expect(wire.settle_tx_hash).toBe(tx);
+  });
+
+  it("PR #45 Lead 1: malformed tx cannot become confirmed grant key", () => {
+    for (const transaction of ["x", "0xABC ", "0xdeadbeef", "not-a-hash"]) {
+      const wire = mapFacilitatorReceiptToSettleEvidence({
+        receipt: { success: true, transaction },
+        network: NETWORK_BASE_SEPOLIA,
+        price: DEFAULT_PRODUCT_PRICE,
+        payTo: PAY_TO,
+        resourceUrl: RESOURCE_URL,
+        resourceId: RESOURCE_ID,
+        requestId: "req-lead1-malformed",
+        paymentPayloadDigest: "digest-lead1",
+      });
+      expect(wire.settle_status).toBe("unknown");
+      expect(wire.settle_id).toBeNull();
+      expect(wire.settle_tx_hash).toBeNull();
+    }
+  });
+
+  it("PR #45 Lead 2: valid tx canonicalizes settle_id even when settleId present", () => {
+    const tx = `0x${"cd".repeat(32)}`;
+    const withSid = mapFacilitatorReceiptToSettleEvidence({
+      receipt: { success: true, settleId: "sid-1", transaction: tx },
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: RESOURCE_URL,
+      resourceId: RESOURCE_ID,
+      requestId: "req-lead2-a",
+    });
+    const txOnly = mapFacilitatorReceiptToSettleEvidence({
+      receipt: { success: true, transaction: tx },
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: RESOURCE_URL,
+      resourceId: RESOURCE_ID,
+      requestId: "req-lead2-b",
+    });
+    expect(withSid.settle_status).toBe("confirmed");
+    expect(txOnly.settle_status).toBe("confirmed");
+    expect(withSid.settle_id).toBe(`tx:${tx}`);
+    expect(txOnly.settle_id).toBe(`tx:${tx}`);
+    expect(withSid.settle_id).toBe(txOnly.settle_id);
   });
 
   it("TA-250: confirmed success with neither settleId nor tx stays unknown", () => {
@@ -299,11 +411,12 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
       },
     };
     const client = new EntitlementClient({ enabled: true, transport });
+    const tx = `0x${"d4".repeat(32)}`;
     const evidence = mapFacilitatorReceiptToSettleEvidence({
       receipt: {
         success: true,
         settleId: "settle-d4",
-        transaction: "0xdeadbeef",
+        transaction: tx,
       },
       network: NETWORK_BASE_SEPOLIA,
       price: DEFAULT_PRODUCT_PRICE,
@@ -318,7 +431,7 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     });
     expect(first.kind).toBe("granted");
     expect(first.payment_id).toBe(
-      `cdp:${NETWORK_BASE_SEPOLIA}:settle:settle-d4`,
+      `cdp:${NETWORK_BASE_SEPOLIA}:settle:tx:${tx}`,
     );
     expect(grants.size).toBe(1);
   });
