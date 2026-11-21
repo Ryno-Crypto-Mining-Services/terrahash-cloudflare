@@ -21,12 +21,27 @@ Path B** (default-off until secrets). MG Path A remains the future primary.
 | `origin.api.rynocrypto.com`                                             | Tunnel nexus origin    |
 | `mcp.rynocrypto.com` / `a2a.rynocrypto.com` / `insights.rynocrypto.com` | Tunnel product slots   |
 
-**Settle note:** Deploy keeps `X402_SETTLE_MODE=stub`,
+**Settle note:** **Production** deploy keeps `X402_SETTLE_MODE=stub`,
 `X402_MAINNET_OPT_IN=false`, product flags false, and
-`MONETIZATION_GATEWAY_MODE=stub`. Billable CDP settle stays off until Elvis sets
-Worker secrets + wallet and flips settle mode. Bazaar indexing and retail
-Coinbase MCP curated admission require separate authorized steps (see
-`docs/runbooks/x402-opt-in-verification.md`). MG Path A stays future/gated.
+`MONETIZATION_GATEWAY_MODE=stub`. **Staging** checked-in Wrangler vars pin the
+live Sepolia CDP arm (`cdp` / `eip155:84532` / ping `$0.001` / dual product
+flags `true`) so config-keyed values survive `wrangler deploy --keep-vars`
+(TA-239: `--keep-vars` still uploads keys present in `wrangler.json`).
+Merging those defaults does **not** deploy; **Elvis yes** is still required
+before any staging or production apply. Billable CDP settle stays off until
+Elvis sets Worker secrets + wallet and authorizes arm/redeploy. Bazaar
+indexing and retail Coinbase MCP curated admission require separate authorized
+steps (see `docs/runbooks/x402-opt-in-verification.md`). MG Path A stays
+future/gated.
+
+### Wrangler `--keep-vars` caveat
+
+`--keep-vars` does **not** preserve dashboard/runtime values for keys that
+also appear in `wrangler.json`. It only skips deleting vars absent from
+config; config-defined keys are still uploaded on deploy. That is why
+staging checked-in defaults must match the intended Sepolia CDP arm — a
+code-only staging deploy otherwise briefly resets settle to stub / mainnet
+CAIP-2 / product flags false until a settings PATCH recovers the arm.
 
 ## Preflight
 
@@ -105,8 +120,10 @@ npx wrangler secret put CDP_FACILITATOR_ENDPOINT --name terrahash-x402-gateway-p
 7. Bazaar: metadata is already declared on `/v1/paid/ping`; indexing still
    needs one successful CDP settle against the public URL (authorized separately).
 8. Keep production `X402_PRODUCT_*` false until TA-221 staging proof + separate
-   mainnet/product prod yes (TA-223). Staging may arm dual product flags after
-   Elvis product-open yes (Option B only; HI fields still forbidden).
+   mainnet/product prod yes (TA-223). Staging checked-in Wrangler defaults pin
+   dual product flags true (aligned with TA-239 live arm); a staging redeploy
+   still needs **Elvis yes** and does not authorize production product open
+   (Option B only; HI fields still forbidden).
 
 **Agents must not mint, revoke, or paste CDP secrets.**
 
@@ -145,3 +162,5 @@ When Monetization Gateway closed beta unlocks:
 - No edge-gateway `ORIGIN_BASE_URL` changes
 - No CDP secret mint/revoke/paste by agents
 - No live paid settle without Elvis secrets + wallet + explicit OK
+- No staging/production `wrangler deploy` from a config-defaults PR alone —
+  merge may land; apply waits on Elvis yes (F-06 / TA-242)

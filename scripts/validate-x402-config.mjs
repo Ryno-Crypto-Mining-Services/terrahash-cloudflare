@@ -86,9 +86,25 @@ for (const secretName of [
 }
 
 const expectedAccount = "e6537b26b3f9444de8e670aa4442fd6e";
+const forbiddenSecretVars = [
+  "CDP_API_KEY",
+  "CDP_API_SECRET",
+  "CDP_API_KEY_ID",
+  "CDP_API_KEY_SECRET",
+  "CDP_FACILITATOR_ENDPOINT",
+  "PAY_TO_ADDRESS",
+  "X402_PAY_TO",
+  "X402_ENTITLEMENT_INTAKE_URL",
+  "X402_ENTITLEMENT_SHARED_SECRET",
+];
 
-for (const environment of ["staging", "production"]) {
-  const selected = config.env?.[environment];
+/**
+ * Shared env invariants for staging + production.
+ * Staging may declare the live Sepolia CDP arm in-repo (TA-239 / F-06) so
+ * `wrangler deploy --keep-vars` does not clobber runtime config-keyed vars.
+ * Production must stay stub / product fail-closed until separate Elvis yes.
+ */
+function assertSharedEnvShape(environment, selected) {
   if (!selected) {
     throw new Error(`x402 ${environment} env is required.`);
   }
@@ -112,11 +128,6 @@ for (const environment of ["staging", "production"]) {
       `x402 ${environment} must keep MONETIZATION_GATEWAY_MODE=stub (MG still gated).`,
     );
   }
-  if (selected.vars?.X402_SETTLE_MODE !== "stub") {
-    throw new Error(
-      `x402 ${environment} must keep X402_SETTLE_MODE=stub until Elvis sets CDP secrets and arms Path B.`,
-    );
-  }
   if (selected.vars?.X402_MAINNET_OPT_IN !== "false") {
     throw new Error(
       `x402 ${environment} must keep X402_MAINNET_OPT_IN=false until founder mainnet approval.`,
@@ -124,16 +135,6 @@ for (const environment of ["staging", "production"]) {
   }
   if (selected.vars?.X402_PRODUCT_PRICE !== "$0.01") {
     throw new Error(`x402 ${environment} must keep X402_PRODUCT_PRICE=$0.01.`);
-  }
-  if (selected.vars?.X402_PRODUCT_ENABLED !== "false") {
-    throw new Error(
-      `x402 ${environment} must keep X402_PRODUCT_ENABLED=false.`,
-    );
-  }
-  if (selected.vars?.X402_PRODUCT_DELIVERY_READY !== "false") {
-    throw new Error(
-      `x402 ${environment} must keep X402_PRODUCT_DELIVERY_READY=false.`,
-    );
   }
   if (selected.vars?.X402_ENTITLEMENT_REPORT_ENABLED !== "false") {
     throw new Error(
@@ -143,23 +144,62 @@ for (const environment of ["staging", "production"]) {
   if (selected.vars?.ORIGIN_BASE_URL !== undefined) {
     throw new Error(`x402 ${environment} must not set ORIGIN_BASE_URL.`);
   }
-  for (const secretName of [
-    "CDP_API_KEY",
-    "CDP_API_SECRET",
-    "CDP_API_KEY_ID",
-    "CDP_API_KEY_SECRET",
-    "CDP_FACILITATOR_ENDPOINT",
-    "PAY_TO_ADDRESS",
-    "X402_PAY_TO",
-    "X402_ENTITLEMENT_INTAKE_URL",
-    "X402_ENTITLEMENT_SHARED_SECRET",
-  ]) {
+  for (const secretName of forbiddenSecretVars) {
     if (selected.vars?.[secretName] !== undefined) {
       throw new Error(
         `x402 ${environment} must not put ${secretName} in Wrangler vars.`,
       );
     }
   }
+}
+
+const staging = config.env?.staging;
+assertSharedEnvShape("staging", staging);
+if (staging.vars?.X402_SETTLE_MODE !== "cdp") {
+  throw new Error(
+    "x402 staging must pin X402_SETTLE_MODE=cdp (checked-in Sepolia CDP arm; deploy still needs Elvis yes).",
+  );
+}
+if (staging.vars?.X402_NETWORK !== "eip155:84532") {
+  throw new Error(
+    "x402 staging must pin X402_NETWORK=eip155:84532 (Base Sepolia; no mainnet).",
+  );
+}
+if (staging.vars?.X402_PRICE !== "$0.001") {
+  throw new Error(
+    "x402 staging must pin X402_PRICE=$0.001 (Decision 2 ping hard-cap).",
+  );
+}
+if (staging.vars?.X402_PRODUCT_ENABLED !== "true") {
+  throw new Error(
+    "x402 staging must pin X402_PRODUCT_ENABLED=true (align with live TA-239 arm).",
+  );
+}
+if (staging.vars?.X402_PRODUCT_DELIVERY_READY !== "true") {
+  throw new Error(
+    "x402 staging must pin X402_PRODUCT_DELIVERY_READY=true (align with live TA-239 arm).",
+  );
+}
+
+const production = config.env?.production;
+assertSharedEnvShape("production", production);
+if (production.vars?.X402_SETTLE_MODE !== "stub") {
+  throw new Error(
+    "x402 production must keep X402_SETTLE_MODE=stub until Elvis sets CDP secrets and arms Path B.",
+  );
+}
+if (production.vars?.X402_NETWORK !== "eip155:8453") {
+  throw new Error(
+    "x402 production must keep X402_NETWORK=eip155:8453 (fail-closed mainnet pin; still needs MAINNET_OPT_IN).",
+  );
+}
+if (production.vars?.X402_PRODUCT_ENABLED !== "false") {
+  throw new Error("x402 production must keep X402_PRODUCT_ENABLED=false.");
+}
+if (production.vars?.X402_PRODUCT_DELIVERY_READY !== "false") {
+  throw new Error(
+    "x402 production must keep X402_PRODUCT_DELIVERY_READY=false.",
+  );
 }
 
 if (config.env?.staging?.name !== "terrahash-x402-gateway-staging") {

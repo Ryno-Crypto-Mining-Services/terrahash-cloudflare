@@ -40,8 +40,19 @@ Product settle registration requires **both** `X402_PRODUCT_ENABLED=true` and
 Option B rights-cleared field set only (HI-derived fields forbidden). When open,
 the Worker fetches tip height + difficulty from an allowlisted public-chain
 explorer and builds the Option B envelope; stale/unavailable → ≥400 so
-`@x402/hono` cancels settle (D2). Production Wrangler defaults keep both flags
-false; staging may arm them at runtime after Elvis yes.
+`@x402/hono` cancels settle (D2).
+
+**Checked-in Wrangler defaults (F-06 / TA-242):**
+
+| Env             | Settle / network / ping               | Product flags   | Notes                                                                                                           |
+| --------------- | ------------------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------- |
+| local (default) | `stub` / `eip155:8453` / `$0.01`      | both `false`    | Offline / dry-run safe                                                                                          |
+| **staging**     | **`cdp` / `eip155:84532` / `$0.001`** | **both `true`** | Aligns with live Sepolia CDP arm (TA-239) so a future `--keep-vars` deploy does not clobber runtime config keys |
+| production      | `stub` / `eip155:8453` / `$0.01`      | both `false`    | **Fail-closed**; mainnet/product stay gated                                                                     |
+
+Merging checked-in staging defaults does **not** authorize apply/deploy.
+**Elvis yes is still required** before any `wrangler deploy` / settings
+PATCH. This PR alone must not deploy.
 
 **TA-218 (offline):** the Worker can map a CDP facilitator settle receipt into
 Autopilot settle-evidence wire JSON (`settle-evidence.ts` + mapper) and report
