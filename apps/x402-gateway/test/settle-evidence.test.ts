@@ -574,6 +574,39 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it("TA-252: Access service-token headers attach when provided", async () => {
+    const fetchImpl = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = init?.headers as Record<string, string>;
+        expect(headers["CF-Access-Client-Id"]).toBe("access-client-id");
+        expect(headers["CF-Access-Client-Secret"]).toBe("access-client-secret");
+        expect(headers["x-terrahash-entitlement-signature"]).toMatch(
+          /^[0-9a-f]{64}$/,
+        );
+        return new Response(JSON.stringify({ kind: "replayed" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    );
+    const transport = createHttpEntitlementTransport({
+      fetchImpl,
+      intakeUrl: "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
+      sharedSecret: "access-hmac-secret",
+      accessServiceToken: {
+        clientId: "access-client-id",
+        clientSecret: "access-client-secret",
+      },
+      nowSeconds: () => "1700000003",
+    });
+    const client = new EntitlementClient({ enabled: true, transport });
+    const result = await client.reportSettle({
+      evidence: confirmedWire({ settle_id: "tx:0xabc" }),
+    });
+    expect(result.kind).toBe("replayed");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("Bugbot: 3xx under redirect:manual fails closed (no header follow)", async () => {
     const fetchImpl = vi.fn(
       async () =>

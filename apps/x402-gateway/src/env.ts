@@ -67,6 +67,17 @@ export type WorkerEnv = {
    * Transport authenticity — not settlement proof. Never put in Wrangler vars.
    */
   X402_ENTITLEMENT_SHARED_SECRET?: string;
+  /**
+   * Optional Access service-token Client ID for Autopilot intake behind
+   * Cloudflare Access (origin.api). Pair with CF_ACCESS_CLIENT_SECRET —
+   * both or neither. Never put in Wrangler vars.
+   */
+  CF_ACCESS_CLIENT_ID?: string;
+  /**
+   * Optional Access service-token Client Secret → CF-Access-Client-Secret.
+   * Required with CF_ACCESS_CLIENT_ID for Access-gated intake.
+   */
+  CF_ACCESS_CLIENT_SECRET?: string;
   CDP_API_KEY?: string;
   CDP_API_SECRET?: string;
   CDP_API_KEY_ID?: string;
@@ -152,6 +163,30 @@ export function entitlementIntakeUrl(env: WorkerEnv): string {
 /** Worker→Autopilot intake HMAC secret (empty when unset). */
 export function entitlementSharedSecret(env: WorkerEnv): string {
   return trim(env.X402_ENTITLEMENT_SHARED_SECRET);
+}
+
+export type AccessServiceTokenPair =
+  | { readonly kind: "none" }
+  | { readonly kind: "pair"; readonly clientId: string; readonly clientSecret: string }
+  | { readonly kind: "incomplete" };
+
+/**
+ * Resolve Access service-token credentials for entitlement intake.
+ * Both secrets → attach CF-Access-* headers. Neither → Access-off intake.
+ * Exactly one → misconfiguration (caller fail-closes).
+ */
+export function entitlementAccessServiceToken(
+  env: WorkerEnv,
+): AccessServiceTokenPair {
+  const clientId = trim(env.CF_ACCESS_CLIENT_ID);
+  const clientSecret = trim(env.CF_ACCESS_CLIENT_SECRET);
+  if (!clientId && !clientSecret) {
+    return { kind: "none" };
+  }
+  if (!clientId || !clientSecret) {
+    return { kind: "incomplete" };
+  }
+  return { kind: "pair", clientId, clientSecret };
 }
 
 export function mainnetOptIn(env: WorkerEnv): boolean {

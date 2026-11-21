@@ -202,6 +202,9 @@ export async function signEntitlementBody(
  *
  * PR #44 Lead 4: `sharedSecret` is required; headers are timestamp + HMAC only.
  */
+export const CF_ACCESS_CLIENT_ID_HEADER = "CF-Access-Client-Id";
+export const CF_ACCESS_CLIENT_SECRET_HEADER = "CF-Access-Client-Secret";
+
 export function createHttpEntitlementTransport(options: {
   fetchImpl: (
     input: RequestInfo | URL,
@@ -211,6 +214,11 @@ export function createHttpEntitlementTransport(options: {
   intakeUrl: string;
   /** Required shared secret for HMAC (never logged; never sent plaintext). */
   sharedSecret: string;
+  /**
+   * Optional Access service-token pair for intake behind Cloudflare Access.
+   * When set, attaches CF-Access-Client-Id / CF-Access-Client-Secret.
+   */
+  accessServiceToken?: { clientId: string; clientSecret: string };
   timeoutMs?: number;
   /** Injected clock for tests (unix seconds string). */
   nowSeconds?: () => string;
@@ -219,6 +227,7 @@ export function createHttpEntitlementTransport(options: {
     fetchImpl,
     intakeUrl,
     sharedSecret,
+    accessServiceToken,
     timeoutMs = 5_000,
     nowSeconds = () => String(Math.floor(Date.now() / 1000)),
   } = options;
@@ -229,6 +238,15 @@ export function createHttpEntitlementTransport(options: {
   }
   const secret = sharedSecret.trim();
   const parsed = assertAllowedEntitlementIntakeUrl(intakeUrl);
+  if (accessServiceToken) {
+    const id = accessServiceToken.clientId.trim();
+    const tok = accessServiceToken.clientSecret.trim();
+    if (!id || !tok) {
+      throw new Error(
+        "entitlement accessServiceToken requires both clientId and clientSecret",
+      );
+    }
+  }
 
   return {
     async postSettleEvidence(body, reportOptions) {
@@ -254,6 +272,12 @@ export function createHttpEntitlementTransport(options: {
             rawBody,
           ),
         };
+        if (accessServiceToken) {
+          headers[CF_ACCESS_CLIENT_ID_HEADER] =
+            accessServiceToken.clientId.trim();
+          headers[CF_ACCESS_CLIENT_SECRET_HEADER] =
+            accessServiceToken.clientSecret.trim();
+        }
         // Do not follow redirects: HMAC headers must not hop origins
         // or downgrade to http (Bugbot / TA-229). Workers do not implement
         // redirect:"error" (TypeError); use manual and treat 3xx as failure.
