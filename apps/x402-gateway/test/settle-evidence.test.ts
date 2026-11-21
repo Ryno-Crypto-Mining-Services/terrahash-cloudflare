@@ -430,7 +430,9 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
       deliverable: { resource: RESOURCE_ID, status: "ok" },
     });
     expect(first.kind).toBe("granted");
-    expect(first.payment_id).toBe(`cdp:${NETWORK_BASE_SEPOLIA}:settle:tx:${tx}`);
+    expect(first.payment_id).toBe(
+      `cdp:${NETWORK_BASE_SEPOLIA}:settle:tx:${tx}`,
+    );
     expect(grants.size).toBe(1);
   });
 

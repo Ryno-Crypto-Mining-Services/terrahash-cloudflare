@@ -537,9 +537,7 @@ describe("PR #44 AppSec leads 2–5 (entitlement-report)", () => {
         posts.push({
           settle_status: body.settle_status,
           deliverable: options?.deliverable as
-            | Record<string, unknown>
-            | null
-            | undefined,
+            Record<string, unknown> | null | undefined,
         });
         return { kind: "granted", payment_id: "ok" };
       },
