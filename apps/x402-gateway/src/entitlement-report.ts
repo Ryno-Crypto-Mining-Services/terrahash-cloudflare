@@ -317,6 +317,13 @@ export function attachProductEntitlementReporter(
         resourceUrl,
         requestId,
         paymentPayloadDigest,
+        // afterSettle has no handler body; product path only runs settle after
+        // a successful handler, so commit a minimal deliverable for Gate 2
+        // grant→replay (TA-250).
+        deliverable: {
+          resource: PRODUCT_RESOURCE_ID,
+          status: "ok",
+        },
       });
     } catch {
       // Buyer already settled; entitlement report must not fail the settle closed.
