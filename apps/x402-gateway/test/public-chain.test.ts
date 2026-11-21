@@ -4,6 +4,7 @@ import {
   DEFAULT_PUBLIC_CHAIN_BLOCKS_URL,
   fetchPublicChainObservation,
   MAX_TIP_AGE_SECONDS,
+  MAX_TIP_FUTURE_SKEW_SECONDS,
 } from "../src/public-chain";
 import { resolveProductDelivery } from "../src/product-delivery";
 
@@ -152,6 +153,50 @@ describe("public-chain Option B observation (TA-221)", () => {
       observedAt: OBSERVED_AT,
     });
     expect(result.ok).toBe(false);
+  });
+
+  it("Bugbot MED: tip nTime minutes ahead of observation still delivers", async () => {
+    // Bitcoin nTime may sit minutes ahead of local time; 60s Option B skew
+    // must not reject ordinary future tips (consensus allows up to ~2h).
+    expect(MAX_TIP_FUTURE_SKEW_SECONDS).toBeGreaterThan(60);
+    const tipUnix = Math.floor(OBSERVED_AT.getTime() / 1000) + 5 * 60;
+    const result = await fetchPublicChainObservation({
+      fetchImpl: async () =>
+        new Response(JSON.stringify(tipBlocks(tipUnix)), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      observedAt: OBSERVED_AT,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    const delivery = resolveProductDelivery({
+      mode: "observation",
+      observation: result.observation,
+      observedAt: OBSERVED_AT,
+    });
+    expect(delivery.ok).toBe(true);
+    expect(delivery.status).toBe(200);
+  });
+
+  it("fails closed when tip nTime is more than ~2h ahead of observation", async () => {
+    const tipUnix =
+      Math.floor(OBSERVED_AT.getTime() / 1000) +
+      (MAX_TIP_FUTURE_SKEW_SECONDS + 1);
+    const result = await fetchPublicChainObservation({
+      fetchImpl: async () =>
+        new Response(JSON.stringify(tipBlocks(tipUnix)), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      observedAt: OBSERVED_AT,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toMatch(/ahead of observation/i);
+    }
   });
 
   it("fails closed on non-allowlisted URL", async () => {

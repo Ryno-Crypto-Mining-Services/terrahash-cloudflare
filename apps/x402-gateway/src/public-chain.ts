@@ -13,10 +13,7 @@
  * honestly as `tipTimestamp` / envelope `provenance.tip_timestamp`.
  */
 
-import {
-  SOURCE_TIMESTAMP_MAX_SKEW_SECONDS,
-  type PublicChainOverviewObservation,
-} from "./option-b-contract";
+import type { PublicChainOverviewObservation } from "./option-b-contract";
 
 /** Allowlisted Blockstream Esplora tip listing (height + difficulty + time). */
 export const DEFAULT_PUBLIC_CHAIN_BLOCKS_URL =
@@ -32,6 +29,14 @@ export const PUBLIC_CHAIN_FETCH_TIMEOUT_MS = 10_000;
  * pass; day-old tips fail closed before settle registration delivers.
  */
 export const MAX_TIP_AGE_SECONDS = 2 * 60 * 60;
+
+/**
+ * How far tip nTime may sit ahead of the observation clock.
+ * Matches Bitcoin consensus MEDIANtime-past / future-drift allowance (~2h).
+ * Do not reuse Option B `SOURCE_TIMESTAMP_MAX_SKEW_SECONDS` (60s) — that bound
+ * is for producer wall clocks, not chain nTime.
+ */
+export const MAX_TIP_FUTURE_SKEW_SECONDS = MAX_TIP_AGE_SECONDS;
 
 export type PublicChainFetchResult =
   | { ok: true; observation: PublicChainOverviewObservation }
@@ -103,6 +108,8 @@ export async function fetchPublicChainObservation(options?: {
   observedAt?: Date;
   /** Override tip-age bound (seconds); defaults to MAX_TIP_AGE_SECONDS. */
   maxTipAgeSeconds?: number;
+  /** Override future tip skew (seconds); defaults to MAX_TIP_FUTURE_SKEW_SECONDS. */
+  maxTipFutureSkewSeconds?: number;
 }): Promise<PublicChainFetchResult> {
   const blocksUrl = options?.blocksUrl ?? DEFAULT_PUBLIC_CHAIN_BLOCKS_URL;
   if (!isAllowedPublicChainUrl(blocksUrl)) {
@@ -178,10 +185,12 @@ export async function fetchPublicChainObservation(options?: {
   }
 
   const tipSkewSeconds = (tipNTime.getTime() - observedAt.getTime()) / 1000;
-  if (tipSkewSeconds > SOURCE_TIMESTAMP_MAX_SKEW_SECONDS) {
+  const maxTipFutureSkew =
+    options?.maxTipFutureSkewSeconds ?? MAX_TIP_FUTURE_SKEW_SECONDS;
+  if (tipSkewSeconds > maxTipFutureSkew) {
     return {
       ok: false,
-      reason: "Public-chain tip nTime is ahead of the observation clock.",
+      reason: `Public-chain tip nTime is ${Math.floor(tipSkewSeconds)}s ahead of observation (max ${maxTipFutureSkew}s).`,
     };
   }
 
