@@ -4,6 +4,11 @@
  * Fetches tip height + difficulty from an allowlisted public explorer.
  * Never returns HI-derived fields. Fail closed on any parse/network error so
  * payment middleware can cancel settle (handler ≥400).
+ *
+ * Freshness provenance uses the **observation/fetch wall clock**, not block
+ * nTime. Bitcoin tip nTime is routinely older than the Option B 300s freshness
+ * window (~10m block interval), so using nTime as `sourceTimestamp` would make
+ * ordinary tips fail closed after verify (settle cancelled).
  */
 
 import type { PublicChainOverviewObservation } from "./option-b-contract";
@@ -13,6 +18,9 @@ export const DEFAULT_PUBLIC_CHAIN_BLOCKS_URL =
   "https://blockstream.info/api/blocks" as const;
 
 const ALLOWED_PUBLIC_CHAIN_HOSTS = new Set(["blockstream.info"]);
+
+/** Bound outbound tip fetch so a hung explorer cannot stall settle cancellation. */
+export const PUBLIC_CHAIN_FETCH_TIMEOUT_MS = 10_000;
 
 export type PublicChainFetchResult =
   | { ok: true; observation: PublicChainOverviewObservation }
@@ -80,6 +88,8 @@ function parseTipBlock(body: unknown): TipBlock | null {
 export async function fetchPublicChainObservation(options?: {
   blocksUrl?: string;
   fetchImpl?: typeof fetch;
+  /** Wall clock when the observation is assembled (defaults to now). */
+  observedAt?: Date;
 }): Promise<PublicChainFetchResult> {
   const blocksUrl = options?.blocksUrl ?? DEFAULT_PUBLIC_CHAIN_BLOCKS_URL;
   if (!isAllowedPublicChainUrl(blocksUrl)) {
@@ -95,6 +105,7 @@ export async function fetchPublicChainObservation(options?: {
     response = await fetchImpl(blocksUrl, {
       method: "GET",
       headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(PUBLIC_CHAIN_FETCH_TIMEOUT_MS),
     });
   } catch {
     return {
@@ -128,12 +139,21 @@ export async function fetchPublicChainObservation(options?: {
     };
   }
 
-  // Esplora timestamps are Unix seconds.
-  const sourceTimestamp = new Date(tip.timestamp * 1000);
-  if (!Number.isFinite(sourceTimestamp.getTime())) {
+  // Tip nTime is validated as present/parseable but is NOT used for Option B
+  // freshness — ordinary tips are often older than DEFAULT_FRESHNESS_LIMIT_SECONDS.
+  const tipNTime = new Date(tip.timestamp * 1000);
+  if (!Number.isFinite(tipNTime.getTime())) {
     return {
       ok: false,
       reason: "Public-chain overview tip timestamp is invalid.",
+    };
+  }
+
+  const sourceTimestamp = options?.observedAt ?? new Date();
+  if (!Number.isFinite(sourceTimestamp.getTime())) {
+    return {
+      ok: false,
+      reason: "Public-chain overview observation clock is invalid.",
     };
   }
 

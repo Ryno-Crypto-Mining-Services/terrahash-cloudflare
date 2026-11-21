@@ -11,6 +11,8 @@
  *
  * TA-221: product settle registration opens only when both
  * `X402_PRODUCT_ENABLED` and `X402_PRODUCT_DELIVERY_READY` are truthy.
+ * TA-223: Base mainnet (`eip155:8453`) stays fail-closed for product settle
+ * until a separate founder arm — dual flags alone must not open mainnet.
  */
 
 import { Hono } from "hono";
@@ -26,12 +28,14 @@ import {
 } from "./discovery";
 import type { CdpRuntimeConfig, WorkerEnv } from "./env";
 import {
+  NETWORK_BASE_MAINNET,
   PAID_PING_PATH,
   PAID_PRODUCT_PATH,
   PAID_PRODUCT_ROUTE,
   productDeliveryReady,
   productEnabled,
   resolveCdpConfig,
+  resolveConfiguredNetwork,
 } from "./env";
 import {
   cancelsSettlement,
@@ -52,11 +56,21 @@ type PaidAppCache = {
 
 let paidAppCache: PaidAppCache | null = null;
 
-/** Both flags required before the product route may settle-register. */
+/**
+ * Both flags required before the product route may settle-register.
+ * Mainnet product settle remains closed until TA-223 (fail closed).
+ */
 export function productSettleRegistrationOpen(
   config: CdpRuntimeConfig,
 ): boolean {
-  return config.productEnabled && config.productDeliveryReady;
+  if (!config.productEnabled || !config.productDeliveryReady) {
+    return false;
+  }
+  // Dual product flags must never open settle registration on Base mainnet.
+  if (config.network === NETWORK_BASE_MAINNET) {
+    return false;
+  }
+  return true;
 }
 
 type PaidRouteConfig = ReturnType<typeof buildPaidPingRouteConfig> &
@@ -298,6 +312,10 @@ export async function handleCdpRequest(
   if (url.pathname === PAID_PRODUCT_PATH) {
     // Dual flags gate settle registration even before CDP config resolves.
     if (!productEnabled(env) || !productDeliveryReady(env)) {
+      return productFailClosedResponse(requestId);
+    }
+    // TA-223: product settle stays off on Base mainnet until founder arm.
+    if (resolveConfiguredNetwork(env) === NETWORK_BASE_MAINNET) {
       return productFailClosedResponse(requestId);
     }
     return handlePaidPath(request, env, requestId);
