@@ -92,8 +92,8 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 | `KEYCLOAK_TOKEN_URL` / `KEYCLOAK_ISSUER` | Keycloak token/issuer URLs (bindings; do not hardcode host)                                                                                  |
 | `X402_IDP_CLIENT_SECRET`                 | Keycloak client_secret fallback for `x402-worker-*`                                                                                          |
 | `X402_IDP_CLIENT_ASSERTION`              | Preferred private_key_jwt assertion for `x402-worker-*`                                                                                      |
-| `X402_SESSION_SIGNING_KEY`               | HMAC key for Layer B session JWTs                                                                                                            |
-| `X402_PAYMENT_CONTEXT_SIGNING_KEY`       | HMAC key for signed payer/settle upstream header (not Layer B)                                                                               |
+| `X402_SESSION_SIGNING_KEY`               | HMAC key for Layer B session JWTs (required to arm paid session path)                                                                        |
+| `X402_PAYMENT_CONTEXT_SIGNING_KEY`       | HMAC key for signed payer/settle upstream header (not Layer B; required to arm paid session path — fail-closed if missing; never unsigned)   |
 
 ## Registry session sale (MVP)
 

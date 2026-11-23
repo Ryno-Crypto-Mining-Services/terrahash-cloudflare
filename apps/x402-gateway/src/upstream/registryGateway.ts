@@ -20,8 +20,11 @@ export type RegistryGatewayConfig = {
   baseUrl: string;
   /** Audience claim for signed payment header. */
   paymentAud: string;
-  /** Optional HMAC key binding value (name: X402_PAYMENT_CONTEXT_SIGNING_KEY). */
-  signingKey?: string;
+  /**
+   * HMAC key binding (X402_PAYMENT_CONTEXT_SIGNING_KEY). Required whenever a
+   * paid forward attaches payment context — arming refuses empty values.
+   */
+  signingKey: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 };
@@ -64,13 +67,19 @@ function joinGatewayUrl(baseUrl: string, gatewayPath: string): URL {
 
 export class RegistryGatewayForwarder implements UpstreamForwarder {
   private readonly config: Required<
-    Pick<RegistryGatewayConfig, "baseUrl" | "paymentAud" | "timeoutMs">
+    Pick<
+      RegistryGatewayConfig,
+      "baseUrl" | "paymentAud" | "signingKey" | "timeoutMs"
+    >
   > &
-    Pick<RegistryGatewayConfig, "signingKey" | "fetchImpl">;
+    Pick<RegistryGatewayConfig, "fetchImpl">;
 
   constructor(config: RegistryGatewayConfig) {
     if (!isAllowedRegistryBaseUrl(config.baseUrl)) {
       throw new Error("REGISTRY_GATEWAY_BASE_URL is not allowlisted");
+    }
+    if (!config.signingKey || config.signingKey.length === 0) {
+      throw new Error("X402_PAYMENT_CONTEXT_SIGNING_KEY is required");
     }
     this.config = {
       baseUrl: config.baseUrl.replace(/\/$/, ""),

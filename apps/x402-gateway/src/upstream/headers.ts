@@ -22,6 +22,10 @@ const STRIP_EXACT = new Set([
   "x-forwarded-proto",
   "x-real-ip",
   "forwarded",
+  // Proxy credentials and custom client identity claims.
+  "proxy-authorization",
+  "x-user-id",
+  "x-scope",
   // Caller must not pin or replay an upstream MCP session under the
   // shared Keycloak machine credential.
   "mcp-session-id",
@@ -76,7 +80,7 @@ export function sanitizeUpstreamResponseHeaders(source: Headers): Headers {
   return headers;
 }
 
-/** Compact unsigned JSON envelope used when signing key is unset (tests). */
+/** Compact signed JSON envelope for Worker→registry payment context. */
 export type SignedPaymentEnvelope = {
   slug: string;
   payer: string;
@@ -84,18 +88,25 @@ export type SignedPaymentEnvelope = {
   session_exp: number;
   aud: string;
   jti: string;
-  /** base64url(HMAC-SHA256) or "unsigned-test" */
+  /** base64url(HMAC-SHA256) */
   sig: string;
 };
 
+/**
+ * Build a Worker-signed payment-context header.
+ * Requires a non-empty signing key — never emits `unsigned-test`.
+ */
 export async function buildSignedPaymentHeader(input: {
   slug: string;
   payer: string;
   settleRef: string;
   sessionExp: number;
   aud: string;
-  signingKey?: string;
+  signingKey: string;
 }): Promise<string> {
+  if (!input.signingKey || input.signingKey.length === 0) {
+    throw new Error("payment_context_signing_key_required");
+  }
   const envelope: Omit<SignedPaymentEnvelope, "sig"> = {
     slug: input.slug,
     payer: input.payer,
@@ -105,23 +116,43 @@ export async function buildSignedPaymentHeader(input: {
     jti: crypto.randomUUID(),
   };
   const payload = JSON.stringify(envelope);
-  let sig = "unsigned-test";
-  if (input.signingKey && input.signingKey.length > 0) {
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(input.signingKey),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"],
-    );
-    const mac = await crypto.subtle.sign(
-      "HMAC",
-      key,
-      new TextEncoder().encode(payload),
-    );
-    sig = bufferToBase64Url(mac);
-  }
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(input.signingKey),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(payload),
+  );
+  const sig = bufferToBase64Url(mac);
   return JSON.stringify({ ...envelope, sig });
+}
+
+/**
+ * Test-only helper that stamps `sig: "unsigned-test"`.
+ * Must never be called from the production forward path.
+ */
+export async function buildUnsignedPaymentHeaderForTests(input: {
+  slug: string;
+  payer: string;
+  settleRef: string;
+  sessionExp: number;
+  aud: string;
+}): Promise<string> {
+  const envelope: SignedPaymentEnvelope = {
+    slug: input.slug,
+    payer: input.payer,
+    settle_ref: input.settleRef,
+    session_exp: input.sessionExp,
+    aud: input.aud,
+    jti: crypto.randomUUID(),
+    sig: "unsigned-test",
+  };
+  return JSON.stringify(envelope);
 }
 
 export async function verifySignedPaymentHeader(
@@ -149,22 +180,34 @@ export async function verifySignedPaymentHeader(
   if (parsed.aud !== expectedAud) {
     return null;
   }
+  // Reject the legacy unsigned-test sentinel and empty signatures.
+  if (!parsed.sig || parsed.sig === "unsigned-test") {
+    return null;
+  }
   const { sig, ...rest } = parsed;
   const payload = JSON.stringify(rest);
+  let sigBytes: Uint8Array;
+  try {
+    sigBytes = base64UrlToBuffer(sig);
+  } catch {
+    return null;
+  }
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(signingKey),
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["sign"],
+    ["verify"],
   );
-  const mac = await crypto.subtle.sign(
+  const sigCopy = new Uint8Array(sigBytes.byteLength);
+  sigCopy.set(sigBytes);
+  const valid = await crypto.subtle.verify(
     "HMAC",
     key,
+    sigCopy,
     new TextEncoder().encode(payload),
   );
-  const expected = bufferToBase64Url(mac);
-  if (expected !== sig) {
+  if (!valid) {
     return null;
   }
   return parsed;
@@ -180,4 +223,16 @@ function bufferToBase64Url(buffer: ArrayBuffer): string {
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
+}
+
+function base64UrlToBuffer(input: string): Uint8Array {
+  const padded = input.replace(/-/g, "+").replace(/_/g, "/");
+  const pad =
+    padded.length % 4 === 0 ? "" : "=".repeat(4 - (padded.length % 4));
+  const binary = atob(padded + pad);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
 }

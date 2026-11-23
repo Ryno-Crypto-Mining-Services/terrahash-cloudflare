@@ -22,6 +22,7 @@ export default defineConfig({
             "test/settle-evidence.test.ts",
             "test/entitlement-report.test.ts",
             "test/session-mvp.test.ts",
+            "test/prearm-appsec-residuals.test.ts",
           ],
           environment: "node",
         },

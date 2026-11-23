@@ -70,10 +70,28 @@ export type SessionHandlerDeps = {
   }) => Promise<{ ok: boolean; reason?: string }>;
 };
 
-const freeWindow: number[] = [];
+/** Per-caller free-method timestamps (keyed by CF-Connecting-IP / CF-Ray). */
+const freeWindowsByCaller = new Map<string, number[]>();
 
 export function createDefaultSessionStore(): SessionStore {
   return new InMemorySessionStore();
+}
+
+/**
+ * Identify the free-method rate-limit bucket. Prefer edge-trusted
+ * CF-Connecting-IP, then CF-Ray; fall back to a shared unknown bucket only
+ * when neither header is present (local/mock requests).
+ */
+export function freeMethodCallerKey(request: Request): string {
+  const ip = request.headers.get("CF-Connecting-IP")?.trim();
+  if (ip) {
+    return `ip:${ip.toLowerCase()}`;
+  }
+  const ray = request.headers.get("CF-Ray")?.trim();
+  if (ray) {
+    return `ray:${ray.toLowerCase()}`;
+  }
+  return "unknown";
 }
 
 function parseKindSlug(
@@ -119,20 +137,29 @@ function challenge402(row: PaidRouteRow, requestId: string): Response {
   );
 }
 
-function allowFreeRate(limit: number, nowMs: number): boolean {
+function allowFreeRate(
+  callerKey: string,
+  limit: number,
+  nowMs: number,
+): boolean {
   const start = nowMs - 60_000;
-  while (freeWindow.length > 0 && freeWindow[0]! < start) {
-    freeWindow.shift();
+  let window = freeWindowsByCaller.get(callerKey);
+  if (!window) {
+    window = [];
+    freeWindowsByCaller.set(callerKey, window);
   }
-  if (freeWindow.length >= limit) {
+  while (window.length > 0 && window[0]! < start) {
+    window.shift();
+  }
+  if (window.length >= limit) {
     return false;
   }
-  freeWindow.push(nowMs);
+  window.push(nowMs);
   return true;
 }
 
 export function resetFreeRateWindowForTests(): void {
-  freeWindow.length = 0;
+  freeWindowsByCaller.clear();
 }
 
 const REQUEST_ID_HEADER = "X-Request-ID";
@@ -252,7 +279,7 @@ export async function handlePaidSessionRequest(
   };
 
   if (classification.kind === "free") {
-    if (!allowFreeRate(freeLimit, nowMs)) {
+    if (!allowFreeRate(freeMethodCallerKey(request), freeLimit, nowMs)) {
       return jsonResponse({ error: "rate_limited" }, 429, requestId);
     }
     const upstream = await forwardWithKeycloak();
@@ -341,6 +368,7 @@ export async function handlePaidSessionRequest(
     paymentOrChallenge.payer,
     row.kind,
     row.slug,
+    row.price,
   );
   let sessionJwt: string;
 
