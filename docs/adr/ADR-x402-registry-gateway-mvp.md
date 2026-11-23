@@ -126,8 +126,11 @@ receives only the Keycloak Layer A bearer + a **signed payer/settle header**
 9. Expired / exhausted / wrong-slug / revoked / price mismatch → fresh 402.
 10. Idempotency key + payer → same session; one settle = one grant.
 
-Free methods: MCP `initialize`, `notifications/*`, `ping`, `tools/list`;
-A2A task get/poll/cancel for existing tasks. Tool names are not priced.
+Free methods: MCP `initialize`, `notifications/*`, `ping`, `tools/list`
+only. A2A `tasks/get|cancel|status|resubscribe` require a valid Layer B
+session (session_continuing) so unpaid callers cannot poll/cancel work
+created under the shared `x402-worker-agent` Keycloak identity. Tool names
+are not priced.
 
 JSON-RPC errors as HTTP 200 inside a paid session **count against the call
 cap** (no refund).
@@ -137,8 +140,12 @@ cap** (no refund).
 - `UpstreamForwarder.forward(ctx, request)` with MVP
   `RegistryGatewayForwarder` (`src/upstream/registryGateway.ts`).
 - Strip caller `X-Autopilot-*`, `Authorization`, `PAYMENT-CONTEXT`,
-  `CF-Access-*` before forward; attach request id; attach Keycloak bearer;
-  attach signed payer/settle header. Never forward Layer B JWT upstream.
+  `CF-Access-*`, and spoofable identity headers (`X-Forwarded-User|Email|
+Preferred-Username|Access-Token`, `X-Real-IP`) before forward; attach
+  request id; attach Keycloak bearer; attach signed payer/settle header.
+  Never forward Layer B JWT upstream. Sanitize upstream responses: drop
+  `Set-Cookie`, `cf-access-*`, and `Access-Control-*` before returning to
+  the public client (no CORS leak / no Access cookie on the Worker host).
 - Define `InternalPaymentContext` for Phase 2; do not wire service binding.
 - Handler status ≥400, timeout, or Keycloak mint failure **cancels settle**.
 

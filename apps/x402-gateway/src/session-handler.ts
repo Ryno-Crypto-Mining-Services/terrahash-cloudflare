@@ -26,6 +26,7 @@ import {
 import { jsonResponse, textResponse } from "./response";
 import { InMemorySessionStore, type SessionStore } from "./session-store";
 import {
+  sanitizeUpstreamResponseHeaders,
   SESSION_TOKEN_HEADER,
   SIGNED_PAYMENT_HEADER,
 } from "./upstream/headers";
@@ -141,7 +142,7 @@ function withHeaders(
   requestId: string,
   sessionToken?: string,
 ): Response {
-  const headers = new Headers(response.headers);
+  const headers = sanitizeUpstreamResponseHeaders(response.headers);
   headers.set(REQUEST_ID_HEADER, requestId);
   if (sessionToken) {
     headers.set(SESSION_TOKEN_HEADER, sessionToken);

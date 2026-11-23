@@ -21,14 +21,12 @@ const FREE_MCP = new Set([
   "notifications/progress",
 ]);
 
-const FREE_A2A = new Set([
-  "tasks/get",
-  "tasks/cancel",
-  "tasks/resubscribe",
-  // Poll aliases seen in adapters
-  "tasks/status",
-]);
-
+/**
+ * A2A task get/poll/cancel must NOT be unpaid-free: they act on tasks created
+ * under the shared x402-worker-agent Keycloak identity. Without a Layer B
+ * session, any caller could poll/cancel another payer's work. These fall
+ * through to session_continuing (require valid Layer B JWT).
+ */
 const SESSION_OPENING = new Set([
   "tools/call",
   "message/send",
@@ -65,13 +63,11 @@ export function classifyMethod(
   if (FREE_MCP.has(normalized)) {
     return { kind: "free", method: normalized };
   }
-  if (kind === "agent" && FREE_A2A.has(normalized)) {
-    return { kind: "free", method: normalized };
-  }
   if (SESSION_OPENING.has(normalized)) {
     return { kind: "session_opening", method: normalized };
   }
-  // Other methods require an existing entitlement session.
+  // tasks/get|cancel|status|resubscribe and other methods require Layer B.
+  void kind;
   return { kind: "session_continuing", method: normalized };
 }
 

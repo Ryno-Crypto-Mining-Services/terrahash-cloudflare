@@ -12,6 +12,12 @@ const STRIP_EXACT = new Set([
   "cf-access-authenticated-user-email",
   "cookie",
   "x-api-key",
+  // Spoofable identity forwarding (same set as edge-gateway).
+  "x-forwarded-user",
+  "x-forwarded-email",
+  "x-forwarded-preferred-username",
+  "x-forwarded-access-token",
+  "x-real-ip",
   // Client-forged payment / session headers
   "x-terrahash-payment-context",
   "x-terrahash-session-token",
@@ -20,6 +26,10 @@ const STRIP_EXACT = new Set([
 ]);
 
 const STRIP_PREFIXES = ["x-autopilot-", "cf-access-"] as const;
+
+/** Upstream response headers that must never reach the public x402 host. */
+const RESPONSE_DROP_EXACT = new Set(["set-cookie"]);
+const RESPONSE_DROP_PREFIXES = ["cf-access-", "access-control-"] as const;
 
 export const SIGNED_PAYMENT_HEADER = "X-TerraHash-Payment-Context";
 export const SESSION_TOKEN_HEADER = "X-TerraHash-Session-Token";
@@ -33,6 +43,25 @@ export function stripCallerIdentityHeaders(source: Headers): Headers {
       return;
     }
     if (STRIP_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
+      return;
+    }
+    headers.append(name, value);
+  });
+  return headers;
+}
+
+/**
+ * Drop Set-Cookie, cf-access-*, and Access-Control-* from registry/Access
+ * responses so the public Worker host does not inherit CORS or cookies.
+ */
+export function sanitizeUpstreamResponseHeaders(source: Headers): Headers {
+  const headers = new Headers();
+  source.forEach((value, name) => {
+    const lower = name.toLowerCase();
+    if (RESPONSE_DROP_EXACT.has(lower)) {
+      return;
+    }
+    if (RESPONSE_DROP_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
       return;
     }
     headers.append(name, value);
