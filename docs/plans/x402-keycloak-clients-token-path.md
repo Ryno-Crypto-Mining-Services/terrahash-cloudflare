@@ -33,12 +33,12 @@ Project store as `docs/x402-keycloak-clients-token-path.md` (TA-280).
 
 ## Open Elvis decisions
 
-| ID | Topic |
-| -- | ----- |
-| Scope S1/S2/S3 | Path scopes `mcp-servers-restricted/<slug>` vs stock `…/read|execute` |
-| Token A/B | Keep public token URL vs Access-hardened M2M route |
-| Authenticator | `private_key_jwt` first vs secret-only MVP |
-| Secret shape | Single Worker secret vs split mcp/agent bindings |
+| ID             | Topic                                                        |
+| -------------- | ------------------------------------------------------------ |
+| Scope S1/S2/S3 | Path scopes `mcp-servers-restricted/<slug>` vs stock `…/read | execute` |
+| Token A/B      | Keep public token URL vs Access-hardened M2M route           |
+| Authenticator  | `private_key_jwt` first vs secret-only MVP                   |
+| Secret shape   | Single Worker secret vs split mcp/agent bindings             |
 
 ## Non-claims
 

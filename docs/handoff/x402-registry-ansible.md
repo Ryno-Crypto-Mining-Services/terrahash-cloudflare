@@ -34,12 +34,12 @@ sample exists (currently **UNVERIFIED** offline).
 
 ## Token reachability (Workers → Keycloak)
 
-| Option | Summary | MVP pick |
-| ------ | ------- | -------- |
-| **A**  | Public canonical token URL on `mcp-gateway.rynocrypto.com` (issuer already live; RO evidence: discovery 200, fake-client POST → Keycloak 401, no Access challenge) | **Recommended** |
-| **B**  | Narrow Access-protected M2M token route + Worker service token | Follow-on hardening only; must not break OBO/JWKS |
-| **C**  | Phase 2 mint inside edge-gateway on private path | Deferred (ADR Phase 2) |
-| MagicsDNS / Tailscale token URL | Reject for Workers | — |
+| Option                          | Summary                                                                                                                                                            | MVP pick                                          |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| **A**                           | Public canonical token URL on `mcp-gateway.rynocrypto.com` (issuer already live; RO evidence: discovery 200, fake-client POST → Keycloak 401, no Access challenge) | **Recommended**                                   |
+| **B**                           | Narrow Access-protected M2M token route + Worker service token                                                                                                     | Follow-on hardening only; must not break OBO/JWKS |
+| **C**                           | Phase 2 mint inside edge-gateway on private path                                                                                                                   | Deferred (ADR Phase 2)                            |
+| MagicsDNS / Tailscale token URL | Reject for Workers                                                                                                                                                 | —                                                 |
 
 Proposed binding values (names only; set after Elvis OK — never hardcode in
 source):
@@ -58,16 +58,16 @@ Worker bindings already declared in `apps/x402-gateway/src/env.ts`:
 
 Repo `terrahash-ansible` @ pin used for live OBO (`ec69ae3` / chart 0.1.2):
 
-| Path | Intent |
-| ---- | ------ |
-| `charts/vendor/mcp-gateway-registry/keycloak-configure/values.yaml` | default-off `x402WorkerClients` |
-| `…/keycloak-configure/templates/configmap.yaml` | idempotent client + scope create; preserve `oboExchange` |
-| `…/mcp-gateway-registry-stack/values.yaml` | pass-through |
-| `roles/mcp_gateway_registry/defaults/main.yml` | `*_x402_worker_clients_enabled: false` |
-| `roles/mcp_gateway_registry/templates/values-mcp-gateway-registry.yml.j2` | render block |
-| `inventory/autopilot-k3s/group_vars/all.yml` | leave false; comments only until OK |
-| `charts/vendor/mcp-gateway-registry/VENDOR.md` | patch + repackage note |
-| offline tests under `tests/mcp_gateway_registry/` | assert fail-closed defaults |
+| Path                                                                      | Intent                                                   |
+| ------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `charts/vendor/mcp-gateway-registry/keycloak-configure/values.yaml`       | default-off `x402WorkerClients`                          |
+| `…/keycloak-configure/templates/configmap.yaml`                           | idempotent client + scope create; preserve `oboExchange` |
+| `…/mcp-gateway-registry-stack/values.yaml`                                | pass-through                                             |
+| `roles/mcp_gateway_registry/defaults/main.yml`                            | `*_x402_worker_clients_enabled: false`                   |
+| `roles/mcp_gateway_registry/templates/values-mcp-gateway-registry.yml.j2` | render block                                             |
+| `inventory/autopilot-k3s/group_vars/all.yml`                              | leave false; comments only until OK                      |
+| `charts/vendor/mcp-gateway-registry/VENDOR.md`                            | patch + repackage note                                   |
+| offline tests under `tests/mcp_gateway_registry/`                         | assert fail-closed defaults                              |
 
 **Ansible mutate PR deferred** until Elvis picks S1/S2/S3 + Option A/B.
 Do not flip inventory or Helm-apply from a docs merge.
@@ -101,7 +101,7 @@ operator/free vs must terminate on `terrahash-x402.*` paid session routes
 
 See plan SoT §6. Minimum:
 
-1. Scope model S1/S2/S3 + token Option A/B  
-2. Confirm no Access on shared public hostname for MVP  
-3. Additive clients only; regression-check OBO + `/registry/btc-insights/`  
-4. Separate OK for BWS creates, Helm apply, Worker secret inject, settle arm  
+1. Scope model S1/S2/S3 + token Option A/B
+2. Confirm no Access on shared public hostname for MVP
+3. Additive clients only; regression-check OBO + `/registry/btc-insights/`
+4. Separate OK for BWS creates, Helm apply, Worker secret inject, settle arm
