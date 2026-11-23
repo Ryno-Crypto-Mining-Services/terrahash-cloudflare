@@ -48,18 +48,6 @@ function idemKeyStorage(key: string): string {
   return `idem:${key}`;
 }
 
-function grantIdemStorageKey(grant: SessionGrant): string {
-  return idemKeyStorage(
-    buildSessionIdempotencyKey(
-      grant.idempotencyKey,
-      grant.payer,
-      grant.kind,
-      grant.slug,
-      grant.price,
-    ),
-  );
-}
-
 /** Persist grant without a Layer B bearer (AppSec PR #53 L1). */
 function grantForStorage(grant: SessionGrant): SessionGrant {
   return { ...grant, token: "" };
@@ -201,8 +189,9 @@ export async function executeSessionLedgerOp(
 }
 
 /**
- * Compact expired grant rows (strip rate windows). Idem index keys are kept
- * so spent payments cannot remint. Returns count of spent grants touched.
+ * Compact expired grant rows (strip rate windows). Never rewrites the
+ * idempotency index — a reminted live grant under the same key must stay
+ * pointed at the winner. Returns count of spent grants touched.
  */
 export async function purgeExpiredGrantEntries(
   kv: SessionLedgerKv,
@@ -223,9 +212,9 @@ export async function purgeExpiredGrantEntries(
       continue;
     }
     if (nowMs >= grant.expiresAtMs) {
+      // Compact body only. Do not put(idem → this.jti) — that would clobber a
+      // reminted live grant sharing the same idempotency key (Bugbot).
       await markGrantSpent(kv, { ...grant, token: "" });
-      // Ensure idem still points at this jti after compact.
-      await kv.put(grantIdemStorageKey(grant), grant.jti);
       purged += 1;
     }
   }

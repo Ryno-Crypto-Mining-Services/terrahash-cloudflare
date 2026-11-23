@@ -183,6 +183,78 @@ describe("AppSec PR #53 Lead 1 — no bearer JWT in durable ledger", () => {
     expect(redactToken(original).startsWith("[REDACTED")).toBe(true);
   });
 
+  it("purge does not clobber idem after revoke+remint", async () => {
+    const { kv, map } = createInspectableMemorySessionLedgerKv();
+    const idemKey = buildSessionIdempotencyKey(
+      "idem-remint",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    const idemStorage = `idem:${idemKey}`;
+    const now = Date.now();
+
+    await executeSessionLedgerOp(kv, {
+      op: "put",
+      input: {
+        jti: "jti-old",
+        token: FAKE_BEARER,
+        settleRef: "tx:old",
+        payer: "eip155:84532:0xabc",
+        slug: "dummy-fixture",
+        kind: "mcp",
+        price: "$0.01",
+        idempotencyKey: "idem-remint",
+        expiresAtMs: now + 60_000,
+        callCap: 1,
+        rateLimit: 10,
+        grantId: "g-old",
+      },
+      nowMs: now,
+    });
+    await executeSessionLedgerOp(kv, { op: "revoke", jti: "jti-old" });
+    await executeSessionLedgerOp(kv, {
+      op: "put",
+      input: {
+        jti: "jti-new",
+        token: FAKE_BEARER,
+        settleRef: "tx:new",
+        payer: "eip155:84532:0xabc",
+        slug: "dummy-fixture",
+        kind: "mcp",
+        price: "$0.01",
+        idempotencyKey: "idem-remint",
+        expiresAtMs: now + 120_000,
+        callCap: 5,
+        rateLimit: 10,
+        grantId: "g-new",
+      },
+      nowMs: now,
+    });
+    expect(map.get(idemStorage)).toBe("jti-new");
+
+    // Expire the revoked old row and run alarm compact.
+    const oldRaw = map.get("grant:jti-old");
+    expect(oldRaw).toBeTruthy();
+    const oldParsed = JSON.parse(String(oldRaw)) as Record<string, unknown>;
+    oldParsed.expiresAtMs = now - 1;
+    map.set("grant:jti-old", JSON.stringify(oldParsed));
+
+    await purgeExpiredGrantEntries(kv, [...map.entries()], now + 1);
+    expect(map.get(idemStorage)).toBe("jti-new");
+    const byIdem = await executeSessionLedgerOp(kv, {
+      op: "getByIdempotency",
+      idempotencyKey: "idem-remint",
+      payer: "eip155:84532:0xabc",
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+      nowMs: now + 1,
+    });
+    expect((byIdem as { jti: string }).jti).toBe("jti-new");
+  });
+
   it("purgeExpiredGrantEntries compacts spent grants but keeps idem", async () => {
     const { kv, map } = createInspectableMemorySessionLedgerKv();
     const expiresAtMs = Date.now() - 1_000;
