@@ -176,9 +176,7 @@ export type VerifySignedPaymentOptions = {
  * Production registry consumers should back this with durable storage
  * (KV / DO / shared cache) keyed by jti with TTL ≥ session_exp.
  */
-export function createJtiReplayGuard(options?: {
-  maxEntries?: number;
-}): {
+export function createJtiReplayGuard(options?: { maxEntries?: number }): {
   accept(jti: string): boolean;
   size(): number;
 } {
