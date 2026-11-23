@@ -360,6 +360,169 @@ if (
   );
 }
 
+// --- Registry session MVP: price table + registry mirror + scopes.yml ---
+const paidRoutesPath = new URL(
+  "../apps/x402-gateway/config/paid-routes.json",
+  import.meta.url,
+);
+const mirrorPath = new URL(
+  "../apps/x402-gateway/fixtures/registry/registration-mirror.json",
+  import.meta.url,
+);
+const scopesPath = new URL(
+  "../apps/x402-gateway/config/scopes.yml",
+  import.meta.url,
+);
+
+const paidRoutes = JSON.parse(await readFile(paidRoutesPath, "utf8"));
+if (!Array.isArray(paidRoutes) || paidRoutes.length === 0) {
+  throw new Error("paid-routes.json must be a non-empty array.");
+}
+
+const requiredRowFields = [
+  "slug",
+  "kind",
+  "price",
+  "network",
+  "enabled",
+  "gatewayPath",
+  "sessionWindowSeconds",
+  "sessionCallCap",
+  "sessionRateLimit",
+  "requiredScope",
+];
+
+for (const [index, row] of paidRoutes.entries()) {
+  for (const field of requiredRowFields) {
+    if (row[field] === undefined || row[field] === null || row[field] === "") {
+      throw new Error(`paid-routes[${index}] missing required field ${field}`);
+    }
+  }
+  if (row.kind !== "mcp" && row.kind !== "agent") {
+    throw new Error(`paid-routes[${index}].kind must be mcp|agent`);
+  }
+  if (typeof row.enabled !== "boolean") {
+    throw new Error(`paid-routes[${index}].enabled must be boolean`);
+  }
+  if (row.enabled === true && config.env?.production) {
+    // Production fail-closed: enabled rows require explicit founder opt-in var.
+    if (config.env.production.vars?.X402_PAID_ROUTES_OPT_IN !== "true") {
+      throw new Error(
+        `paid-routes[${index}] enabled=true forbidden in production without X402_PAID_ROUTES_OPT_IN=true`,
+      );
+    }
+  }
+  if (
+    typeof row.requiredScope !== "string" ||
+    !row.requiredScope.startsWith("mcp-servers-restricted/") ||
+    row.requiredScope.includes("unrestricted")
+  ) {
+    throw new Error(
+      `paid-routes[${index}].requiredScope must be path-scoped mcp-servers-restricted/*`,
+    );
+  }
+  if (
+    row.network === "eip155:8453" &&
+    config.vars?.X402_MAINNET_OPT_IN !== "true"
+  ) {
+    // Mainnet price rows require the same mainnet opt-in as CDP.
+    if (row.enabled) {
+      throw new Error(
+        `paid-routes[${index}] mainnet enabled row requires X402_MAINNET_OPT_IN=true`,
+      );
+    }
+  }
+  for (const n of [
+    "sessionWindowSeconds",
+    "sessionCallCap",
+    "sessionRateLimit",
+  ]) {
+    if (!Number.isInteger(row[n]) || row[n] <= 0) {
+      throw new Error(`paid-routes[${index}].${n} must be a positive integer`);
+    }
+  }
+}
+
+const mirror = JSON.parse(await readFile(mirrorPath, "utf8"));
+if (!Array.isArray(mirror.entries)) {
+  throw new Error("registration-mirror.json must have entries[]");
+}
+for (const entry of mirror.entries) {
+  const row = paidRoutes.find(
+    (r) => r.slug === entry.slug && r.kind === entry.kind,
+  );
+  if (!row) {
+    throw new Error(
+      `registry mirror slug ${entry.kind}/${entry.slug} missing from paid-routes.json`,
+    );
+  }
+  if (entry.gatewayPath && entry.gatewayPath !== row.gatewayPath) {
+    throw new Error(
+      `gatewayPath mismatch for ${entry.slug}: paid-routes=${row.gatewayPath} mirror=${entry.gatewayPath}`,
+    );
+  }
+  if (entry.price && entry.price !== row.price) {
+    throw new Error(
+      `price mismatch for ${entry.slug}: paid-routes=${row.price} mirror=${entry.price}`,
+    );
+  }
+}
+
+const scopesYml = await readFile(scopesPath, "utf8");
+if (
+  !scopesYml.includes("x402-worker-mcp") ||
+  !scopesYml.includes("x402-worker-agent")
+) {
+  throw new Error(
+    "scopes.yml must declare x402-worker-mcp and x402-worker-agent",
+  );
+}
+const scopeLines = [...scopesYml.matchAll(/^\s+-\s+(mcp-[^\s]+)\s*$/gm)].map(
+  (m) => m[1],
+);
+for (const scope of scopeLines) {
+  if (
+    scope.includes("unrestricted") ||
+    scope.includes("admin") ||
+    scope.includes("registration") ||
+    !scope.startsWith("mcp-servers-restricted/")
+  ) {
+    throw new Error(
+      `scopes.yml grants forbidden or non-restricted scope: ${scope}`,
+    );
+  }
+}
+if (/mcp-registry-admin/.test(scopesYml)) {
+  throw new Error("scopes.yml must not mention mcp-registry-admin grants");
+}
+for (const row of paidRoutes) {
+  if (row.kind === "mcp" && !scopesYml.includes(row.requiredScope)) {
+    throw new Error(
+      `scopes.yml missing mcp scope ${row.requiredScope} (run scripts/generate-x402-scopes.mjs)`,
+    );
+  }
+}
+
+if (config.vars?.REGISTRY_GATEWAY_BASE_URL !== undefined) {
+  throw new Error(
+    "REGISTRY_GATEWAY_BASE_URL must not be committed in default Wrangler vars (binding/secret/runtime only).",
+  );
+}
+
+if (!sources.has("session-handler.ts") || !sources.has("paid-routes.ts")) {
+  throw new Error(
+    "x402 session MVP modules (session-handler, paid-routes) are required.",
+  );
+}
+if (
+  !entry.includes("REGISTRY_GATEWAY_BASE_URL") &&
+  !entry.includes("registryGatewayBaseUrl")
+) {
+  throw new Error(
+    "x402 entry must wire allowlisted registry gateway base URL.",
+  );
+}
+
 console.log(
-  "x402 gateway Worker configuration and Path B default-off invariants are valid.",
+  "x402 gateway Worker configuration, Path B default-off, and registry session MVP invariants are valid.",
 );

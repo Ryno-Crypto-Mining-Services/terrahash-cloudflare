@@ -1,0 +1,143 @@
+/**
+ * Allowlisted mcp-gateway-registry upstream client.
+ *
+ * Host comes only from REGISTRY_GATEWAY_BASE_URL (binding). Caller-supplied
+ * hosts/redirects are rejected. Uses injected fetchImpl so CI
+ * forbid-outbound-fetch can keep scanning top-level sources without banning
+ * this controlled module (same pattern as public-chain.ts).
+ */
+
+import {
+  REQUEST_ID_HEADER,
+  SIGNED_PAYMENT_HEADER,
+  buildSignedPaymentHeader,
+  stripCallerIdentityHeaders,
+} from "./headers";
+import type { UpstreamForwardContext, UpstreamForwarder } from "./types";
+
+export type RegistryGatewayConfig = {
+  /** Absolute https base URL (or http loopback for tests). */
+  baseUrl: string;
+  /** Audience claim for signed payment header. */
+  paymentAud: string;
+  /** Optional HMAC key binding value (name: X402_PAYMENT_CONTEXT_SIGNING_KEY). */
+  signingKey?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+};
+
+const DEFAULT_TIMEOUT_MS = 15_000;
+
+export function isAllowedRegistryBaseUrl(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    if (url.username || url.password) {
+      return false;
+    }
+    if (url.search !== "" || url.hash !== "") {
+      return false;
+    }
+    if (url.protocol === "https:") {
+      return url.port === "" || url.port === "443";
+    }
+    // Loopback http for local/mocked tests only.
+    if (url.protocol === "http:") {
+      const host = url.hostname.toLowerCase();
+      return (
+        host === "127.0.0.1" ||
+        host === "localhost" ||
+        host === "::1" ||
+        host.endsWith(".localhost")
+      );
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function joinGatewayUrl(baseUrl: string, gatewayPath: string): URL {
+  const base = new URL(baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
+  const path = gatewayPath.startsWith("/") ? gatewayPath.slice(1) : gatewayPath;
+  return new URL(path, base);
+}
+
+export class RegistryGatewayForwarder implements UpstreamForwarder {
+  private readonly config: Required<
+    Pick<RegistryGatewayConfig, "baseUrl" | "paymentAud" | "timeoutMs">
+  > &
+    Pick<RegistryGatewayConfig, "signingKey" | "fetchImpl">;
+
+  constructor(config: RegistryGatewayConfig) {
+    if (!isAllowedRegistryBaseUrl(config.baseUrl)) {
+      throw new Error("REGISTRY_GATEWAY_BASE_URL is not allowlisted");
+    }
+    this.config = {
+      baseUrl: config.baseUrl.replace(/\/$/, ""),
+      paymentAud: config.paymentAud,
+      signingKey: config.signingKey,
+      fetchImpl: config.fetchImpl,
+      timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    };
+  }
+
+  async forward(
+    ctx: UpstreamForwardContext,
+    request: Request,
+  ): Promise<Response> {
+    const target = joinGatewayUrl(this.config.baseUrl, ctx.gatewayPath);
+    // Defend against open redirects: final hostname must match configured base.
+    const baseHost = new URL(this.config.baseUrl).hostname.toLowerCase();
+    if (target.hostname.toLowerCase() !== baseHost) {
+      return new Response("Bad Gateway", { status: 502 });
+    }
+
+    const headers = stripCallerIdentityHeaders(request.headers);
+    headers.set("Authorization", `Bearer ${ctx.idpAccessToken}`);
+    headers.set(REQUEST_ID_HEADER, ctx.requestId);
+    headers.delete("host");
+
+    if (ctx.payment) {
+      const signed = await buildSignedPaymentHeader({
+        slug: ctx.slug,
+        payer: ctx.payment.payer,
+        settleRef: ctx.payment.settleRef,
+        sessionExp: ctx.payment.sessionExp,
+        aud: this.config.paymentAud,
+        signingKey: this.config.signingKey,
+      });
+      headers.set(SIGNED_PAYMENT_HEADER, signed);
+    }
+
+    const init: RequestInit = {
+      method: request.method,
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(this.config.timeoutMs),
+    };
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      init.body = request.body;
+      // @ts-expect-error duplex required for streaming body in some runtimes
+      init.duplex = "half";
+    }
+
+    const fetchImpl = this.config.fetchImpl ?? fetch;
+    try {
+      return await fetchImpl(target.toString(), init);
+    } catch {
+      return new Response(
+        JSON.stringify({
+          error: "upstream_unavailable",
+          message: "Registry gateway request failed.",
+        }),
+        {
+          status: 502,
+          headers: {
+            "content-type": "application/json",
+            [REQUEST_ID_HEADER]: ctx.requestId,
+          },
+        },
+      );
+    }
+  }
+}

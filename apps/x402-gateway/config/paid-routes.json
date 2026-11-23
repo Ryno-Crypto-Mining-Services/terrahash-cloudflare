@@ -1,0 +1,38 @@
+[
+  {
+    "slug": "btc-insights",
+    "kind": "mcp",
+    "price": "$0.01",
+    "network": "eip155:84532",
+    "enabled": false,
+    "gatewayPath": "/registry/btc-insights/",
+    "sessionWindowSeconds": 3600,
+    "sessionCallCap": 100,
+    "sessionRateLimit": 10,
+    "requiredScope": "mcp-servers-restricted/btc-insights"
+  },
+  {
+    "slug": "profitability-advisor",
+    "kind": "mcp",
+    "price": "$0.01",
+    "network": "eip155:84532",
+    "enabled": false,
+    "gatewayPath": "/profitability-advisor",
+    "sessionWindowSeconds": 3600,
+    "sessionCallCap": 50,
+    "sessionRateLimit": 5,
+    "requiredScope": "mcp-servers-restricted/profitability-advisor"
+  },
+  {
+    "slug": "dummy-fixture",
+    "kind": "mcp",
+    "price": "$0.01",
+    "network": "eip155:84532",
+    "enabled": false,
+    "gatewayPath": "/dummy-fixture",
+    "sessionWindowSeconds": 600,
+    "sessionCallCap": 5,
+    "sessionRateLimit": 2,
+    "requiredScope": "mcp-servers-restricted/dummy-fixture"
+  }
+]

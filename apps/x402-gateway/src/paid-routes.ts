@@ -1,0 +1,213 @@
+/**
+ * Price table for per-session MCP/agent sale (ADR-x402-registry-gateway-mvp).
+ *
+ * One slug = one price. Missing/invalid fields reject the row at validation.
+ * Rows default to enabled=false; production stay fail-closed until explicit opt-in.
+ */
+
+import { isAllowedNetwork, isAllowedPrice, type Caip2Network } from "./env";
+
+export type PaidRouteKind = "mcp" | "agent";
+
+export type PaidRouteRow = {
+  slug: string;
+  kind: PaidRouteKind;
+  price: string;
+  network: Caip2Network;
+  enabled: boolean;
+  gatewayPath: string;
+  sessionWindowSeconds: number;
+  sessionCallCap: number;
+  sessionRateLimit: number;
+  requiredScope: string;
+};
+
+export type PaidRouteValidation =
+  { ok: true; rows: PaidRouteRow[] } | { ok: false; errors: string[] };
+
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SCOPE_RE = /^mcp-servers-restricted\/[a-z0-9][a-z0-9\-/_]*$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function requireString(
+  row: Record<string, unknown>,
+  field: string,
+  errors: string[],
+  index: number,
+): string | null {
+  const value = row[field];
+  if (typeof value !== "string" || value.trim().length === 0) {
+    errors.push(`row[${index}].${field} must be a non-empty string`);
+    return null;
+  }
+  return value.trim();
+}
+
+function requirePositiveInt(
+  row: Record<string, unknown>,
+  field: string,
+  errors: string[],
+  index: number,
+): number | null {
+  const value = row[field];
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    !Number.isFinite(value) ||
+    value <= 0
+  ) {
+    errors.push(`row[${index}].${field} must be a positive integer`);
+    return null;
+  }
+  return value;
+}
+
+/**
+ * Validate a raw JSON price-table document.
+ * Invalid rows are rejected (not silently dropped).
+ */
+export function validatePaidRoutes(raw: unknown): PaidRouteValidation {
+  if (!Array.isArray(raw)) {
+    return { ok: false, errors: ["paid-routes root must be an array"] };
+  }
+
+  const errors: string[] = [];
+  const rows: PaidRouteRow[] = [];
+  const seen = new Set<string>();
+
+  raw.forEach((entry, index) => {
+    if (!isRecord(entry)) {
+      errors.push(`row[${index}] must be an object`);
+      return;
+    }
+
+    const slug = requireString(entry, "slug", errors, index);
+    const kindRaw = requireString(entry, "kind", errors, index);
+    const price = requireString(entry, "price", errors, index);
+    const networkRaw = requireString(entry, "network", errors, index);
+    const gatewayPath = requireString(entry, "gatewayPath", errors, index);
+    const requiredScope = requireString(entry, "requiredScope", errors, index);
+    const sessionWindowSeconds = requirePositiveInt(
+      entry,
+      "sessionWindowSeconds",
+      errors,
+      index,
+    );
+    const sessionCallCap = requirePositiveInt(
+      entry,
+      "sessionCallCap",
+      errors,
+      index,
+    );
+    const sessionRateLimit = requirePositiveInt(
+      entry,
+      "sessionRateLimit",
+      errors,
+      index,
+    );
+
+    let enabled = false;
+    if (entry.enabled === undefined) {
+      enabled = false;
+    } else if (typeof entry.enabled === "boolean") {
+      enabled = entry.enabled;
+    } else {
+      errors.push(`row[${index}].enabled must be a boolean when present`);
+      return;
+    }
+
+    if (
+      !slug ||
+      !kindRaw ||
+      !price ||
+      !networkRaw ||
+      !gatewayPath ||
+      !requiredScope
+    ) {
+      return;
+    }
+    if (
+      sessionWindowSeconds === null ||
+      sessionCallCap === null ||
+      sessionRateLimit === null
+    ) {
+      return;
+    }
+
+    if (!SLUG_RE.test(slug)) {
+      errors.push(`row[${index}].slug must be kebab-case alphanumeric`);
+      return;
+    }
+    if (kindRaw !== "mcp" && kindRaw !== "agent") {
+      errors.push(`row[${index}].kind must be mcp|agent`);
+      return;
+    }
+    if (!isAllowedPrice(price)) {
+      errors.push(`row[${index}].price is out of allowed USD bounds`);
+      return;
+    }
+    if (!isAllowedNetwork(networkRaw)) {
+      errors.push(`row[${index}].network must be eip155:8453 or eip155:84532`);
+      return;
+    }
+    if (!gatewayPath.startsWith("/")) {
+      errors.push(`row[${index}].gatewayPath must start with /`);
+      return;
+    }
+    if (
+      !SCOPE_RE.test(requiredScope) ||
+      requiredScope.includes("unrestricted")
+    ) {
+      errors.push(
+        `row[${index}].requiredScope must be path-scoped mcp-servers-restricted/*`,
+      );
+      return;
+    }
+
+    const key = `${kindRaw}:${slug}`;
+    if (seen.has(key)) {
+      errors.push(`duplicate row for ${key}`);
+      return;
+    }
+    seen.add(key);
+
+    rows.push({
+      slug,
+      kind: kindRaw,
+      price,
+      network: networkRaw,
+      enabled,
+      gatewayPath,
+      sessionWindowSeconds,
+      sessionCallCap,
+      sessionRateLimit,
+      requiredScope,
+    });
+  });
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+  return { ok: true, rows };
+}
+
+export function findPaidRoute(
+  rows: readonly PaidRouteRow[],
+  kind: string,
+  slug: string,
+): PaidRouteRow | null {
+  const normalizedKind = kind.trim().toLowerCase();
+  const normalizedSlug = slug.trim().toLowerCase();
+  return (
+    rows.find(
+      (row) => row.kind === normalizedKind && row.slug === normalizedSlug,
+    ) ?? null
+  );
+}
+
+export function paidRoutePath(kind: PaidRouteKind, slug: string): string {
+  return `/v1/paid/${kind}/${slug}`;
+}

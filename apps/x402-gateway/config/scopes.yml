@@ -1,0 +1,26 @@
+# Generated from apps/x402-gateway/fixtures/registry/registration-mirror.json
+# via scripts/generate-x402-scopes.mjs — do not hand-edit path scopes.
+# Layer A Keycloak clients: x402-worker-mcp / x402-worker-agent
+# Restricted path scopes only — never unrestricted/admin/registration.
+#
+# Service-account group → registry mapping: UNVERIFIED offline (see
+# src/idp/keycloak.ts KEYCLOAK_SERVICE_ACCOUNT_GROUP_MAPPING_NOTE).
+
+version: 1
+clients:
+  x402-worker-mcp:
+    grant_type: client_credentials
+    preferred_auth: private_key_jwt
+    fallback_auth: client_secret
+    scopes:
+      - mcp-servers-restricted/btc-insights
+      - mcp-servers-restricted/dummy-fixture
+      - mcp-servers-restricted/profitability-advisor
+  x402-worker-agent:
+    grant_type: client_credentials
+    preferred_auth: private_key_jwt
+    fallback_auth: client_secret
+    scopes: []
+notes:
+  - Path scopes derived from registry fixture gatewayPath/slug.
+  - Live Keycloak client create/apply is Elvis-only (not performed by this repo).

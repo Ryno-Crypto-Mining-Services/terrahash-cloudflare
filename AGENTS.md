@@ -30,12 +30,15 @@ contracts.
   account. Do not deploy, provision, or change account/repository settings.
 - Workers are default-deny outside documented routes. `edge-gateway` may use the
   optional Autopilot origin allowlist (`docs/origin-proxy.md`) and S6
-  allowlisted paid-path mode (`docs/monetization-gateway.md`). `x402-gateway` is
-  a health stub only (`docs/x402-gateway.md`) — no origin proxy. Do not widen
-  proxy paths, add permissive CORS, authentication bypass, client-trusted
-  tenant assertions, or open URL forwarding without approved contracts and
-  security review. Do not build a homemade facilitator: CDP Path B (when armed)
-  calls Coinbase’s hosted facilitator; MG Path A remains the future zone settle.
+  allowlisted paid-path mode (`docs/monetization-gateway.md`). `x402-gateway`
+  may forward paid per-session MCP/agent traffic only to allowlisted
+  `REGISTRY_GATEWAY_BASE_URL` after CDP + session checks
+  (`docs/adr/ADR-x402-registry-gateway-mvp.md`, `docs/x402-gateway.md`);
+  `ORIGIN_BASE_URL` remains forbidden on x402. Do not widen proxy paths, add
+  permissive CORS, authentication bypass, client-trusted tenant assertions, or
+  open URL forwarding without approved contracts and security review. Do not
+  build a homemade facilitator: CDP Path B (when armed) calls Coinbase’s hosted
+  facilitator; MG Path A remains the future zone settle.
   - Never enable miner/pool/power changes, trading, transfers, signing, treasury,
     payments, or arbitrary shell access.
 - Do not log request bodies, cookies, credentials, tokens, customer data, or

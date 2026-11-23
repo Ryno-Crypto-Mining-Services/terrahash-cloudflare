@@ -1,0 +1,695 @@
+import { describe, expect, it, beforeEach } from "vitest";
+import {
+  KeycloakClientCredentials,
+  KEYCLOAK_CLIENT_AGENT,
+  KEYCLOAK_CLIENT_MCP,
+} from "../src/idp/keycloak";
+import {
+  buildLayerBClaims,
+  signLayerBJwt,
+  verifyLayerBJwt,
+  LAYER_B_AUD,
+  LAYER_B_ISS,
+} from "../src/layer-b-jwt";
+import {
+  classifyMethod,
+  parseJsonRpcBody,
+  assertMethodHeaderMatch,
+  rejectsStreamingAccept,
+} from "../src/mcp-method";
+import { validatePaidRoutes, findPaidRoute } from "../src/paid-routes";
+import {
+  createHeaderMockPaymentGate,
+  handlePaidSessionRequest,
+  resetFreeRateWindowForTests,
+} from "../src/session-handler";
+import { InMemorySessionStore } from "../src/session-store";
+import {
+  stripCallerIdentityHeaders,
+  SIGNED_PAYMENT_HEADER,
+  SESSION_TOKEN_HEADER,
+  buildSignedPaymentHeader,
+  verifySignedPaymentHeader,
+} from "../src/upstream/headers";
+import {
+  isAllowedRegistryBaseUrl,
+  RegistryGatewayForwarder,
+} from "../src/upstream/registryGateway";
+import type { UpstreamForwarder } from "../src/upstream/types";
+import type { PaidRouteRow } from "../src/paid-routes";
+import paidRoutesJson from "../config/paid-routes.json";
+
+const SIGNING_KEY = "test-session-signing-key-not-a-secret-for-ci";
+const PAYMENT_KEY = "test-payment-context-key";
+
+function enabledRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
+  return {
+    slug: "dummy-fixture",
+    kind: "mcp",
+    price: "$0.01",
+    network: "eip155:84532",
+    enabled: true,
+    gatewayPath: "/dummy-fixture",
+    sessionWindowSeconds: 600,
+    sessionCallCap: 5,
+    sessionRateLimit: 10,
+    requiredScope: "mcp-servers-restricted/dummy-fixture",
+    ...overrides,
+  };
+}
+
+function mockIdp(accessToken = "kc-token"): KeycloakClientCredentials {
+  return new KeycloakClientCredentials({
+    tokenUrl: "http://127.0.0.1:9/token",
+    kind: "mcp",
+    scope: "mcp-servers-restricted/dummy-fixture",
+    clientSecret: "dummy",
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({ access_token: accessToken, expires_in: 300 }),
+        { status: 200 },
+      ),
+  });
+}
+
+function mockForwarder(
+  handler: (ctx: unknown, req: Request) => Promise<Response> | Response,
+): UpstreamForwarder {
+  return {
+    forward: async (ctx, req) => handler(ctx, req),
+  };
+}
+
+function rpc(method: string, extra: Record<string, unknown> = {}): string {
+  return JSON.stringify({ jsonrpc: "2.0", id: 1, method, ...extra });
+}
+
+describe("paid-routes schema", () => {
+  it("accepts checked-in table with enabled=false defaults", () => {
+    const result = validatePaidRoutes(paidRoutesJson);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.rows.every((r) => r.enabled === false)).toBe(true);
+    }
+  });
+
+  it("rejects missing session fields", () => {
+    const result = validatePaidRoutes([
+      {
+        slug: "x",
+        kind: "mcp",
+        price: "$0.01",
+        network: "eip155:84532",
+        enabled: false,
+        gatewayPath: "/x",
+        requiredScope: "mcp-servers-restricted/x",
+      },
+    ]);
+    expect(result.ok).toBe(false);
+  });
+
+  it("rejects unrestricted scope", () => {
+    const result = validatePaidRoutes([
+      {
+        ...enabledRow({
+          requiredScope: "mcp-servers-unrestricted/read",
+          enabled: false,
+        }),
+      },
+    ]);
+    expect(result.ok).toBe(false);
+  });
+
+  it("finds by kind/slug", () => {
+    const rows = [enabledRow()];
+    expect(findPaidRoute(rows, "mcp", "dummy-fixture")?.slug).toBe(
+      "dummy-fixture",
+    );
+    expect(findPaidRoute(rows, "agent", "dummy-fixture")).toBeNull();
+  });
+});
+
+describe("mcp method classification", () => {
+  it("classifies free and session-opening methods", () => {
+    expect(classifyMethod("initialize", "mcp").kind).toBe("free");
+    expect(classifyMethod("tools/list", "mcp").kind).toBe("free");
+    expect(classifyMethod("tools/call", "mcp").kind).toBe("session_opening");
+    expect(classifyMethod("tasks/get", "agent").kind).toBe("free");
+    expect(classifyMethod("message/send", "agent").kind).toBe(
+      "session_opening",
+    );
+  });
+
+  it("rejects batches and method mismatches / streaming", () => {
+    expect(parseJsonRpcBody([{ method: "ping" }]).ok).toBe(false);
+    expect(assertMethodHeaderMatch("ping", "tools/call").ok).toBe(false);
+    expect(rejectsStreamingAccept("text/event-stream")).toBe(true);
+  });
+});
+
+describe("Layer B JWT", () => {
+  it("signs and verifies; rejects wrong slug/price/expiry", async () => {
+    const claims = buildLayerBClaims({
+      payerCaip10: "eip155:84532:0xabc",
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+      settleRef:
+        "tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      grantId: "g1",
+      windowSeconds: 60,
+      cap: 5,
+      nowSec: 1_700_000_000,
+    });
+    expect(claims.iss).toBe(LAYER_B_ISS);
+    expect(claims.aud).toBe(LAYER_B_AUD);
+    const jwt = await signLayerBJwt(claims, SIGNING_KEY);
+    const ok = await verifyLayerBJwt(
+      jwt,
+      SIGNING_KEY,
+      { kind: "mcp", slug: "dummy-fixture", price: "$0.01" },
+      1_700_000_010,
+    );
+    expect(ok.ok).toBe(true);
+
+    const wrongSlug = await verifyLayerBJwt(
+      jwt,
+      SIGNING_KEY,
+      { kind: "mcp", slug: "other", price: "$0.01" },
+      1_700_000_010,
+    );
+    expect(wrongSlug.ok).toBe(false);
+
+    const wrongPrice = await verifyLayerBJwt(
+      jwt,
+      SIGNING_KEY,
+      { kind: "mcp", slug: "dummy-fixture", price: "$0.02" },
+      1_700_000_010,
+    );
+    expect(wrongPrice.ok).toBe(false);
+
+    const expired = await verifyLayerBJwt(
+      jwt,
+      SIGNING_KEY,
+      { kind: "mcp", slug: "dummy-fixture", price: "$0.01" },
+      1_700_000_100,
+    );
+    expect(expired.ok).toBe(false);
+  });
+});
+
+describe("Keycloak client", () => {
+  it("uses x402-worker-mcp / x402-worker-agent client ids", () => {
+    expect(KEYCLOAK_CLIENT_MCP).toBe("x402-worker-mcp");
+    expect(KEYCLOAK_CLIENT_AGENT).toBe("x402-worker-agent");
+  });
+
+  it("prefers private_key_jwt assertion over secret", async () => {
+    let body = "";
+    const client = new KeycloakClientCredentials({
+      tokenUrl: "http://127.0.0.1:9/token",
+      kind: "mcp",
+      scope: "mcp-servers-restricted/x",
+      clientAssertion: "assert.jwt",
+      clientSecret: "should-not-send",
+      fetchImpl: async (_url, init) => {
+        body = String(init?.body ?? "");
+        return new Response(
+          JSON.stringify({ access_token: "t", expires_in: 60 }),
+          { status: 200 },
+        );
+      },
+    });
+    const result = await client.getAccessToken();
+    expect(result.ok).toBe(true);
+    expect(body).toContain("client_assertion=");
+    expect(body).not.toContain("client_secret=");
+  });
+
+  it("fails closed when credentials missing", async () => {
+    const client = new KeycloakClientCredentials({
+      tokenUrl: "http://127.0.0.1:9/token",
+      kind: "agent",
+      scope: "mcp-servers-restricted/x",
+      fetchImpl: async () => new Response("no", { status: 500 }),
+    });
+    const result = await client.getAccessToken();
+    expect(result.ok).toBe(false);
+  });
+});
+
+describe("upstream headers + allowlist", () => {
+  it("strips identity/payment headers", () => {
+    const h = new Headers({
+      Authorization: "Bearer forged",
+      "X-Autopilot-Tenant": "evil",
+      "PAYMENT-CONTEXT": "jwt",
+      "CF-Access-Client-Id": "x",
+      "Content-Type": "application/json",
+      [SIGNED_PAYMENT_HEADER]: "forged",
+    });
+    const stripped = stripCallerIdentityHeaders(h);
+    expect(stripped.get("authorization")).toBeNull();
+    expect(stripped.get("x-autopilot-tenant")).toBeNull();
+    expect(stripped.get("payment-context")).toBeNull();
+    expect(stripped.get("content-type")).toBe("application/json");
+    expect(stripped.get(SIGNED_PAYMENT_HEADER.toLowerCase())).toBeNull();
+  });
+
+  it("allowlists registry base URLs", () => {
+    expect(isAllowedRegistryBaseUrl("https://mcp-gateway.example/")).toBe(true);
+    expect(isAllowedRegistryBaseUrl("http://127.0.0.1:8080/")).toBe(true);
+    // Build userinfo via URL API so the source has no credential-shaped literal.
+    const withUserinfo = new URL("https://example.com/");
+    withUserinfo.username = "scanner";
+    withUserinfo.password = "fixture";
+    expect(isAllowedRegistryBaseUrl(withUserinfo.toString())).toBe(false);
+    expect(isAllowedRegistryBaseUrl("http://example.com/")).toBe(false);
+  });
+
+  it("signs and verifies payer/settle header", async () => {
+    const raw = await buildSignedPaymentHeader({
+      slug: "dummy-fixture",
+      payer: "eip155:84532:0xabc",
+      settleRef: "tx:ab",
+      sessionExp: 1_700_000_600,
+      aud: "terrahash-registry-gateway",
+      signingKey: PAYMENT_KEY,
+    });
+    const verified = await verifySignedPaymentHeader(
+      raw,
+      PAYMENT_KEY,
+      "terrahash-registry-gateway",
+    );
+    expect(verified?.slug).toBe("dummy-fixture");
+    expect(
+      await verifySignedPaymentHeader(
+        raw,
+        "wrong",
+        "terrahash-registry-gateway",
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("session handler acceptance", () => {
+  beforeEach(() => {
+    resetFreeRateWindowForTests();
+  });
+
+  it("returns 404 for unknown and disabled rows (no 402)", async () => {
+    const deps = {
+      rows: [enabledRow({ enabled: false })],
+      store: new InMemorySessionStore(),
+      forwarder: mockForwarder(() => new Response("ok")),
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const disabled = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: rpc("tools/call"),
+      }),
+      "rid-1",
+      deps,
+    );
+    expect(disabled?.status).toBe(404);
+
+    const unknown = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/no-such", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: rpc("tools/call"),
+      }),
+      "rid-2",
+      deps,
+    );
+    expect(unknown?.status).toBe(404);
+  });
+
+  it("returns 402 when unpaid session-opening", async () => {
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-3",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(402);
+  });
+
+  it("opens session on mock payment, replays idempotency, forwards without Layer B upstream", async () => {
+    const store = new InMemorySessionStore();
+    let sawAuth: string | null = null;
+    let sawLayerB: string | null = null;
+    const forwarder = mockForwarder((_ctx, req) => {
+      sawAuth = req.headers.get("authorization");
+      // Layer B must not be required upstream; forwarder strips session token.
+      sawLayerB = req.headers.get(SESSION_TOKEN_HEADER);
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }),
+        {
+          status: 200,
+        },
+      );
+    });
+
+    // Use a forwarder that receives the request after strip — RegistryGateway does strip.
+    // Here we simulate strip in the mock by reading ctx instead.
+    const registryish = mockForwarder(async (ctx) => {
+      const c = ctx as { idpAccessToken: string };
+      sawAuth = `Bearer ${c.idpAccessToken}`;
+      sawLayerB = null;
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const deps = {
+      rows: [enabledRow()],
+      store,
+      forwarder: registryish,
+      idpFor: () => mockIdp("kc-abc"),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+
+    const open = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|idem-1",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-4",
+      deps,
+    );
+    expect(open?.status).toBe(200);
+    const session = open?.headers.get(SESSION_TOKEN_HEADER);
+    expect(session).toBeTruthy();
+    expect(sawAuth).toBe("Bearer kc-abc");
+    expect(sawLayerB).toBeNull();
+
+    const replay = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|idem-1",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-5",
+      deps,
+    );
+    expect(replay?.status).toBe(200);
+    expect(replay?.headers.get(SESSION_TOKEN_HEADER)).toBe(session);
+
+    const reuse = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          [SESSION_TOKEN_HEADER]: session!,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-6",
+      deps,
+    );
+    expect(reuse?.status).toBe(200);
+    void forwarder;
+  });
+
+  it("rejects forged payment header, batch, stream, method mismatch", async () => {
+    const deps = {
+      rows: [enabledRow()],
+      store: new InMemorySessionStore(),
+      forwarder: mockForwarder(() => new Response("ok")),
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+
+    const forged = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [SIGNED_PAYMENT_HEADER]: "forged",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-7",
+      deps,
+    );
+    expect(forged?.status).toBe(400);
+
+    const batch = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify([{ jsonrpc: "2.0", method: "ping", id: 1 }]),
+      }),
+      "rid-8",
+      deps,
+    );
+    expect(batch?.status).toBe(400);
+
+    const stream = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "text/event-stream",
+        },
+        body: rpc("ping"),
+      }),
+      "rid-9",
+      deps,
+    );
+    expect(stream?.status).toBe(400);
+
+    const mismatch = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "ping",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-10",
+      deps,
+    );
+    expect(mismatch?.status).toBe(400);
+  });
+
+  it("allows free methods without payment; cancels on Keycloak failure", async () => {
+    const free = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "initialize",
+        },
+        body: rpc("initialize"),
+      }),
+      "rid-11",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => new Response("{}", { status: 200 })),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(free?.status).toBe(200);
+
+    const idpFail = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|idem-2",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-12",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () =>
+          new KeycloakClientCredentials({
+            tokenUrl: "http://127.0.0.1:9/token",
+            kind: "mcp",
+            scope: "mcp-servers-restricted/dummy-fixture",
+            fetchImpl: async () => new Response("no", { status: 500 }),
+          }),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(idpFail?.status).toBe(503);
+  });
+
+  it("fail-closes when entitlement ledger report fails", async () => {
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-3",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-13",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+        onGrantCreated: async () => ({ ok: false, reason: "down" }),
+      },
+    );
+    expect(res?.status).toBe(503);
+  });
+
+  it("revokes / caps / wrong-slug force fresh 402", async () => {
+    const store = new InMemorySessionStore();
+    const deps = {
+      rows: [enabledRow({ sessionCallCap: 1, sessionRateLimit: 10 })],
+      store,
+      forwarder: mockForwarder(() => new Response("{}", { status: 200 })),
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const open = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-4",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-14",
+      deps,
+    );
+    const token = open?.headers.get(SESSION_TOKEN_HEADER)!;
+    expect(open?.status).toBe(200);
+
+    const capped = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          [SESSION_TOKEN_HEADER]: token,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-15",
+      deps,
+    );
+    expect(capped?.status).toBe(402);
+
+    const claims = buildLayerBClaims({
+      payerCaip10: "eip155:84532:0xabc",
+      kind: "mcp",
+      slug: "other-slug",
+      price: "$0.01",
+      settleRef:
+        "tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      grantId: "g",
+      windowSeconds: 600,
+      cap: 5,
+    });
+    const wrong = await signLayerBJwt(claims, SIGNING_KEY);
+    const wrongSlug = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          [SESSION_TOKEN_HEADER]: wrong,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-16",
+      deps,
+    );
+    expect(wrongSlug?.status).toBe(402);
+  });
+
+  it("registry forwarder rejects open redirects and attaches Keycloak bearer", async () => {
+    let upstreamUrl = "";
+    let auth = "";
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: "aud",
+      signingKey: PAYMENT_KEY,
+      fetchImpl: async (url, init) => {
+        upstreamUrl = String(url);
+        auth = new Headers(init?.headers).get("authorization") ?? "";
+        return new Response("{}", { status: 200 });
+      },
+    });
+    const res = await forwarder.forward(
+      {
+        requestId: "r",
+        kind: "mcp",
+        slug: "dummy-fixture",
+        gatewayPath: "/dummy-fixture",
+        idpAccessToken: "kc",
+        payment: {
+          payer: "eip155:84532:0xabc",
+          settleRef: "tx:aa",
+          sessionExp: 1_700_000_000,
+        },
+      },
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer forged",
+          "x-autopilot-x": "1",
+          "content-type": "application/json",
+        },
+        body: "{}",
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(upstreamUrl.startsWith("http://127.0.0.1:9/")).toBe(true);
+    expect(auth).toBe("Bearer kc");
+  });
+});

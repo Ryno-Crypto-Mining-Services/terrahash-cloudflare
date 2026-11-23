@@ -47,15 +47,27 @@ describe("x402 gateway Worker (stub default)", () => {
     "/v1/invocations",
     "/v1/paid/ping",
     "/v1/paid/insights/network-overview",
+    "/v1/paid/mcp/dummy-fixture",
+    "/v1/paid/agent/dummy-fixture",
     "/.well-known/agent-card.json",
     "/unknown",
   ])("denies unconfigured path %s in stub mode", async (path) => {
     const response = await SELF.fetch(`https://worker.test${path}`, {
       method:
-        path === "/v1/invocations" || path === "/payments" ? "POST" : "GET",
+        path === "/v1/invocations" ||
+        path === "/payments" ||
+        path.startsWith("/v1/paid/mcp/") ||
+        path.startsWith("/v1/paid/agent/")
+          ? "POST"
+          : "GET",
       headers: { "Content-Type": "application/json" },
       body:
-        path === "/v1/invocations" || path === "/payments" ? "{}" : undefined,
+        path === "/v1/invocations" ||
+        path === "/payments" ||
+        path.startsWith("/v1/paid/mcp/") ||
+        path.startsWith("/v1/paid/agent/")
+          ? "{}"
+          : undefined,
     });
     expect(response.status).toBe(404);
     expect(response.headers.get("X-Request-ID")).toBeTruthy();
