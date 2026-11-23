@@ -1,0 +1,461 @@
+/**
+ * Per-session paid route handler: POST /v1/paid/:kind/:slug
+ *
+ * Enforcement order per ADR. Layer B JWT never forwarded upstream.
+ * Keycloak mint failure / upstream ≥400 / timeout → cancel settle (5xx).
+ * JSON-RPC errors as HTTP 200 inside a paid session count against cap (no refund).
+ */
+
+import { KeycloakClientCredentials } from "./idp/keycloak";
+import {
+  buildLayerBClaims,
+  signLayerBJwt,
+  verifyLayerBJwt,
+} from "./layer-b-jwt";
+import {
+  assertMethodHeaderMatch,
+  classifyMethod,
+  parseJsonRpcBody,
+  rejectsStreamingAccept,
+} from "./mcp-method";
+import {
+  findPaidRoute,
+  type PaidRouteKind,
+  type PaidRouteRow,
+} from "./paid-routes";
+import { jsonResponse, textResponse } from "./response";
+import { InMemorySessionStore, type SessionStore } from "./session-store";
+import {
+  sanitizeUpstreamResponseHeaders,
+  SESSION_TOKEN_HEADER,
+  SIGNED_PAYMENT_HEADER,
+} from "./upstream/headers";
+import type { UpstreamForwarder } from "./upstream/types";
+
+export type SessionPaymentProof = {
+  /** CAIP-10 payer (e.g. eip155:84532:0x…). */
+  payer: string;
+  settleRef: string;
+  idempotencyKey: string;
+  grantId?: string;
+};
+
+export type SessionPaymentGate = {
+  requirePayment(input: {
+    request: Request;
+    row: PaidRouteRow;
+    requestId: string;
+  }): Promise<Response | SessionPaymentProof>;
+};
+
+export type SessionHandlerDeps = {
+  rows: readonly PaidRouteRow[];
+  store: SessionStore;
+  forwarder: UpstreamForwarder;
+  /** Factory so mcp vs agent use the correct Keycloak client. */
+  idpFor: (kind: PaidRouteKind, scope: string) => KeycloakClientCredentials;
+  paymentGate: SessionPaymentGate;
+  /** Binding X402_SESSION_SIGNING_KEY — required to mint/verify Layer B. */
+  sessionSigningKey: string;
+  freeRateLimitPerMinute?: number;
+  nowMs?: () => number;
+  /** Optional Autopilot entitlement report hook after grant create. */
+  onGrantCreated?: (input: {
+    settleRef: string;
+    payer: string;
+    slug: string;
+    kind: PaidRouteKind;
+    price: string;
+    jti: string;
+  }) => Promise<{ ok: boolean; reason?: string }>;
+};
+
+const freeWindow: number[] = [];
+
+export function createDefaultSessionStore(): SessionStore {
+  return new InMemorySessionStore();
+}
+
+function parseKindSlug(
+  pathname: string,
+): { kind: PaidRouteKind; slug: string } | null {
+  const match = /^\/v1\/paid\/(mcp|agent)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/i.exec(
+    pathname,
+  );
+  if (!match) {
+    return null;
+  }
+  return {
+    kind: match[1].toLowerCase() as PaidRouteKind,
+    slug: match[2].toLowerCase(),
+  };
+}
+
+export function matchPaidSessionPath(
+  pathname: string,
+): { kind: PaidRouteKind; slug: string } | null {
+  return parseKindSlug(pathname);
+}
+
+function challenge402(row: PaidRouteRow, requestId: string): Response {
+  return jsonResponse(
+    {
+      error: "payment_required",
+      accepts: {
+        scheme: "exact",
+        network: row.network,
+        price: row.price,
+        resource: `/v1/paid/${row.kind}/${row.slug}`,
+        description: `Session access to ${row.kind}/${row.slug}`,
+      },
+      session: {
+        window_seconds: row.sessionWindowSeconds,
+        call_cap: row.sessionCallCap,
+        rate_limit: row.sessionRateLimit,
+      },
+    },
+    402,
+    requestId,
+  );
+}
+
+function allowFreeRate(limit: number, nowMs: number): boolean {
+  const start = nowMs - 60_000;
+  while (freeWindow.length > 0 && freeWindow[0]! < start) {
+    freeWindow.shift();
+  }
+  if (freeWindow.length >= limit) {
+    return false;
+  }
+  freeWindow.push(nowMs);
+  return true;
+}
+
+export function resetFreeRateWindowForTests(): void {
+  freeWindow.length = 0;
+}
+
+const REQUEST_ID_HEADER = "X-Request-ID";
+
+function withHeaders(
+  response: Response,
+  requestId: string,
+  sessionToken?: string,
+): Response {
+  const headers = sanitizeUpstreamResponseHeaders(response.headers);
+  headers.set(REQUEST_ID_HEADER, requestId);
+  if (sessionToken) {
+    headers.set(SESSION_TOKEN_HEADER, sessionToken);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+export async function handlePaidSessionRequest(
+  request: Request,
+  requestId: string,
+  deps: SessionHandlerDeps,
+): Promise<Response | null> {
+  const url = new URL(request.url);
+  const matched = parseKindSlug(url.pathname);
+  if (!matched) {
+    return null;
+  }
+
+  const row = findPaidRoute(deps.rows, matched.kind, matched.slug);
+  if (!row || !row.enabled) {
+    return textResponse("Not Found", 404, requestId);
+  }
+
+  if (request.method !== "POST") {
+    return jsonResponse({ error: "method_not_allowed" }, 405, requestId, {
+      Allow: "POST",
+    });
+  }
+
+  if (rejectsStreamingAccept(request.headers.get("accept"))) {
+    return jsonResponse({ error: "streaming_not_supported" }, 400, requestId);
+  }
+
+  if (request.headers.get(SIGNED_PAYMENT_HEADER)) {
+    return jsonResponse(
+      { error: "forged_payment_header_rejected" },
+      400,
+      requestId,
+    );
+  }
+
+  if (!deps.sessionSigningKey) {
+    return jsonResponse(
+      { error: "session_signing_unconfigured" },
+      503,
+      requestId,
+    );
+  }
+
+  let bodyJson: unknown;
+  try {
+    bodyJson = await request.clone().json();
+  } catch {
+    return jsonResponse({ error: "invalid_json" }, 400, requestId);
+  }
+
+  const parsed = parseJsonRpcBody(bodyJson);
+  if (!parsed.ok) {
+    return jsonResponse({ error: parsed.reason }, 400, requestId);
+  }
+
+  const headerMatch = assertMethodHeaderMatch(
+    request.headers.get("Mcp-Method"),
+    parsed.method,
+  );
+  if (!headerMatch.ok) {
+    return jsonResponse({ error: headerMatch.reason }, 400, requestId);
+  }
+
+  const classification = classifyMethod(parsed.method, row.kind);
+  const nowMs = (deps.nowMs ?? Date.now)();
+  const nowSec = Math.floor(nowMs / 1000);
+  const freeLimit = deps.freeRateLimitPerMinute ?? 60;
+
+  const forwardWithKeycloak = async (payment?: {
+    payer: string;
+    settleRef: string;
+    sessionExp: number;
+  }): Promise<Response> => {
+    const idp = deps.idpFor(row.kind, row.requiredScope);
+    const token = await idp.getAccessToken(row.requiredScope);
+    if (!token.ok) {
+      return jsonResponse(
+        {
+          error: "idp_unavailable",
+          message: "Keycloak service credential mint failed.",
+        },
+        503,
+        requestId,
+      );
+    }
+    return deps.forwarder.forward(
+      {
+        requestId,
+        kind: row.kind,
+        slug: row.slug,
+        gatewayPath: row.gatewayPath,
+        idpAccessToken: token.accessToken,
+        payment,
+      },
+      request,
+    );
+  };
+
+  if (classification.kind === "free") {
+    if (!allowFreeRate(freeLimit, nowMs)) {
+      return jsonResponse({ error: "rate_limited" }, 429, requestId);
+    }
+    const upstream = await forwardWithKeycloak();
+    if (upstream.status >= 400) {
+      return jsonResponse(
+        { error: "upstream_error" },
+        upstream.status >= 500 ? 502 : upstream.status,
+        requestId,
+      );
+    }
+    return withHeaders(upstream, requestId);
+  }
+
+  const existingToken = request.headers.get(SESSION_TOKEN_HEADER)?.trim() ?? "";
+  if (existingToken) {
+    const verified = await verifyLayerBJwt(
+      existingToken,
+      deps.sessionSigningKey,
+      { kind: row.kind, slug: row.slug, price: row.price },
+      nowSec,
+    );
+    if (!verified.ok) {
+      return challenge402(row, requestId);
+    }
+    const grant = await deps.store.getByJti(verified.claims.jti);
+    if (!grant || grant.revoked || grant.price !== row.price) {
+      return challenge402(row, requestId);
+    }
+    const bumped = await deps.store.increment(verified.claims.jti, nowMs);
+    if (!bumped.ok) {
+      return challenge402(row, requestId);
+    }
+    const upstream = await forwardWithKeycloak({
+      payer: verified.claims.sub,
+      settleRef: verified.claims.settle_ref,
+      sessionExp: verified.claims.exp,
+    });
+    if (upstream.status >= 400) {
+      return withHeaders(
+        jsonResponse(
+          { error: "upstream_error" },
+          upstream.status >= 500 ? 502 : upstream.status,
+          requestId,
+        ),
+        requestId,
+        existingToken,
+      );
+    }
+    return withHeaders(upstream, requestId, existingToken);
+  }
+
+  // session_continuing (tasks/get|cancel, notifications/cancelled, …)
+  // requires an existing Layer B token above — never open a new grant by
+  // paying on a continuing method (would let any payer poll/cancel shared
+  // Keycloak work).
+  if (classification.kind !== "session_opening") {
+    return challenge402(row, requestId);
+  }
+
+  // Mint Keycloak BEFORE payment/settle so IdP failure can cancel settle
+  // (handler ≥400 / 5xx before charge) when wired through CDP middleware.
+  const idpProbe = deps.idpFor(row.kind, row.requiredScope);
+  const probe = await idpProbe.getAccessToken(row.requiredScope);
+  if (!probe.ok) {
+    return jsonResponse(
+      {
+        error: "idp_unavailable",
+        message: "Keycloak service credential mint failed.",
+      },
+      503,
+      requestId,
+    );
+  }
+
+  const paymentOrChallenge = await deps.paymentGate.requirePayment({
+    request,
+    row,
+    requestId,
+  });
+  if (paymentOrChallenge instanceof Response) {
+    return paymentOrChallenge;
+  }
+
+  let grant = await deps.store.getByIdempotency(
+    paymentOrChallenge.idempotencyKey,
+    paymentOrChallenge.payer,
+    row.kind,
+    row.slug,
+  );
+  let sessionJwt: string;
+
+  if (grant && !grant.revoked) {
+    sessionJwt = grant.token;
+  } else {
+    const claims = buildLayerBClaims({
+      payerCaip10: paymentOrChallenge.payer,
+      kind: row.kind,
+      slug: row.slug,
+      price: row.price,
+      settleRef: paymentOrChallenge.settleRef,
+      grantId: paymentOrChallenge.grantId ?? paymentOrChallenge.settleRef,
+      windowSeconds: row.sessionWindowSeconds,
+      cap: row.sessionCallCap,
+      nowSec,
+    });
+    sessionJwt = await signLayerBJwt(claims, deps.sessionSigningKey);
+
+    if (deps.onGrantCreated) {
+      const reported = await deps.onGrantCreated({
+        settleRef: paymentOrChallenge.settleRef,
+        payer: paymentOrChallenge.payer,
+        slug: row.slug,
+        kind: row.kind,
+        price: row.price,
+        jti: claims.jti,
+      });
+      if (!reported.ok) {
+        return jsonResponse(
+          {
+            error: "entitlement_ledger_unavailable",
+            message: "Fail closed: entitlement ledger unreachable.",
+          },
+          503,
+          requestId,
+        );
+      }
+    }
+
+    grant = await deps.store.put({
+      jti: claims.jti,
+      token: sessionJwt,
+      settleRef: paymentOrChallenge.settleRef,
+      payer: paymentOrChallenge.payer,
+      slug: row.slug,
+      kind: row.kind,
+      price: row.price,
+      idempotencyKey: paymentOrChallenge.idempotencyKey,
+      expiresAtMs: claims.exp * 1000,
+      callCap: row.sessionCallCap,
+      rateLimit: row.sessionRateLimit,
+      grantId: claims.grant_id,
+    });
+    sessionJwt = grant.token;
+  }
+
+  const bumped = await deps.store.increment(grant.jti, nowMs);
+  if (!bumped.ok) {
+    return challenge402(row, requestId);
+  }
+
+  const upstream = await deps.forwarder.forward(
+    {
+      requestId,
+      kind: row.kind,
+      slug: row.slug,
+      gatewayPath: row.gatewayPath,
+      idpAccessToken: probe.accessToken,
+      payment: {
+        payer: grant.payer,
+        settleRef: grant.settleRef,
+        sessionExp: Math.floor(grant.expiresAtMs / 1000),
+      },
+    },
+    request,
+  );
+  if (upstream.status >= 400) {
+    // Buyer already paid and grant exists — still return the session token
+    // so the client can retry within the entitlement window.
+    return withHeaders(
+      jsonResponse({ error: "upstream_error" }, 502, requestId),
+      requestId,
+      sessionJwt,
+    );
+  }
+  return withHeaders(upstream, requestId, sessionJwt);
+}
+
+/** Test/mock payment gate: header X-Mock-Payment: payer|settleRef|idem */
+export function createHeaderMockPaymentGate(): SessionPaymentGate {
+  return {
+    async requirePayment({ request, row, requestId }) {
+      const raw = request.headers.get("X-Mock-Payment");
+      if (!raw) {
+        return challenge402(row, requestId);
+      }
+      const [payer, settleRef, idempotencyKey] = raw.split("|");
+      if (!payer || !settleRef || !idempotencyKey) {
+        return challenge402(row, requestId);
+      }
+      return {
+        payer: payer.trim(),
+        settleRef: settleRef.trim(),
+        idempotencyKey: idempotencyKey.trim(),
+      };
+    },
+  };
+}
+
+/** Stub settle mode: session-opening stays closed (404). */
+export function createStubPaymentGate(): SessionPaymentGate {
+  return {
+    async requirePayment({ requestId }) {
+      return textResponse("Not Found", 404, requestId);
+    },
+  };
+}

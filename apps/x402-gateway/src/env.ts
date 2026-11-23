@@ -85,6 +85,28 @@ export type WorkerEnv = {
   CDP_FACILITATOR_ENDPOINT?: string;
   PAY_TO_ADDRESS?: string;
   X402_PAY_TO?: string;
+  /**
+   * Allowlisted mcp-gateway-registry base URL for paid session forward.
+   * Never caller-supplied. Autopilot origin-base-url binding stays forbidden here.
+   */
+  REGISTRY_GATEWAY_BASE_URL?: string;
+  /** Keycloak token endpoint (binding; do not hardcode hostname). */
+  KEYCLOAK_TOKEN_URL?: string;
+  /** Keycloak issuer URL (binding; documentation / future validation). */
+  KEYCLOAK_ISSUER?: string;
+  /** Optional override; defaults to x402-worker-mcp / x402-worker-agent. */
+  X402_IDP_CLIENT_ID_MCP?: string;
+  X402_IDP_CLIENT_ID_AGENT?: string;
+  /** Worker secret: client_secret fallback for Keycloak clients. */
+  X402_IDP_CLIENT_SECRET?: string;
+  /** Worker secret: private_key_jwt client_assertion. */
+  X402_IDP_CLIENT_ASSERTION?: string;
+  /** Worker secret: HMAC key for Layer B session JWTs. */
+  X402_SESSION_SIGNING_KEY?: string;
+  /** Worker secret: HMAC for signed payer/settle upstream header. */
+  X402_PAYMENT_CONTEXT_SIGNING_KEY?: string;
+  /** Audience for signed payer/settle header (Phase 2 InternalPaymentContext). */
+  X402_PAYMENT_CONTEXT_AUD?: string;
 };
 
 export type CdpRuntimeConfig = {
@@ -350,4 +372,57 @@ export function resolveCdpConfig(
 
 export function pathBArmed(env: WorkerEnv): boolean {
   return settleMode(env) === "cdp" && resolveCdpConfig(env).ok;
+}
+
+export function registryGatewayBaseUrl(env: WorkerEnv): string {
+  return trim(env.REGISTRY_GATEWAY_BASE_URL);
+}
+
+export function keycloakTokenUrl(env: WorkerEnv): string {
+  return trim(env.KEYCLOAK_TOKEN_URL);
+}
+
+export function keycloakIssuer(env: WorkerEnv): string {
+  return trim(env.KEYCLOAK_ISSUER);
+}
+
+export function sessionSigningKey(env: WorkerEnv): string {
+  return trim(env.X402_SESSION_SIGNING_KEY);
+}
+
+export function paymentContextSigningKey(env: WorkerEnv): string {
+  return trim(env.X402_PAYMENT_CONTEXT_SIGNING_KEY);
+}
+
+export function paymentContextAud(env: WorkerEnv): string {
+  const aud = trim(env.X402_PAYMENT_CONTEXT_AUD);
+  return aud.length > 0 ? aud : "terrahash-registry-gateway";
+}
+
+export function idpClientSecret(env: WorkerEnv): string {
+  return trim(env.X402_IDP_CLIENT_SECRET);
+}
+
+export function idpClientAssertion(env: WorkerEnv): string {
+  return trim(env.X402_IDP_CLIENT_ASSERTION);
+}
+
+/** Optional override for x402-worker-mcp; empty → default client id. */
+export function idpClientIdMcp(env: WorkerEnv): string {
+  return trim(env.X402_IDP_CLIENT_ID_MCP);
+}
+
+/** Optional override for x402-worker-agent; empty → default client id. */
+export function idpClientIdAgent(env: WorkerEnv): string {
+  return trim(env.X402_IDP_CLIENT_ID_AGENT);
+}
+
+export function idpClientIdForKind(
+  env: WorkerEnv,
+  kind: "mcp" | "agent",
+): string {
+  if (kind === "mcp") {
+    return idpClientIdMcp(env);
+  }
+  return idpClientIdAgent(env);
 }

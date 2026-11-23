@@ -78,21 +78,50 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 
 ## Secrets (Worker secrets — never Wrangler vars / never commit)
 
-| Binding                          | Role                                                                                                                                         |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CDP_API_KEY`                    | CDP API key id (alias `CDP_API_KEY_ID`)                                                                                                      |
-| `CDP_API_SECRET`                 | CDP API key secret (alias `CDP_API_KEY_SECRET`)                                                                                              |
-| `CDP_FACILITATOR_ENDPOINT`       | Optional; default `https://api.cdp.coinbase.com/platform/v2/x402`                                                                            |
-| `PAY_TO_ADDRESS`                 | USDC receiving wallet (`0x…`); alias `X402_PAY_TO`                                                                                           |
-| `X402_ENTITLEMENT_INTAKE_URL`    | Autopilot intake URL (required when reporting enabled). https host must be `origin.api.rynocrypto.com` (loopback http for local tests only)  |
-| `X402_ENTITLEMENT_SHARED_SECRET` | Worker→Autopilot HMAC secret (required when reporting enabled; never sent plaintext — timestamp + signature only; aligns with Autopilot #60) |
-| `CF_ACCESS_CLIENT_ID`            | Optional Access service-token Client ID for intake behind Cloudflare Access (`origin.api`). Pair with secret — both or neither               |
-| `CF_ACCESS_CLIENT_SECRET`        | Optional Access service-token Client Secret → `CF-Access-Client-Secret`. Required with Client ID for Access-gated intake                     |
+| Binding                                  | Role                                                                                                                                         |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CDP_API_KEY`                            | CDP API key id (alias `CDP_API_KEY_ID`)                                                                                                      |
+| `CDP_API_SECRET`                         | CDP API key secret (alias `CDP_API_KEY_SECRET`)                                                                                              |
+| `CDP_FACILITATOR_ENDPOINT`               | Optional; default `https://api.cdp.coinbase.com/platform/v2/x402`                                                                            |
+| `PAY_TO_ADDRESS`                         | USDC receiving wallet (`0x…`); alias `X402_PAY_TO`                                                                                           |
+| `X402_ENTITLEMENT_INTAKE_URL`            | Autopilot intake URL (required when reporting enabled). https host must be `origin.api.rynocrypto.com` (loopback http for local tests only)  |
+| `X402_ENTITLEMENT_SHARED_SECRET`         | Worker→Autopilot HMAC secret (required when reporting enabled; never sent plaintext — timestamp + signature only; aligns with Autopilot #60) |
+| `CF_ACCESS_CLIENT_ID`                    | Optional Access service-token Client ID for intake behind Cloudflare Access (`origin.api`). Pair with secret — both or neither               |
+| `CF_ACCESS_CLIENT_SECRET`                | Optional Access service-token Client Secret → `CF-Access-Client-Secret`. Required with Client ID for Access-gated intake                     |
+| `REGISTRY_GATEWAY_BASE_URL`              | Allowlisted registry gateway base (session forward). Not `ORIGIN_BASE_URL`.                                                                  |
+| `KEYCLOAK_TOKEN_URL` / `KEYCLOAK_ISSUER` | Keycloak token/issuer URLs (bindings; do not hardcode host)                                                                                  |
+| `X402_IDP_CLIENT_SECRET`                 | Keycloak client_secret fallback for `x402-worker-*`                                                                                          |
+| `X402_IDP_CLIENT_ASSERTION`              | Preferred private_key_jwt assertion for `x402-worker-*`                                                                                      |
+| `X402_SESSION_SIGNING_KEY`               | HMAC key for Layer B session JWTs                                                                                                            |
+| `X402_PAYMENT_CONTEXT_SIGNING_KEY`       | HMAC key for signed payer/settle upstream header (not Layer B)                                                                               |
+
+## Registry session sale (MVP)
+
+See [`docs/adr/ADR-x402-registry-gateway-mvp.md`](./adr/ADR-x402-registry-gateway-mvp.md).
+
+When CDP Path B is armed and a price-table row is explicitly `enabled`,
+`POST /v1/paid/{mcp|agent}/:slug` can sell a **per-session** entitlement
+(time window + call cap + rate limit) and forward to the private
+mcp-gateway-registry gateway via allowlisted **`REGISTRY_GATEWAY_BASE_URL`**
+(never caller-supplied; **`ORIGIN_BASE_URL` stays forbidden**).
+
+**Layer A:** Keycloak `client_credentials` as `x402-worker-mcp` /
+`x402-worker-agent` (path-scoped `mcp-servers-restricted/*` only; realm/host
+bindings — never hardcoded). Prefer `private_key_jwt`; secret fallback via
+Worker secret binding names.
+
+**Layer B:** Worker-signed session JWT (`x402.session:<kind>:<slug>`); never
+forwarded upstream. Counters keyed by `jti`.
+
+Defaults keep settle stubbed and every new price row `enabled=false`. Live
+sale also waits on a durable session store and Keycloak client registration
+(ADR conflicts e/f). `apps/edge-gateway` is unchanged in MVP.
 
 ## What this Worker is not
 
 - Not a homemade on-chain facilitator (verify/settle stay on CDP)
-- Not an unprotected paid-origin bypass (`ORIGIN_BASE_URL` is forbidden)
+- Not an open / caller-directed origin proxy (`ORIGIN_BASE_URL` is forbidden;
+  registry forward uses allowlisted `REGISTRY_GATEWAY_BASE_URL` only — see ADR)
 - Not Autopilot `api` / `mcp` / `a2a` / `insights` / `origin.api`
 - Not the site reverse-proxy for `rynocrypto.com` / `www`
 - Not an MG `PAYMENT-CONTEXT` mint (Path B does not replace Autopilot origin MG trust)

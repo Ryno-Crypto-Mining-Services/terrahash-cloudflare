@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "notes": "Local CI fixture mirroring registry artifact slug/path (+ optional price). No network. Source of truth for live registration remains Autopilot/btc-insights repos.",
+  "entries": [
+    {
+      "slug": "btc-insights",
+      "kind": "mcp",
+      "path": "/btc-insights",
+      "gatewayPath": "/registry/btc-insights/",
+      "price": "$0.01",
+      "canonical_artifact": "btc-insights-mcp.registration.json"
+    },
+    {
+      "slug": "profitability-advisor",
+      "kind": "mcp",
+      "path": "/profitability-advisor",
+      "gatewayPath": "/profitability-advisor",
+      "price": "$0.01",
+      "canonical_artifact": "profitability-advisor-mcp.registration.json"
+    },
+    {
+      "slug": "dummy-fixture",
+      "kind": "mcp",
+      "path": "/dummy-fixture",
+      "gatewayPath": "/dummy-fixture",
+      "price": "$0.01",
+      "canonical_artifact": "local-only-fixture"
+    }
+  ]
+}
