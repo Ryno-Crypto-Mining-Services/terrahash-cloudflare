@@ -235,6 +235,125 @@ describe("AppSec PR #53 Lead 1 — no bearer JWT in durable ledger", () => {
   });
 });
 
+describe("Bugbot — put winner JWT matches stored jti", () => {
+  it("re-signs from store-returned grant when put loses the race", async () => {
+    const { createHeaderMockPaymentGate, handlePaidSessionRequest } =
+      await import("../src/session-handler");
+    const { InMemorySessionStore } = await import("../src/session-store");
+    const { KeycloakClientCredentials } = await import("../src/idp/keycloak");
+    const { SESSION_TOKEN_HEADER } = await import("../src/upstream/headers");
+    const { verifyLayerBJwt } = await import("../src/layer-b-jwt");
+
+    const store = new InMemorySessionStore();
+    const winner = await store.put({
+      jti: "jti-winner",
+      token: "",
+      settleRef:
+        "tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      payer: "eip155:84532:0xabc",
+      slug: "dummy-fixture",
+      kind: "mcp",
+      price: "$0.01",
+      idempotencyKey: "idem-race",
+      expiresAtMs: Date.now() + 60_000,
+      callCap: 5,
+      rateLimit: 10,
+      grantId: "g-winner",
+    });
+    // Simulate concurrent loser: getByIdempotency miss then put returns winner.
+    const racingStore = {
+      async getByJti(jti: string) {
+        return store.getByJti(jti);
+      },
+      async getByIdempotency() {
+        return null;
+      },
+      async put() {
+        return winner;
+      },
+      async increment(jti: string, nowMs?: number) {
+        return store.increment(jti, nowMs);
+      },
+      async revoke(jti: string) {
+        return store.revoke(jti);
+      },
+    };
+
+    const signingKey = "test-session-signing-key-pr53-leads-32b!";
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-race",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {},
+        }),
+      }),
+      "rid-race",
+      {
+        rows: [
+          {
+            slug: "dummy-fixture",
+            kind: "mcp",
+            price: "$0.01",
+            network: "eip155:84532",
+            enabled: true,
+            gatewayPath: "/servers/dummy-fixture",
+            sessionWindowSeconds: 600,
+            sessionCallCap: 5,
+            sessionRateLimit: 10,
+            requiredScope: "mcp-servers-restricted/dummy-fixture",
+          },
+        ],
+        store: racingStore,
+        forwarder: {
+          async forward() {
+            return new Response("{}", { status: 200 });
+          },
+        },
+        idpFor: () =>
+          new KeycloakClientCredentials({
+            tokenUrl: "http://127.0.0.1:9/token",
+            kind: "mcp",
+            scope: "mcp-servers-restricted/dummy-fixture",
+            clientSecret: "secret",
+            fetchImpl: async () =>
+              new Response(
+                JSON.stringify({
+                  access_token: "kc",
+                  expires_in: 300,
+                  token_type: "Bearer",
+                }),
+                { status: 200 },
+              ),
+          }),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: signingKey,
+      },
+    );
+    expect(res?.status).toBe(200);
+    const token = res?.headers.get(SESSION_TOKEN_HEADER);
+    expect(token).toBeTruthy();
+    const verified = await verifyLayerBJwt(
+      token!,
+      signingKey,
+      { kind: "mcp", slug: "dummy-fixture", price: "$0.01" },
+      Math.floor(Date.now() / 1000),
+    );
+    expect(verified.ok).toBe(true);
+    if (verified.ok) {
+      expect(verified.claims.jti).toBe("jti-winner");
+    }
+  });
+});
+
 describe("AppSec PR #53 Security Reviewer — expired idem blocks remint", () => {
   it("memory store: expired getByIdempotency still returns grant; put does not remint", async () => {
     const { InMemorySessionStore } = await import("../src/session-store");

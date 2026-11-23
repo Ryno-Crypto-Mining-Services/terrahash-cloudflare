@@ -460,7 +460,12 @@ export async function handlePaidSessionRequest(
       rateLimit: row.sessionRateLimit,
       grantId: claims.grant_id,
     });
-    // Keep the freshly signed JWT — store returns token: "".
+    // Re-sign from the grant the store actually kept (concurrent put may
+    // return a different jti). Never return a JWT whose jti is not stored.
+    sessionJwt = await signLayerBJwt(
+      buildLayerBClaimsFromGrant(grant, nowSec),
+      deps.sessionSigningKey,
+    );
   }
 
   const bumped = await deps.store.increment(grant.jti, nowMs);

@@ -307,6 +307,91 @@ describe("SessionLedgerDO fetch handler", () => {
     expect(persisted.token).toBe("");
     expect(alarmAt).toBe(expiresAtMs);
   });
+
+  it("alarm reschedules soonest future expiry after compacting spent grants", async () => {
+    const map = new Map<string, unknown>();
+    let alarmAt: number | null = null;
+    const doInstance = new SessionLedgerDO({
+      storage: {
+        async get(key: string) {
+          return map.get(key);
+        },
+        async put(key: string, value: unknown) {
+          map.set(key, value);
+        },
+        async delete(key: string) {
+          map.delete(key);
+        },
+        async list(options?: { prefix?: string }) {
+          const out = new Map<string, unknown>();
+          for (const [key, value] of map) {
+            if (!options?.prefix || key.startsWith(options.prefix)) {
+              out.set(key, value);
+            }
+          }
+          return out;
+        },
+        async setAlarm(scheduledTime: Date | number) {
+          alarmAt =
+            typeof scheduledTime === "number"
+              ? scheduledTime
+              : scheduledTime.getTime();
+        },
+        async getAlarm() {
+          return alarmAt;
+        },
+      },
+    });
+    const now = Date.now();
+    const future = now + 120_000;
+    map.set(
+      "grant:spent",
+      JSON.stringify({
+        jti: "spent",
+        token: "",
+        settleRef: "tx:s",
+        payer: "eip155:84532:0xabc",
+        slug: "dummy-fixture",
+        kind: "mcp",
+        price: "$0.01",
+        idempotencyKey: "idem-spent",
+        expiresAtMs: now - 1_000,
+        callCap: 1,
+        callCount: 1,
+        rateLimit: 10,
+        recentCallAtMs: [1, 2],
+        revoked: false,
+        grantId: "g",
+      }),
+    );
+    map.set(
+      "grant:live",
+      JSON.stringify({
+        jti: "live",
+        token: "",
+        settleRef: "tx:l",
+        payer: "eip155:84532:0xabc",
+        slug: "dummy-fixture",
+        kind: "mcp",
+        price: "$0.01",
+        idempotencyKey: "idem-live",
+        expiresAtMs: future,
+        callCap: 2,
+        callCount: 0,
+        rateLimit: 10,
+        recentCallAtMs: [],
+        revoked: false,
+        grantId: "g2",
+      }),
+    );
+    alarmAt = now - 1; // simulate fired alarm
+    await doInstance.alarm();
+    expect(alarmAt).toBe(future);
+    const spent = JSON.parse(String(map.get("grant:spent"))) as {
+      recentCallAtMs: number[];
+    };
+    expect(spent.recentCallAtMs).toEqual([]);
+  });
 });
 
 describe("resolveSessionStore", () => {

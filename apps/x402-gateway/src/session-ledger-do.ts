@@ -9,9 +9,10 @@
  *
  * AppSec (PR #53):
  * - L1: persisted grants never include Layer B bearer JWTs; expired rows are
- *   purged lazily on read/write and via `alarm()` when storage listing works.
+ *   compacted (idem kept) on read/write and via `alarm()` when listing works.
  * - L2: single global `idFromName` object remains; sharding is a design
  *   follow-up (see AppSec leads doc) — not enabled here.
+ * - Alarm reschedules to the soonest still-future `expiresAtMs` after firing.
  */
 
 import {
@@ -62,14 +63,20 @@ function durableStorageAsKv(
 async function scheduleExpiryAlarm(
   storage: SessionLedgerDurableStorage,
   expiresAtMs: number,
+  nowMs: number = Date.now(),
 ): Promise<void> {
   if (typeof storage.setAlarm !== "function") {
     return;
   }
   const existing =
     typeof storage.getAlarm === "function" ? await storage.getAlarm() : null;
-  // Keep the soonest alarm so the earliest expiry still runs cleanup.
-  if (existing !== null && existing !== undefined && existing <= expiresAtMs) {
+  // Keep a still-pending sooner alarm. Ignore past/stale alarms (already fired).
+  if (
+    existing !== null &&
+    existing !== undefined &&
+    existing > nowMs &&
+    existing <= expiresAtMs
+  ) {
     return;
   }
   await storage.setAlarm(expiresAtMs);
@@ -117,27 +124,60 @@ export class SessionLedgerDO {
     if (typeof this.#storage.list !== "function") {
       return;
     }
-    const listed = await this.#storage.list({ prefix: "grant:" });
-    const entries: [string, string][] = [];
-    if (listed instanceof Map) {
-      for (const [key, value] of listed) {
-        entries.push([
-          key,
-          typeof value === "string" ? value : String(value ?? ""),
-        ]);
-      }
-    } else {
-      for await (const [key, value] of listed as AsyncIterable<
-        [string, unknown]
-      >) {
-        entries.push([
-          key,
-          typeof value === "string" ? value : String(value ?? ""),
-        ]);
+    const nowMs = Date.now();
+    const entries = await listGrantEntries(this.#storage);
+    await purgeExpiredGrantEntries(this.#kv, entries, nowMs);
+    // Fired alarms are cleared — reschedule for the next still-active grant.
+    const remaining = await listGrantEntries(this.#storage);
+    let nextExpiry: number | null = null;
+    for (const [, raw] of remaining) {
+      try {
+        const grant = JSON.parse(raw) as { expiresAtMs?: number };
+        if (
+          typeof grant.expiresAtMs === "number" &&
+          Number.isFinite(grant.expiresAtMs) &&
+          grant.expiresAtMs > nowMs
+        ) {
+          if (nextExpiry === null || grant.expiresAtMs < nextExpiry) {
+            nextExpiry = grant.expiresAtMs;
+          }
+        }
+      } catch {
+        // Skip corrupt rows; purge already deleted unparseable grant keys.
       }
     }
-    await purgeExpiredGrantEntries(this.#kv, entries, Date.now());
+    if (nextExpiry !== null) {
+      await scheduleExpiryAlarm(this.#storage, nextExpiry, nowMs);
+    }
   }
+}
+
+async function listGrantEntries(
+  storage: SessionLedgerDurableStorage,
+): Promise<[string, string][]> {
+  if (typeof storage.list !== "function") {
+    return [];
+  }
+  const listed = await storage.list({ prefix: "grant:" });
+  const entries: [string, string][] = [];
+  if (listed instanceof Map) {
+    for (const [key, value] of listed) {
+      entries.push([
+        key,
+        typeof value === "string" ? value : String(value ?? ""),
+      ]);
+    }
+  } else {
+    for await (const [key, value] of listed as AsyncIterable<
+      [string, unknown]
+    >) {
+      entries.push([
+        key,
+        typeof value === "string" ? value : String(value ?? ""),
+      ]);
+    }
+  }
+  return entries;
 }
 
 /**
