@@ -16,6 +16,7 @@
  */
 
 import { handleCdpRequest } from "./cdp";
+import { SessionStoreUnavailableError } from "./durable-session-store";
 import {
   idpClientAssertion,
   idpClientIdForKind,
@@ -36,13 +37,17 @@ import {
 } from "./idp/keycloak";
 import { PAID_ROUTE_ROWS } from "./paid-routes-data";
 import { jsonResponse, textResponse } from "./response";
+import { SessionLedgerDO } from "./session-ledger-do";
 import {
   createStubPaymentGate,
   handlePaidSessionRequest,
-  InMemorySessionStoreSingleton,
   matchPaidSessionPath,
+  resolveWorkerSessionStore,
 } from "./session-runtime";
 import { RegistryGatewayForwarder } from "./upstream/registryGateway";
+
+/** Exported for wrangler when SESSION_LEDGER binding is enabled (default-off). */
+export { SessionLedgerDO };
 
 /**
  * Isolate-local Keycloak clients keyed by kind+clientId. Reusing the client
@@ -128,9 +133,12 @@ export default {
           paymentAud: paymentContextAud(env),
           signingKey: paymentSigningKey,
         });
+        // Durable store is fail-closed when configured but unreachable.
+        // Free MCP methods never touch the store, so they stay unaffected.
+        const { store } = resolveWorkerSessionStore(env);
         const response = await handlePaidSessionRequest(request, requestId, {
           rows: PAID_ROUTE_ROWS,
-          store: InMemorySessionStoreSingleton,
+          store,
           forwarder,
           idpFor: (kind, scope) => keycloakClientFor(env, kind, scope),
           paymentGate: createStubPaymentGate(),
@@ -139,7 +147,17 @@ export default {
         if (response) {
           return response;
         }
-      } catch {
+      } catch (err) {
+        if (err instanceof SessionStoreUnavailableError) {
+          return jsonResponse(
+            {
+              error: "session_ledger_unavailable",
+              message: "Fail closed: durable session ledger unreachable.",
+            },
+            503,
+            requestId,
+          );
+        }
         return jsonResponse({ error: "service_unavailable" }, 503, requestId);
       }
     }

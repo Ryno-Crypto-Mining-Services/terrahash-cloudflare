@@ -11,16 +11,37 @@ mirror fixture. Proposed Autopilot follow-up: optional
 `metadata.x402_price` + session fields on registration JSON so CI can
 cross-check without a Cloudflare-only table.
 
-## Durable entitlement ledger (proposed / blocking live sale)
+## Durable entitlement ledger (cross-repo contract)
 
-- `packages/entitlement` remains SSOT.
-- Worker `InMemorySessionStore` is advisory / test-only (counters by Layer B
-  `jti`).
-- Prefer Autopilot sqlite (or stronger) multi-worker ledger before enabling
-  live session sale; Worker DO/KV is an alternate durable cache, not a second
-  ledger.
-- When `X402_ENTITLEMENT_REPORT_ENABLED=true`, Worker fail-closes on intake
-  failure at grant create.
+| Layer                                | Owner                                 | Role                                                                                               |
+| ------------------------------------ | ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Autopilot `packages/entitlement`     | `terrahash-autopilot`                 | **Source of truth** for sealed grants / settle evidence                                            |
+| Worker `SessionStore` (memory or DO) | `terrahash-cloudflare` / x402-gateway | Edge **enforcement cache** for Layer B (`jti` counters, idempotency, revoke)                       |
+| Worker entitlement-report client     | x402-gateway → Autopilot intake       | **Advisory sync** after product settle / session grant when `X402_ENTITLEMENT_REPORT_ENABLED=true` |
+
+### Worker durable path (implemented, wrangler default-off)
+
+- Interface: existing `SessionStore` (`getByJti` / `getByIdempotency` /
+  `put` / `increment` / `revoke`).
+- Idempotency key: `payer|idem|kind|slug|price`.
+- Counters: by Layer B `jti`.
+- Backend flag: `X402_SESSION_STORE_BACKEND=memory|durable` (default memory).
+- Binding: `SESSION_LEDGER` → class `SessionLedgerDO` — **not** declared in
+  checked-in wrangler; enable steps in `docs/x402-gateway.md`.
+- Fail closed when durable configured but binding missing / RPC unreachable.
+- Free MCP methods do not call the store (unaffected).
+
+### Autopilot intake (read-only expectation)
+
+- Prefer Autopilot sqlite (or stronger) multi-worker ledger as SSOT before
+  treating live session sale as fully reconciled.
+- Worker DO is **not** a second ledger; do not fork grant semantics in
+  Autopilot based on Worker storage alone.
+- When report flag is on, Worker fail-closes on intake failure at grant
+  create (`onGrantCreated` / entitlement-report path).
+- No Autopilot code changes required for this Cloudflare durable-store PR;
+  optional follow-up: document intake acceptance of session-grant advisory
+  payloads if distinct from product settle-evidence.
 
 ## Policy (unchanged)
 

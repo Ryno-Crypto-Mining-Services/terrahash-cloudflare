@@ -10,6 +10,7 @@ import {
   PAID_PRODUCT_PATH,
   pathBArmed,
   resolveCdpConfig,
+  sessionStoreBackend,
   settleMode,
 } from "../src/env";
 
@@ -24,6 +25,16 @@ describe("x402 env resolution", () => {
     expect(settleMode({})).toBe("stub");
     expect(settleMode({ X402_SETTLE_MODE: "STUB" })).toBe("stub");
     expect(settleMode({ X402_SETTLE_MODE: "cdp" })).toBe("cdp");
+  });
+
+  it("defaults session store backend to memory (durable opt-in)", () => {
+    expect(sessionStoreBackend({})).toBe("memory");
+    expect(sessionStoreBackend({ X402_SESSION_STORE_BACKEND: "memory" })).toBe(
+      "memory",
+    );
+    expect(sessionStoreBackend({ X402_SESSION_STORE_BACKEND: "durable" })).toBe(
+      "durable",
+    );
   });
 
   it("accepts legacy and modern CDP key binding names", () => {
