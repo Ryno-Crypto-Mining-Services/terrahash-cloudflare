@@ -70,8 +70,12 @@ export type SessionHandlerDeps = {
   }) => Promise<{ ok: boolean; reason?: string }>;
 };
 
-/** Per-caller free-method timestamps (keyed by CF-Connecting-IP / CF-Ray). */
+/**
+ * Per-caller free-method timestamps keyed by CF-Connecting-IP (or a shared
+ * `unknown` bucket). Cap bounds isolate memory under rotating-IP abuse.
+ */
 const freeWindowsByCaller = new Map<string, number[]>();
+const FREE_CALLER_MAP_CAP = 10_000;
 
 export function createDefaultSessionStore(): SessionStore {
   return new InMemorySessionStore();
@@ -79,17 +83,14 @@ export function createDefaultSessionStore(): SessionStore {
 
 /**
  * Identify the free-method rate-limit bucket. Prefer edge-trusted
- * CF-Connecting-IP, then CF-Ray; fall back to a shared unknown bucket only
- * when neither header is present (local/mock requests).
+ * CF-Connecting-IP. Never key on CF-Ray (unique per request → free limit
+ * never applies). Missing IP shares one strict `unknown` bucket so
+ * local/mock and header-stripped traffic still hit the free rate limit.
  */
 export function freeMethodCallerKey(request: Request): string {
   const ip = request.headers.get("CF-Connecting-IP")?.trim();
   if (ip) {
     return `ip:${ip.toLowerCase()}`;
-  }
-  const ray = request.headers.get("CF-Ray")?.trim();
-  if (ray) {
-    return `ray:${ray.toLowerCase()}`;
   }
   return "unknown";
 }
@@ -137,19 +138,43 @@ function challenge402(row: PaidRouteRow, requestId: string): Response {
   );
 }
 
+function evictStaleFreeWindows(startMs: number): void {
+  for (const [key, stamps] of freeWindowsByCaller) {
+    while (stamps.length > 0 && stamps[0]! < startMs) {
+      stamps.shift();
+    }
+    if (stamps.length === 0) {
+      freeWindowsByCaller.delete(key);
+    }
+  }
+}
+
 function allowFreeRate(
   callerKey: string,
   limit: number,
   nowMs: number,
 ): boolean {
   const start = nowMs - 60_000;
+  // Drop idle buckets every free check so rotating IPs cannot retain empty
+  // Map entries past the 60s window (bounded further by FREE_CALLER_MAP_CAP).
+  evictStaleFreeWindows(start);
+
   let window = freeWindowsByCaller.get(callerKey);
   if (!window) {
+    if (freeWindowsByCaller.size >= FREE_CALLER_MAP_CAP) {
+      // Drop oldest insertion-order keys until under cap (isolate memory).
+      const overflow = freeWindowsByCaller.size - FREE_CALLER_MAP_CAP + 1;
+      let dropped = 0;
+      for (const key of freeWindowsByCaller.keys()) {
+        if (dropped >= overflow) {
+          break;
+        }
+        freeWindowsByCaller.delete(key);
+        dropped += 1;
+      }
+    }
     window = [];
     freeWindowsByCaller.set(callerKey, window);
-  }
-  while (window.length > 0 && window[0]! < start) {
-    window.shift();
   }
   if (window.length >= limit) {
     return false;
@@ -160,6 +185,11 @@ function allowFreeRate(
 
 export function resetFreeRateWindowForTests(): void {
   freeWindowsByCaller.clear();
+}
+
+/** Test helper: number of live free-rate caller buckets. */
+export function freeCallerWindowCountForTests(): number {
+  return freeWindowsByCaller.size;
 }
 
 const REQUEST_ID_HEADER = "X-Request-ID";

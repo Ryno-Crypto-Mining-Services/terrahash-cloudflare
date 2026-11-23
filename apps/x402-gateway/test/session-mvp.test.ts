@@ -350,10 +350,12 @@ describe("upstream headers + allowlist", () => {
       aud: "terrahash-registry-gateway",
       signingKey: PAYMENT_KEY,
     });
+    const at = { nowSec: 1_700_000_100 };
     const verified = await verifySignedPaymentHeader(
       raw,
       PAYMENT_KEY,
       "terrahash-registry-gateway",
+      at,
     );
     expect(verified?.slug).toBe("dummy-fixture");
     expect(
@@ -361,6 +363,7 @@ describe("upstream headers + allowlist", () => {
         raw,
         "wrong",
         "terrahash-registry-gateway",
+        at,
       ),
     ).toBeNull();
   });

@@ -113,6 +113,17 @@ Worker secret binding names.
 **Layer B:** Worker-signed session JWT (`x402.session:<kind>:<slug>`); never
 forwarded upstream. Counters keyed by `jti`.
 
+**Signed payment-context header (Worker → registry):** envelope fields
+`slug`, `payer`, `settle_ref`, `session_exp`, `aud`, `jti`, `sig` (HMAC).
+The Worker is the producer (`buildSignedPaymentHeader`). Registry / edge
+consumers must verify with `verifySignedPaymentHeader` and:
+
+1. Reject when `session_exp <= now` (clock skew tolerance is a consumer policy).
+2. Reject replayed `jti` values via a durable seen-jti store (KV / DO / shared
+   cache) with TTL at least through `session_exp`. The helper
+   `createJtiReplayGuard` is in-memory only (tests / single-isolate); do not
+   treat it as multi-instance production storage.
+
 Defaults keep settle stubbed and every new price row `enabled=false`. Live
 sale also waits on a durable session store and Keycloak client registration
 (ADR conflicts e/f). `apps/edge-gateway` is unchanged in MVP.

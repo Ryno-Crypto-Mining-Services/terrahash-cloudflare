@@ -23,6 +23,7 @@ export default defineConfig({
             "test/entitlement-report.test.ts",
             "test/session-mvp.test.ts",
             "test/prearm-appsec-residuals.test.ts",
+            "test/appsec-pr51-leads.test.ts",
           ],
           environment: "node",
         },

@@ -1,6 +1,8 @@
 /**
- * Pre-arm AppSec residuals (L1/L2/L3/L5/L6) — local vitest / dummy only.
+ * Pre-arm AppSec residuals (#50 L1/L2/L3/L5/L6) — local vitest / dummy only.
  * No live Cloudflare, settle, registry, Keycloak, or DNS.
+ * Free-method buckets key on CF-Connecting-IP only (not CF-Ray); see
+ * appsec-pr51-leads.test.ts for #51 L1/L2/L3.
  */
 import { describe, expect, it, beforeEach } from "vitest";
 import worker, { resetKeycloakClientCacheForTests } from "../src/index";
@@ -97,7 +99,9 @@ describe("L1 — payment-context signing key fail-closed", () => {
     });
     expect(JSON.parse(unsigned).sig).toBe("unsigned-test");
     expect(
-      await verifySignedPaymentHeader(unsigned, PAYMENT_KEY, AUD),
+      await verifySignedPaymentHeader(unsigned, PAYMENT_KEY, AUD, {
+        nowSec: 1_700_000_000,
+      }),
     ).toBeNull();
   });
 
@@ -177,10 +181,13 @@ describe("L2 — HMAC verify via crypto.subtle.verify", () => {
       aud: AUD,
       signingKey: PAYMENT_KEY,
     });
+    const at = { nowSec: 1_700_000_100 };
     expect(
-      await verifySignedPaymentHeader(raw, PAYMENT_KEY, AUD),
+      await verifySignedPaymentHeader(raw, PAYMENT_KEY, AUD, at),
     ).not.toBeNull();
-    expect(await verifySignedPaymentHeader(raw, "wrong-key", AUD)).toBeNull();
+    expect(
+      await verifySignedPaymentHeader(raw, "wrong-key", AUD, at),
+    ).toBeNull();
 
     const tampered = JSON.parse(raw) as Record<string, unknown>;
     tampered.payer = "eip155:84532:0xevil";
@@ -189,6 +196,7 @@ describe("L2 — HMAC verify via crypto.subtle.verify", () => {
         JSON.stringify(tampered),
         PAYMENT_KEY,
         AUD,
+        at,
       ),
     ).toBeNull();
   });

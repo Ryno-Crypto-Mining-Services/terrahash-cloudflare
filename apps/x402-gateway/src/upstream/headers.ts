@@ -155,10 +155,66 @@ export async function buildUnsignedPaymentHeaderForTests(input: {
   return JSON.stringify(envelope);
 }
 
+/**
+ * Options for payment-context verify. Registry / edge consumers must pass
+ * `nowSec` (or rely on default clock) and a durable `acceptJti` so expired
+ * or replayed envelopes are rejected. The Worker is the producer of these
+ * headers; verify lives here as the shared consumer contract helper.
+ */
+export type VerifySignedPaymentOptions = {
+  /** Unix seconds; defaults to floor(Date.now()/1000). */
+  nowSec?: number;
+  /**
+   * Replay guard: return false if `jti` was already accepted.
+   * Callers own durability (in-memory is only for tests / single-isolate).
+   */
+  acceptJti?: (jti: string) => boolean | Promise<boolean>;
+};
+
+/**
+ * In-memory jti replay guard for tests and single-isolate consumers.
+ * Production registry consumers should back this with durable storage
+ * (KV / DO / shared cache) keyed by jti with TTL ≥ session_exp.
+ */
+export function createJtiReplayGuard(options?: {
+  maxEntries?: number;
+}): {
+  accept(jti: string): boolean;
+  size(): number;
+} {
+  const seen = new Set<string>();
+  const maxEntries = options?.maxEntries ?? 10_000;
+  return {
+    accept(jti: string): boolean {
+      if (seen.has(jti)) {
+        return false;
+      }
+      if (seen.size >= maxEntries) {
+        // Drop arbitrary oldest insertion-order entries to bound memory.
+        const overflow = seen.size - maxEntries + 1;
+        let dropped = 0;
+        for (const key of seen.keys()) {
+          if (dropped >= overflow) {
+            break;
+          }
+          seen.delete(key);
+          dropped += 1;
+        }
+      }
+      seen.add(jti);
+      return true;
+    },
+    size(): number {
+      return seen.size;
+    },
+  };
+}
+
 export async function verifySignedPaymentHeader(
   raw: string,
   signingKey: string,
   expectedAud: string,
+  options?: VerifySignedPaymentOptions,
 ): Promise<SignedPaymentEnvelope | null> {
   let parsed: SignedPaymentEnvelope;
   try {
@@ -182,6 +238,10 @@ export async function verifySignedPaymentHeader(
   }
   // Reject the legacy unsigned-test sentinel and empty signatures.
   if (!parsed.sig || parsed.sig === "unsigned-test") {
+    return null;
+  }
+  const nowSec = options?.nowSec ?? Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(parsed.session_exp) || parsed.session_exp <= nowSec) {
     return null;
   }
   const { sig, ...rest } = parsed;
@@ -209,6 +269,12 @@ export async function verifySignedPaymentHeader(
   );
   if (!valid) {
     return null;
+  }
+  if (options?.acceptJti) {
+    const accepted = await options.acceptJti(parsed.jti);
+    if (!accepted) {
+      return null;
+    }
   }
   return parsed;
 }
