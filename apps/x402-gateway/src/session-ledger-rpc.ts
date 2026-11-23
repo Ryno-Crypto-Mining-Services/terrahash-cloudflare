@@ -4,6 +4,9 @@
  * Used by SessionLedgerDO (live) and the in-memory durable shim (tests).
  * Autopilot packages/entitlement remains SSOT; this ledger is the Worker's
  * durable Layer B enforcement cache only.
+ *
+ * AppSec: expired grants keep their idempotency index (and a spent grant
+ * row) so replayed payment proofs cannot remint a fresh window/cap.
  */
 
 import { buildSessionIdempotencyKey } from "./session-idempotency";
@@ -86,32 +89,21 @@ async function writeGrant(
   await kv.put(grantKey(grant.jti), JSON.stringify(grantForStorage(grant)));
 }
 
-async function deleteGrantRecord(
+/**
+ * Compact expired grant in place. Keeps grant + idem keys so remint stays
+ * blocked; clears rate-window noise for storage hygiene.
+ */
+async function markGrantSpent(
   kv: SessionLedgerKv,
   grant: SessionGrant,
-): Promise<void> {
-  await kv.delete(grantKey(grant.jti));
-  await kv.delete(grantIdemStorageKey(grant));
-}
-
-/**
- * If the grant is past expiresAtMs, delete grant + idem index and return null.
- * Callers pass nowMs so Vitest can advance time without waiting.
- */
-async function readActiveGrant(
-  kv: SessionLedgerKv,
-  jti: string,
-  nowMs: number,
-): Promise<SessionGrant | null> {
-  const grant = await readGrant(kv, jti);
-  if (!grant) {
-    return null;
-  }
-  if (nowMs >= grant.expiresAtMs) {
-    await deleteGrantRecord(kv, grant);
-    return null;
-  }
-  return grant;
+): Promise<SessionGrant> {
+  const spent: SessionGrant = {
+    ...grantForStorage(grant),
+    recentCallAtMs: [],
+  };
+  await writeGrant(kv, spent);
+  // Idem index untouched.
+  return spent;
 }
 
 export async function executeSessionLedgerOp(
@@ -121,8 +113,16 @@ export async function executeSessionLedgerOp(
   switch (body.op) {
     case "getByJti": {
       const nowMs = body.nowMs ?? Date.now();
-      const grant = await readActiveGrant(kv, body.jti, nowMs);
-      return grant ? cloneGrant(grant) : null;
+      const grant = await readGrant(kv, body.jti);
+      if (!grant) {
+        return null;
+      }
+      if (nowMs >= grant.expiresAtMs) {
+        await markGrantSpent(kv, grant);
+        // Layer B continuing: treat as miss (handler → 402).
+        return null;
+      }
+      return cloneGrant(grant);
     }
     case "getByIdempotency": {
       const nowMs = body.nowMs ?? Date.now();
@@ -137,8 +137,15 @@ export async function executeSessionLedgerOp(
       if (!jti) {
         return null;
       }
-      const grant = await readActiveGrant(kv, jti, nowMs);
-      return grant ? cloneGrant(grant) : null;
+      const grant = await readGrant(kv, jti);
+      if (!grant) {
+        return null;
+      }
+      if (nowMs >= grant.expiresAtMs) {
+        // Return spent grant so put/handler block remint; do not drop idem.
+        return cloneGrant(await markGrantSpent(kv, grant));
+      }
+      return cloneGrant(grant);
     }
     case "put": {
       const nowMs = body.nowMs ?? Date.now();
@@ -152,12 +159,11 @@ export async function executeSessionLedgerOp(
       const existingJti = await kv.get(idemKeyStorage(key));
       if (existingJti) {
         const existing = await readGrant(kv, existingJti);
-        if (existing) {
+        if (existing && !existing.revoked) {
           if (nowMs >= existing.expiresAtMs) {
-            await deleteGrantRecord(kv, existing);
-          } else if (!existing.revoked) {
-            return cloneGrant(grantForStorage(existing));
+            return cloneGrant(await markGrantSpent(kv, existing));
           }
+          return cloneGrant(grantForStorage(existing));
         }
       }
       const grant = createGrantFromPut(body.input);
@@ -168,7 +174,7 @@ export async function executeSessionLedgerOp(
     case "increment": {
       const grant = await readGrant(kv, body.jti);
       if (grant && body.nowMs >= grant.expiresAtMs) {
-        await deleteGrantRecord(kv, grant);
+        await markGrantSpent(kv, grant);
         return { ok: false as const, reason: "expired" as const };
       }
       const result = applySessionIncrement(grant, body.nowMs);
@@ -195,9 +201,8 @@ export async function executeSessionLedgerOp(
 }
 
 /**
- * Delete expired grant rows given raw `grant:<jti>` storage entries.
- * Used by SessionLedgerDO.alarm (and tests). Idem index keys are removed
- * via grant metadata.
+ * Compact expired grant rows (strip rate windows). Idem index keys are kept
+ * so spent payments cannot remint. Returns count of spent grants touched.
  */
 export async function purgeExpiredGrantEntries(
   kv: SessionLedgerKv,
@@ -218,7 +223,9 @@ export async function purgeExpiredGrantEntries(
       continue;
     }
     if (nowMs >= grant.expiresAtMs) {
-      await deleteGrantRecord(kv, { ...grant, token: "" });
+      await markGrantSpent(kv, { ...grant, token: "" });
+      // Ensure idem still points at this jti after compact.
+      await kv.put(grantIdemStorageKey(grant), grant.jti);
       purged += 1;
     }
   }

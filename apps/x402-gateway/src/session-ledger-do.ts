@@ -112,7 +112,7 @@ export class SessionLedgerDO {
     return response;
   }
 
-  /** Cloudflare DO alarm hook — purge expired grant rows when listing works. */
+  /** Cloudflare DO alarm hook — compact spent grants (keep idem) when listing works. */
   async alarm(): Promise<void> {
     if (typeof this.#storage.list !== "function") {
       return;

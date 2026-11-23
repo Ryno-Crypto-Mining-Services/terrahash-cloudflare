@@ -7,6 +7,9 @@
  * (default-off in wrangler — see docs/x402-gateway.md).
  * Autopilot packages/entitlement remains SSOT; Worker store is enforcement
  * cache (+ advisory entitlement-report sync when that flag is on).
+ *
+ * AppSec: expired grants must keep their idempotency index so a replayed
+ * payment proof cannot remint a fresh window/cap after expiry.
  */
 
 import type { PaidRouteKind } from "./paid-routes";
@@ -61,6 +64,7 @@ export type SessionStore = {
   /**
    * Idempotency is scoped to payer + key + kind + slug + price so a replay
    * on a different product or after a price change cannot reuse another grant.
+   * May return an **expired** grant so callers block remint (increment → 402).
    */
   getByIdempotency(
     idempotencyKey: string,
@@ -87,36 +91,16 @@ export class InMemorySessionStore implements SessionStore {
   private readonly byJti = new Map<string, SessionGrant>();
   private readonly byIdempotency = new Map<string, string>();
 
-  private deleteGrant(grant: SessionGrant): void {
-    this.byJti.delete(grant.jti);
-    this.byIdempotency.delete(
-      buildSessionIdempotencyKey(
-        grant.idempotencyKey,
-        grant.payer,
-        grant.kind,
-        grant.slug,
-        grant.price,
-      ),
-    );
-  }
-
-  private activeByJti(
-    jti: string,
-    nowMs: number = Date.now(),
-  ): SessionGrant | null {
+  async getByJti(jti: string): Promise<SessionGrant | null> {
     const grant = this.byJti.get(jti) ?? null;
     if (!grant) {
       return null;
     }
-    if (nowMs >= grant.expiresAtMs) {
-      this.deleteGrant(grant);
+    // Layer B continuing path: expired → miss (402). Keep row + idem index.
+    if (Date.now() >= grant.expiresAtMs) {
       return null;
     }
     return grant;
-  }
-
-  async getByJti(jti: string): Promise<SessionGrant | null> {
-    return this.activeByJti(jti);
   }
 
   async getByIdempotency(
@@ -132,7 +116,8 @@ export class InMemorySessionStore implements SessionStore {
     if (!jti) {
       return null;
     }
-    return this.activeByJti(jti);
+    // Return expired grants too — payment replay must not remint.
+    return this.byJti.get(jti) ?? null;
   }
 
   async put(input: SessionPutInput): Promise<SessionGrant> {
@@ -146,12 +131,9 @@ export class InMemorySessionStore implements SessionStore {
     const existingJti = this.byIdempotency.get(key);
     if (existingJti) {
       const existing = this.byJti.get(existingJti);
-      if (existing) {
-        if (Date.now() >= existing.expiresAtMs) {
-          this.deleteGrant(existing);
-        } else if (!existing.revoked) {
-          return existing;
-        }
+      // Non-revoked (including expired) blocks remint under the same idem key.
+      if (existing && !existing.revoked) {
+        return existing;
       }
     }
     const grant = createGrantFromPut(input);
@@ -168,10 +150,7 @@ export class InMemorySessionStore implements SessionStore {
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   > {
     const current = this.byJti.get(jti);
-    if (current && nowMs >= current.expiresAtMs) {
-      this.deleteGrant(current);
-      return { ok: false, reason: "expired" };
-    }
+    // Do not drop idempotency on expiry — remint must stay blocked.
     const result = applySessionIncrement(current, nowMs);
     if (result.ok) {
       this.byJti.set(jti, result.grant);

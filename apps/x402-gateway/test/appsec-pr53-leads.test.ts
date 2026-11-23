@@ -31,9 +31,16 @@ function redactToken(token: string | undefined): string {
 }
 
 describe("AppSec PR #53 Lead 1 — no bearer JWT in durable ledger", () => {
-  it("put does not persist full bearer; expired rows are deleted", async () => {
+  it("put does not persist full bearer; expiry keeps idem index (no remint)", async () => {
     const { kv, map } = createInspectableMemorySessionLedgerKv();
     const expiresAtMs = Date.now() + 5_000;
+    const idemStorage = `idem:${buildSessionIdempotencyKey(
+      "idem-l1",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    )}`;
 
     await executeSessionLedgerOp(kv, {
       op: "put",
@@ -72,18 +79,31 @@ describe("AppSec PR #53 Lead 1 — no bearer JWT in durable ledger", () => {
       nowMs: past,
     });
     expect(incr).toEqual({ ok: false, reason: "expired" });
-    expect(map.has("grant:jti-l1")).toBe(false);
-    expect(
-      map.has(
-        `idem:${buildSessionIdempotencyKey(
-          "idem-l1",
-          "eip155:84532:0xabc",
-          "mcp",
-          "dummy-fixture",
-          "$0.01",
-        )}`,
-      ),
-    ).toBe(false);
+    // Grant body stays (spent); idem index must remain to block remint.
+    expect(map.has("grant:jti-l1")).toBe(true);
+    expect(map.has(idemStorage)).toBe(true);
+
+    const remint = (await executeSessionLedgerOp(kv, {
+      op: "put",
+      input: {
+        jti: "jti-l1-remint",
+        token: FAKE_BEARER,
+        settleRef:
+          "tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        payer: "eip155:84532:0xabc",
+        slug: "dummy-fixture",
+        kind: "mcp",
+        price: "$0.01",
+        idempotencyKey: "idem-l1",
+        expiresAtMs: past + 60_000,
+        callCap: 99,
+        rateLimit: 10,
+        grantId: "g-remint",
+      },
+      nowMs: past,
+    })) as { jti: string; callCap: number };
+    expect(remint.jti).toBe("jti-l1");
+    expect(remint.callCap).toBe(3);
   });
 
   it("createInMemoryDurableSessionStore also strips bearer on put", async () => {
@@ -163,9 +183,16 @@ describe("AppSec PR #53 Lead 1 — no bearer JWT in durable ledger", () => {
     expect(redactToken(original).startsWith("[REDACTED")).toBe(true);
   });
 
-  it("purgeExpiredGrantEntries removes stale grant+idem keys", async () => {
+  it("purgeExpiredGrantEntries compacts spent grants but keeps idem", async () => {
     const { kv, map } = createInspectableMemorySessionLedgerKv();
     const expiresAtMs = Date.now() - 1_000;
+    const idemStorage = `idem:${buildSessionIdempotencyKey(
+      "idem-purge",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    )}`;
     await executeSessionLedgerOp(kv, {
       op: "put",
       input: {
@@ -190,6 +217,7 @@ describe("AppSec PR #53 Lead 1 — no bearer JWT in durable ledger", () => {
     expect(raw).toBeTruthy();
     const parsed = JSON.parse(String(raw)) as Record<string, unknown>;
     parsed.expiresAtMs = expiresAtMs;
+    parsed.recentCallAtMs = [1, 2, 3];
     map.set("grant:jti-purge", JSON.stringify(parsed));
 
     const purged = await purgeExpiredGrantEntries(
@@ -198,7 +226,66 @@ describe("AppSec PR #53 Lead 1 — no bearer JWT in durable ledger", () => {
       Date.now(),
     );
     expect(purged).toBeGreaterThanOrEqual(1);
-    expect(map.has("grant:jti-purge")).toBe(false);
+    expect(map.has("grant:jti-purge")).toBe(true);
+    expect(map.has(idemStorage)).toBe(true);
+    const after = JSON.parse(String(map.get("grant:jti-purge"))) as {
+      recentCallAtMs: number[];
+    };
+    expect(after.recentCallAtMs).toEqual([]);
+  });
+});
+
+describe("AppSec PR #53 Security Reviewer — expired idem blocks remint", () => {
+  it("memory store: expired getByIdempotency still returns grant; put does not remint", async () => {
+    const { InMemorySessionStore } = await import("../src/session-store");
+    const store = new InMemorySessionStore();
+    const expiresAtMs = Date.now() - 1;
+    await store.put({
+      jti: "jti-exp",
+      token: "",
+      settleRef: "tx:ee",
+      payer: "eip155:84532:0xabc",
+      slug: "dummy-fixture",
+      kind: "mcp",
+      price: "$0.01",
+      idempotencyKey: "idem-exp",
+      expiresAtMs,
+      callCap: 5,
+      rateLimit: 10,
+      grantId: "g",
+    });
+    // Force expiry on the stored row (put used past expiry already).
+    const byIdem = await store.getByIdempotency(
+      "idem-exp",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(byIdem?.jti).toBe("jti-exp");
+    expect(await store.getByJti("jti-exp")).toBeNull();
+
+    const remint = await store.put({
+      jti: "jti-new",
+      token: "",
+      settleRef: "tx:ff",
+      payer: "eip155:84532:0xabc",
+      slug: "dummy-fixture",
+      kind: "mcp",
+      price: "$0.01",
+      idempotencyKey: "idem-exp",
+      expiresAtMs: Date.now() + 60_000,
+      callCap: 99,
+      rateLimit: 10,
+      grantId: "g2",
+    });
+    expect(remint.jti).toBe("jti-exp");
+    expect(remint.callCap).toBe(5);
+    const bumped = await store.increment("jti-exp", Date.now());
+    expect(bumped.ok).toBe(false);
+    if (!bumped.ok) {
+      expect(bumped.reason).toBe("expired");
+    }
   });
 });
 
