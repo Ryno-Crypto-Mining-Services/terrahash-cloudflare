@@ -304,10 +304,11 @@ export async function handlePaidSessionRequest(
     return withHeaders(upstream, requestId, existingToken);
   }
 
-  if (
-    classification.kind !== "session_opening" &&
-    classification.kind !== "session_continuing"
-  ) {
+  // session_continuing (tasks/get|cancel, notifications/cancelled, …)
+  // requires an existing Layer B token above — never open a new grant by
+  // paying on a continuing method (would let any payer poll/cancel shared
+  // Keycloak work).
+  if (classification.kind !== "session_opening") {
     return challenge402(row, requestId);
   }
 

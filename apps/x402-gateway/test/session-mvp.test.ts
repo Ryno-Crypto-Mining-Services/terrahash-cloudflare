@@ -135,6 +135,18 @@ describe("mcp method classification", () => {
   it("classifies free and session-opening methods", () => {
     expect(classifyMethod("initialize", "mcp").kind).toBe("free");
     expect(classifyMethod("tools/list", "mcp").kind).toBe("free");
+    expect(classifyMethod("notifications/initialized", "mcp").kind).toBe(
+      "free",
+    );
+    expect(classifyMethod("notifications/cancelled", "mcp").kind).toBe(
+      "session_continuing",
+    );
+    expect(classifyMethod("notifications/progress", "mcp").kind).toBe(
+      "session_continuing",
+    );
+    expect(classifyMethod("notifications/unknown", "mcp").kind).toBe(
+      "session_continuing",
+    );
     expect(classifyMethod("tools/call", "mcp").kind).toBe("session_opening");
     expect(classifyMethod("tasks/get", "agent").kind).toBe(
       "session_continuing",
@@ -267,7 +279,12 @@ describe("upstream headers + allowlist", () => {
       "X-Forwarded-Email": "evil@example.com",
       "X-Forwarded-Preferred-Username": "evil",
       "X-Forwarded-Access-Token": "stolen",
+      "X-Forwarded-Host": "evil.example",
+      "X-Forwarded-For": "1.2.3.4",
+      "X-Forwarded-Proto": "https",
+      Forwarded: "for=1.2.3.4",
       "X-Real-IP": "1.2.3.4",
+      "Mcp-Session-Id": "victim-session",
       "Content-Type": "application/json",
       [SIGNED_PAYMENT_HEADER]: "forged",
     });
@@ -279,7 +296,12 @@ describe("upstream headers + allowlist", () => {
     expect(stripped.get("x-forwarded-email")).toBeNull();
     expect(stripped.get("x-forwarded-preferred-username")).toBeNull();
     expect(stripped.get("x-forwarded-access-token")).toBeNull();
+    expect(stripped.get("x-forwarded-host")).toBeNull();
+    expect(stripped.get("x-forwarded-for")).toBeNull();
+    expect(stripped.get("x-forwarded-proto")).toBeNull();
+    expect(stripped.get("forwarded")).toBeNull();
     expect(stripped.get("x-real-ip")).toBeNull();
+    expect(stripped.get("mcp-session-id")).toBeNull();
     expect(stripped.get("content-type")).toBe("application/json");
     expect(stripped.get(SIGNED_PAYMENT_HEADER.toLowerCase())).toBeNull();
   });
@@ -288,6 +310,7 @@ describe("upstream headers + allowlist", () => {
     const source = new Headers({
       "Content-Type": "application/json",
       "Set-Cookie": "CF_Authorization=x; Path=/",
+      "Mcp-Session-Id": "upstream-session",
       "Cf-Access-Jwt-Assertion": "leak",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Credentials": "true",
@@ -295,6 +318,7 @@ describe("upstream headers + allowlist", () => {
     const sanitized = sanitizeUpstreamResponseHeaders(source);
     expect(sanitized.get("content-type")).toBe("application/json");
     expect(sanitized.get("set-cookie")).toBeNull();
+    expect(sanitized.get("mcp-session-id")).toBeNull();
     expect(sanitized.get("cf-access-jwt-assertion")).toBeNull();
     expect(sanitized.get("access-control-allow-origin")).toBeNull();
     expect(sanitized.get("access-control-allow-credentials")).toBeNull();
@@ -608,6 +632,57 @@ describe("session handler acceptance", () => {
     );
     // Unpaid A2A task poll must not use the shared machine token alone.
     expect(agentTask?.status).toBe(402);
+
+    // Paying on session_continuing must not open a new grant either.
+    const paidContinuing = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/agent/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tasks/get",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-cont",
+        },
+        body: rpc("tasks/get"),
+      }),
+      "rid-11c",
+      {
+        rows: [
+          enabledRow({
+            kind: "agent",
+            requiredScope: "agents-restricted/dummy-fixture",
+            gatewayPath: "/agents/dummy-fixture",
+          }),
+        ],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(paidContinuing?.status).toBe(402);
+
+    const cancelNotify = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "notifications/cancelled",
+        },
+        body: rpc("notifications/cancelled"),
+      }),
+      "rid-11d",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(cancelNotify?.status).toBe(402);
 
     const idpFail = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {

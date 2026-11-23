@@ -12,20 +12,23 @@ export type MethodClass =
   | { kind: "session_continuing"; method: string }
   | { kind: "reject"; reason: string };
 
+/**
+ * Unpaid free methods are discovery/handshake only. They must not act on
+ * shared Keycloak MCP/A2A session state (no cancel/progress/task poll).
+ * `notifications/initialized` is the only free notification; cancel/progress
+ * and unknown `notifications/*` require Layer B (session_continuing).
+ */
 const FREE_MCP = new Set([
   "initialize",
   "ping",
   "tools/list",
   "notifications/initialized",
-  "notifications/cancelled",
-  "notifications/progress",
 ]);
 
 /**
- * A2A task get/poll/cancel must NOT be unpaid-free: they act on tasks created
- * under the shared x402-worker-agent Keycloak identity. Without a Layer B
- * session, any caller could poll/cancel another payer's work. These fall
- * through to session_continuing (require valid Layer B JWT).
+ * A2A task get/poll/cancel and other non-opening methods require a valid
+ * Layer B JWT (session_continuing). Payment alone must not open a grant
+ * on these methods — see session-handler.
  */
 const SESSION_OPENING = new Set([
   "tools/call",
@@ -57,16 +60,14 @@ export function classifyMethod(
   kind: "mcp" | "agent",
 ): MethodClass {
   const normalized = method.trim();
-  if (normalized.startsWith("notifications/")) {
-    return { kind: "free", method: normalized };
-  }
   if (FREE_MCP.has(normalized)) {
     return { kind: "free", method: normalized };
   }
   if (SESSION_OPENING.has(normalized)) {
     return { kind: "session_opening", method: normalized };
   }
-  // tasks/get|cancel|status|resubscribe and other methods require Layer B.
+  // tasks/get|cancel|status|resubscribe, notifications/cancelled|progress,
+  // and other methods require an existing Layer B session.
   void kind;
   return { kind: "session_continuing", method: normalized };
 }

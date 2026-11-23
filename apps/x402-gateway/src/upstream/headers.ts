@@ -12,12 +12,19 @@ const STRIP_EXACT = new Set([
   "cf-access-authenticated-user-email",
   "cookie",
   "x-api-key",
-  // Spoofable identity forwarding (same set as edge-gateway).
+  // Spoofable identity / hop headers (same spirit as edge-gateway).
   "x-forwarded-user",
   "x-forwarded-email",
   "x-forwarded-preferred-username",
   "x-forwarded-access-token",
+  "x-forwarded-host",
+  "x-forwarded-for",
+  "x-forwarded-proto",
   "x-real-ip",
+  "forwarded",
+  // Caller must not pin or replay an upstream MCP session under the
+  // shared Keycloak machine credential.
+  "mcp-session-id",
   // Client-forged payment / session headers
   "x-terrahash-payment-context",
   "x-terrahash-session-token",
@@ -25,10 +32,10 @@ const STRIP_EXACT = new Set([
   "x-payment",
 ]);
 
-const STRIP_PREFIXES = ["x-autopilot-", "cf-access-"] as const;
+const STRIP_PREFIXES = ["x-autopilot-", "cf-access-", "x-forwarded-"] as const;
 
 /** Upstream response headers that must never reach the public x402 host. */
-const RESPONSE_DROP_EXACT = new Set(["set-cookie"]);
+const RESPONSE_DROP_EXACT = new Set(["set-cookie", "mcp-session-id"]);
 const RESPONSE_DROP_PREFIXES = ["cf-access-", "access-control-"] as const;
 
 export const SIGNED_PAYMENT_HEADER = "X-TerraHash-Payment-Context";
