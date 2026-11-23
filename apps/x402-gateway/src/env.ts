@@ -406,3 +406,23 @@ export function idpClientSecret(env: WorkerEnv): string {
 export function idpClientAssertion(env: WorkerEnv): string {
   return trim(env.X402_IDP_CLIENT_ASSERTION);
 }
+
+/** Optional override for x402-worker-mcp; empty → default client id. */
+export function idpClientIdMcp(env: WorkerEnv): string {
+  return trim(env.X402_IDP_CLIENT_ID_MCP);
+}
+
+/** Optional override for x402-worker-agent; empty → default client id. */
+export function idpClientIdAgent(env: WorkerEnv): string {
+  return trim(env.X402_IDP_CLIENT_ID_AGENT);
+}
+
+export function idpClientIdForKind(
+  env: WorkerEnv,
+  kind: "mcp" | "agent",
+): string {
+  if (kind === "mcp") {
+    return idpClientIdMcp(env);
+  }
+  return idpClientIdAgent(env);
+}

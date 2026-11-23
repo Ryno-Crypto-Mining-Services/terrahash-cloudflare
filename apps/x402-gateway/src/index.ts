@@ -18,6 +18,7 @@
 import { handleCdpRequest } from "./cdp";
 import {
   idpClientAssertion,
+  idpClientIdForKind,
   idpClientSecret,
   keycloakTokenUrl,
   paymentContextAud,
@@ -31,6 +32,7 @@ import { healthPayload } from "./health";
 import {
   defaultKeycloakClientId,
   KeycloakClientCredentials,
+  type KeycloakWorkerKind,
 } from "./idp/keycloak";
 import { PAID_ROUTE_ROWS } from "./paid-routes-data";
 import { jsonResponse, textResponse } from "./response";
@@ -41,6 +43,43 @@ import {
   matchPaidSessionPath,
 } from "./session-runtime";
 import { RegistryGatewayForwarder } from "./upstream/registryGateway";
+
+/**
+ * Isolate-local Keycloak clients keyed by kind+clientId. Reusing the client
+ * preserves its in-memory token cache across paid requests in the same isolate.
+ * Per-request scope is passed to getAccessToken (cache keyed by scope inside).
+ */
+const keycloakClientsByKind = new Map<string, KeycloakClientCredentials>();
+
+function keycloakClientFor(
+  env: WorkerEnv,
+  kind: KeycloakWorkerKind,
+  scope: string,
+): KeycloakClientCredentials {
+  const tokenUrl = keycloakTokenUrl(env);
+  const override = idpClientIdForKind(env, kind);
+  const clientId = override || defaultKeycloakClientId(kind);
+  const cacheKey = `${kind}|${clientId}|${tokenUrl}`;
+  let client = keycloakClientsByKind.get(cacheKey);
+  if (!client) {
+    client = new KeycloakClientCredentials({
+      tokenUrl,
+      kind,
+      // Placeholder; getAccessToken always receives the row scope.
+      scope: scope || "openid",
+      clientId,
+      clientSecret: idpClientSecret(env) || undefined,
+      clientAssertion: idpClientAssertion(env) || undefined,
+    });
+    keycloakClientsByKind.set(cacheKey, client);
+  }
+  return client;
+}
+
+/** Test-only: clear isolate Keycloak cache between cases. */
+export function resetKeycloakClientCacheForTests(): void {
+  keycloakClientsByKind.clear();
+}
 
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
@@ -85,15 +124,7 @@ export default {
           rows: PAID_ROUTE_ROWS,
           store: InMemorySessionStoreSingleton,
           forwarder,
-          idpFor: (kind, scope) =>
-            new KeycloakClientCredentials({
-              tokenUrl,
-              kind,
-              scope,
-              clientId: defaultKeycloakClientId(kind),
-              clientSecret: idpClientSecret(env) || undefined,
-              clientAssertion: idpClientAssertion(env) || undefined,
-            }),
+          idpFor: (kind, scope) => keycloakClientFor(env, kind, scope),
           paymentGate: createStubPaymentGate(),
           sessionSigningKey: signingKey,
         });

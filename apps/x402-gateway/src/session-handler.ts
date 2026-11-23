@@ -310,16 +310,8 @@ export async function handlePaidSessionRequest(
     return challenge402(row, requestId);
   }
 
-  const paymentOrChallenge = await deps.paymentGate.requirePayment({
-    request,
-    row,
-    requestId,
-  });
-  if (paymentOrChallenge instanceof Response) {
-    return paymentOrChallenge;
-  }
-
-  // Mint Keycloak BEFORE treating settle as successful delivery path.
+  // Mint Keycloak BEFORE payment/settle so IdP failure can cancel settle
+  // (handler ≥400 / 5xx before charge) when wired through CDP middleware.
   const idpProbe = deps.idpFor(row.kind, row.requiredScope);
   const probe = await idpProbe.getAccessToken(row.requiredScope);
   if (!probe.ok) {
@@ -333,9 +325,20 @@ export async function handlePaidSessionRequest(
     );
   }
 
+  const paymentOrChallenge = await deps.paymentGate.requirePayment({
+    request,
+    row,
+    requestId,
+  });
+  if (paymentOrChallenge instanceof Response) {
+    return paymentOrChallenge;
+  }
+
   let grant = await deps.store.getByIdempotency(
     paymentOrChallenge.idempotencyKey,
     paymentOrChallenge.payer,
+    row.kind,
+    row.slug,
   );
   let sessionJwt: string;
 
@@ -414,7 +417,13 @@ export async function handlePaidSessionRequest(
     request,
   );
   if (upstream.status >= 400) {
-    return jsonResponse({ error: "upstream_error" }, 502, requestId);
+    // Buyer already paid and grant exists — still return the session token
+    // so the client can retry within the entitlement window.
+    return withHeaders(
+      jsonResponse({ error: "upstream_error" }, 502, requestId),
+      requestId,
+      sessionJwt,
+    );
   }
   return withHeaders(upstream, requestId, sessionJwt);
 }

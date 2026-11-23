@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach } from "vitest";
+import { idpClientIdForKind } from "../src/env";
 import {
   KeycloakClientCredentials,
   KEYCLOAK_CLIENT_AGENT,
@@ -202,6 +203,17 @@ describe("Keycloak client", () => {
   it("uses x402-worker-mcp / x402-worker-agent client ids", () => {
     expect(KEYCLOAK_CLIENT_MCP).toBe("x402-worker-mcp");
     expect(KEYCLOAK_CLIENT_AGENT).toBe("x402-worker-agent");
+  });
+
+  it("honors X402_IDP_CLIENT_ID_MCP / AGENT env overrides", () => {
+    expect(idpClientIdForKind({}, "mcp")).toBe("");
+    expect(idpClientIdForKind({}, "agent")).toBe("");
+    expect(
+      idpClientIdForKind({ X402_IDP_CLIENT_ID_MCP: "custom-mcp" }, "mcp"),
+    ).toBe("custom-mcp");
+    expect(
+      idpClientIdForKind({ X402_IDP_CLIENT_ID_AGENT: "custom-agent" }, "agent"),
+    ).toBe("custom-agent");
   });
 
   it("prefers private_key_jwt assertion over secret", async () => {
@@ -650,6 +662,137 @@ describe("session handler acceptance", () => {
       deps,
     );
     expect(wrongSlug?.status).toBe(402);
+  });
+
+  it("scopes idempotency to kind+slug (no cross-product reuse)", async () => {
+    const store = new InMemorySessionStore();
+    const mcpRow = enabledRow({ slug: "dummy-fixture", kind: "mcp" });
+    const agentRow = enabledRow({
+      slug: "dummy-fixture",
+      kind: "agent",
+      requiredScope: "agents-restricted/dummy-fixture",
+      gatewayPath: "/agents/dummy-fixture",
+    });
+    const payment =
+      "eip155:84532:0xabc|tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-cross";
+
+    const openMcp = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment": payment,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-idem-mcp",
+      {
+        rows: [mcpRow, agentRow],
+        store,
+        forwarder: mockForwarder(() => new Response("{}", { status: 200 })),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(openMcp?.status).toBe(200);
+    const mcpToken = openMcp?.headers.get(SESSION_TOKEN_HEADER);
+
+    const openAgent = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/agent/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment": payment,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-idem-agent",
+      {
+        rows: [mcpRow, agentRow],
+        store,
+        forwarder: mockForwarder(() => new Response("{}", { status: 200 })),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(openAgent?.status).toBe(200);
+    const agentToken = openAgent?.headers.get(SESSION_TOKEN_HEADER);
+    expect(agentToken).toBeTruthy();
+    expect(agentToken).not.toBe(mcpToken);
+  });
+
+  it("probes Keycloak before payment so IdP failure never charges", async () => {
+    let paymentCalls = 0;
+    const gate = {
+      async requirePayment() {
+        paymentCalls += 1;
+        return {
+          payer: "eip155:84532:0xabc",
+          settleRef:
+            "tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          idempotencyKey: "idem-before-pay",
+        };
+      },
+    };
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-idp-first",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () =>
+          new KeycloakClientCredentials({
+            tokenUrl: "http://127.0.0.1:9/token",
+            kind: "mcp",
+            scope: "mcp-servers-restricted/dummy-fixture",
+            fetchImpl: async () => new Response("no", { status: 500 }),
+          }),
+        paymentGate: gate,
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(503);
+    expect(paymentCalls).toBe(0);
+  });
+
+  it("returns session token on open-path upstream 502", async () => {
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|idem-502",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-502",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(
+          () => new Response("upstream down", { status: 503 }),
+        ),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(502);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
   });
 
   it("registry forwarder rejects open redirects and attaches Keycloak bearer", async () => {

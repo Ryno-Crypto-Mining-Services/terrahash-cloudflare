@@ -46,9 +46,15 @@ export type SessionPutInput = {
 
 export type SessionStore = {
   getByJti(jti: string): Promise<SessionGrant | null>;
+  /**
+   * Idempotency is scoped to payer + key + kind + slug so a replay on a
+   * different product cannot reuse another grant.
+   */
   getByIdempotency(
     idempotencyKey: string,
     payer: string,
+    kind: PaidRouteKind,
+    slug: string,
   ): Promise<SessionGrant | null>;
   put(input: SessionPutInput): Promise<SessionGrant>;
   increment(
@@ -73,8 +79,13 @@ export class InMemorySessionStore implements SessionStore {
   private readonly byJti = new Map<string, SessionGrant>();
   private readonly byIdempotency = new Map<string, string>();
 
-  private idemKey(idempotencyKey: string, payer: string): string {
-    return `${payer.trim().toLowerCase()}|${idempotencyKey.trim()}`;
+  private idemKey(
+    idempotencyKey: string,
+    payer: string,
+    kind: PaidRouteKind,
+    slug: string,
+  ): string {
+    return `${payer.trim().toLowerCase()}|${idempotencyKey.trim()}|${kind}|${slug}`;
   }
 
   async getByJti(jti: string): Promise<SessionGrant | null> {
@@ -84,8 +95,12 @@ export class InMemorySessionStore implements SessionStore {
   async getByIdempotency(
     idempotencyKey: string,
     payer: string,
+    kind: PaidRouteKind,
+    slug: string,
   ): Promise<SessionGrant | null> {
-    const jti = this.byIdempotency.get(this.idemKey(idempotencyKey, payer));
+    const jti = this.byIdempotency.get(
+      this.idemKey(idempotencyKey, payer, kind, slug),
+    );
     if (!jti) {
       return null;
     }
@@ -96,6 +111,8 @@ export class InMemorySessionStore implements SessionStore {
     const existing = await this.getByIdempotency(
       input.idempotencyKey,
       input.payer,
+      input.kind,
+      input.slug,
     );
     if (existing && !existing.revoked) {
       return existing;
@@ -119,7 +136,7 @@ export class InMemorySessionStore implements SessionStore {
     };
     this.byJti.set(grant.jti, grant);
     this.byIdempotency.set(
-      this.idemKey(grant.idempotencyKey, grant.payer),
+      this.idemKey(grant.idempotencyKey, grant.payer, grant.kind, grant.slug),
       grant.jti,
     );
     return grant;
