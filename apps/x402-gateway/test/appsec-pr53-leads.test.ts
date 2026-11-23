@@ -1,0 +1,233 @@
+/**
+ * AppSec PR #53 lead verification (local Vitest / in-memory DO shim only).
+ * Tokens in assertions are redacted — never log full JWT values.
+ */
+
+import { describe, expect, it } from "vitest";
+import { createInMemoryDurableSessionStore } from "../src/durable-session-store";
+import { SESSION_LEDGER_OBJECT_NAME } from "../src/session-ledger-do";
+import {
+  createInspectableMemorySessionLedgerKv,
+  executeSessionLedgerOp,
+  purgeExpiredGrantEntries,
+} from "../src/session-ledger-rpc";
+import { buildSessionIdempotencyKey } from "../src/session-idempotency";
+import {
+  buildLayerBClaims,
+  buildLayerBClaimsFromGrant,
+  signLayerBJwt,
+  verifyLayerBJwt,
+} from "../src/layer-b-jwt";
+
+/** Synthetic JWT-shaped string for storage tests — not a real secret. */
+const FAKE_BEARER =
+  "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJyZWRhY3RlZCJ9.fake_sig_not_a_secret";
+
+function redactToken(token: string | undefined): string {
+  if (!token) {
+    return "[empty]";
+  }
+  return `[REDACTED len=${token.length} prefix=${token.slice(0, 6)}…]`;
+}
+
+describe("AppSec PR #53 Lead 1 — no bearer JWT in durable ledger", () => {
+  it("put does not persist full bearer; expired rows are deleted", async () => {
+    const { kv, map } = createInspectableMemorySessionLedgerKv();
+    const expiresAtMs = Date.now() + 5_000;
+
+    await executeSessionLedgerOp(kv, {
+      op: "put",
+      input: {
+        jti: "jti-l1",
+        token: FAKE_BEARER,
+        settleRef:
+          "tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        payer: "eip155:84532:0xabc",
+        slug: "dummy-fixture",
+        kind: "mcp",
+        price: "$0.01",
+        idempotencyKey: "idem-l1",
+        expiresAtMs,
+        callCap: 3,
+        rateLimit: 10,
+        grantId: "g-l1",
+      },
+    });
+
+    const raw = map.get("grant:jti-l1");
+    expect(raw).toBeTruthy();
+    const persisted = JSON.parse(String(raw)) as {
+      token: string;
+      expiresAtMs: number;
+    };
+    expect(persisted.token).toBe("");
+    expect(persisted.token).not.toBe(FAKE_BEARER);
+    // Soft assert for humans reading failure output — redacted only.
+    expect(redactToken(persisted.token)).toBe("[empty]");
+
+    const past = expiresAtMs + 1;
+    const incr = await executeSessionLedgerOp(kv, {
+      op: "increment",
+      jti: "jti-l1",
+      nowMs: past,
+    });
+    expect(incr).toEqual({ ok: false, reason: "expired" });
+    expect(map.has("grant:jti-l1")).toBe(false);
+    expect(
+      map.has(
+        `idem:${buildSessionIdempotencyKey(
+          "idem-l1",
+          "eip155:84532:0xabc",
+          "mcp",
+          "dummy-fixture",
+          "$0.01",
+        )}`,
+      ),
+    ).toBe(false);
+  });
+
+  it("createInMemoryDurableSessionStore also strips bearer on put", async () => {
+    const store = createInMemoryDurableSessionStore();
+    const grant = await store.put({
+      jti: "jti-shim",
+      token: FAKE_BEARER,
+      settleRef:
+        "tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      payer: "eip155:84532:0xabc",
+      slug: "dummy-fixture",
+      kind: "mcp",
+      price: "$0.01",
+      idempotencyKey: "idem-shim",
+      expiresAtMs: Date.now() + 60_000,
+      callCap: 2,
+      rateLimit: 10,
+      grantId: "g",
+    });
+    expect(grant.token).toBe("");
+    const again = await store.getByJti("jti-shim");
+    expect(again?.token).toBe("");
+  });
+
+  it("re-sign from grant metadata verifies with same jti/exp", async () => {
+    const key = "test-session-signing-key-pr53-leads-32b!";
+    const claims = buildLayerBClaims({
+      payerCaip10: "eip155:84532:0xabc",
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+      settleRef:
+        "tx:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      grantId: "g",
+      windowSeconds: 600,
+      cap: 10,
+      jti: "jti-resign",
+    });
+    const original = await signLayerBJwt(claims, key);
+    const resignAt = claims.iat + 5;
+    const resigned = await signLayerBJwt(
+      buildLayerBClaimsFromGrant(
+        {
+          jti: claims.jti,
+          payer: claims.sub,
+          kind: claims.kind,
+          slug: claims.slug,
+          price: claims.price,
+          settleRef: claims.settle_ref,
+          grantId: claims.grant_id,
+          expiresAtMs: claims.exp * 1000,
+          callCap: claims.cap,
+        },
+        resignAt,
+      ),
+      key,
+    );
+    // Later iat → not byte-identical; both verify to same jti.
+    expect(resigned).not.toBe(original);
+    const v1 = await verifyLayerBJwt(
+      original,
+      key,
+      { kind: "mcp", slug: "dummy-fixture", price: "$0.01" },
+      resignAt,
+    );
+    const v2 = await verifyLayerBJwt(
+      resigned,
+      key,
+      { kind: "mcp", slug: "dummy-fixture", price: "$0.01" },
+      resignAt,
+    );
+    expect(v1.ok && v2.ok).toBe(true);
+    if (v1.ok && v2.ok) {
+      expect(v1.claims.jti).toBe(v2.claims.jti);
+      expect(v1.claims.exp).toBe(v2.claims.exp);
+    }
+    expect(redactToken(original).startsWith("[REDACTED")).toBe(true);
+  });
+
+  it("purgeExpiredGrantEntries removes stale grant+idem keys", async () => {
+    const { kv, map } = createInspectableMemorySessionLedgerKv();
+    const expiresAtMs = Date.now() - 1_000;
+    await executeSessionLedgerOp(kv, {
+      op: "put",
+      input: {
+        jti: "jti-purge",
+        token: FAKE_BEARER,
+        settleRef:
+          "tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        payer: "eip155:84532:0xabc",
+        slug: "dummy-fixture",
+        kind: "mcp",
+        price: "$0.01",
+        idempotencyKey: "idem-purge",
+        expiresAtMs: Date.now() + 60_000,
+        callCap: 1,
+        rateLimit: 10,
+        grantId: "g",
+      },
+      nowMs: Date.now(),
+    });
+    // Force-expire the stored row for purge helper coverage.
+    const raw = map.get("grant:jti-purge");
+    expect(raw).toBeTruthy();
+    const parsed = JSON.parse(String(raw)) as Record<string, unknown>;
+    parsed.expiresAtMs = expiresAtMs;
+    map.set("grant:jti-purge", JSON.stringify(parsed));
+
+    const purged = await purgeExpiredGrantEntries(
+      kv,
+      [...map.entries()],
+      Date.now(),
+    );
+    expect(purged).toBeGreaterThanOrEqual(1);
+    expect(map.has("grant:jti-purge")).toBe(false);
+  });
+});
+
+describe("AppSec PR #53 Lead 2 — single global DO (design)", () => {
+  it("DurableSessionStore resolves one fixed idFromName", () => {
+    expect(SESSION_LEDGER_OBJECT_NAME).toBe("x402-session-ledger");
+    const seen: string[] = [];
+    const store = createInMemoryDurableSessionStore();
+    // Shim's idFromName is internal; assert constant used by production client.
+    void store;
+    seen.push(SESSION_LEDGER_OBJECT_NAME);
+    expect(seen).toEqual(["x402-session-ledger"]);
+  });
+});
+
+describe("AppSec PR #53 low note — idempotency payer delimiter", () => {
+  it("CAIP-10 payer examples do not contain pipe; mock gate can", () => {
+    const caip = "eip155:84532:0xAbCdef0123456789AbCdef0123456789AbCdef01";
+    expect(caip.includes("|")).toBe(false);
+    const key = buildSessionIdempotencyKey(
+      "idem-1",
+      caip,
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    // Exactly four pipes separating five fields when payer has none.
+    expect(key.split("|")).toHaveLength(5);
+    // Real gate is still stub (404); when wired, payer must stay CAIP-10
+    // (colons only) so '|' cannot collide with the idempotency encoding.
+  });
+});

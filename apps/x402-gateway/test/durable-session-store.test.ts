@@ -125,7 +125,9 @@ describe("in-memory durable shim SessionStore", () => {
     expect(grant.callCount).toBe(0);
 
     const byJti = await store.getByJti("jti-1");
-    expect(byJti?.token).toBe("tok");
+    // AppSec L1: bearer JWT is not persisted.
+    expect(byJti?.token).toBe("");
+    expect(byJti?.jti).toBe("jti-1");
 
     const byIdem = await store.getByIdempotency(
       "idem-a",
@@ -204,7 +206,7 @@ describe("in-memory durable shim SessionStore", () => {
       grantId: "g",
     });
     expect(second.jti).toBe(first.jti);
-    expect(second.token).toBe("t1");
+    expect(second.token).toBe("");
   });
 
   it("caps increments", async () => {
@@ -236,6 +238,7 @@ describe("in-memory durable shim SessionStore", () => {
 describe("SessionLedgerDO fetch handler", () => {
   it("serves RPC through classic DO constructor + Map storage", async () => {
     const map = new Map<string, unknown>();
+    let alarmAt: number | null = null;
     const doInstance = new SessionLedgerDO({
       storage: {
         async get(key: string) {
@@ -244,8 +247,30 @@ describe("SessionLedgerDO fetch handler", () => {
         async put(key: string, value: unknown) {
           map.set(key, value);
         },
+        async delete(key: string) {
+          map.delete(key);
+        },
+        async list(options?: { prefix?: string }) {
+          const out = new Map<string, unknown>();
+          for (const [key, value] of map) {
+            if (!options?.prefix || key.startsWith(options.prefix)) {
+              out.set(key, value);
+            }
+          }
+          return out;
+        },
+        async setAlarm(scheduledTime: Date | number) {
+          alarmAt =
+            typeof scheduledTime === "number"
+              ? scheduledTime
+              : scheduledTime.getTime();
+        },
+        async getAlarm() {
+          return alarmAt;
+        },
       },
     });
+    const expiresAtMs = Date.now() + 60_000;
     const putRes = await doInstance.fetch(
       new Request("https://do/rpc", {
         method: "POST",
@@ -253,14 +278,14 @@ describe("SessionLedgerDO fetch handler", () => {
           op: "put",
           input: {
             jti: "do-jti",
-            token: "tok",
+            token: "tok-should-not-persist",
             settleRef: "tx:do",
             payer: "eip155:84532:0xabc",
             slug: "dummy-fixture",
             kind: "mcp",
             price: "$0.01",
             idempotencyKey: "idem-do",
-            expiresAtMs: Date.now() + 60_000,
+            expiresAtMs,
             callCap: 2,
             rateLimit: 10,
             grantId: "g",
@@ -271,10 +296,16 @@ describe("SessionLedgerDO fetch handler", () => {
     expect(putRes.status).toBe(200);
     const body = (await putRes.json()) as {
       ok: boolean;
-      result: { jti: string };
+      result: { jti: string; token: string };
     };
     expect(body.ok).toBe(true);
     expect(body.result.jti).toBe("do-jti");
+    expect(body.result.token).toBe("");
+    const raw = map.get("grant:do-jti");
+    expect(typeof raw).toBe("string");
+    const persisted = JSON.parse(String(raw)) as { token: string };
+    expect(persisted.token).toBe("");
+    expect(alarmAt).toBe(expiresAtMs);
   });
 });
 

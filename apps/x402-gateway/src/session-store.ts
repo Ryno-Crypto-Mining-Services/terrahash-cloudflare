@@ -20,7 +20,11 @@ import {
 export type SessionGrant = {
   /** Layer B jti — primary counter key. */
   jti: string;
-  /** Compact Layer B JWT (optional cache; client may resend). */
+  /**
+   * Layer B JWT cache — always empty in persisted stores (AppSec PR #53 L1).
+   * Clients resend `X-TerraHash-Session-Token`; idempotent payment replay
+   * re-signs from grant metadata instead of reading a stored bearer.
+   */
   token: string;
   settleRef: string;
   payer: string;
@@ -83,8 +87,36 @@ export class InMemorySessionStore implements SessionStore {
   private readonly byJti = new Map<string, SessionGrant>();
   private readonly byIdempotency = new Map<string, string>();
 
+  private deleteGrant(grant: SessionGrant): void {
+    this.byJti.delete(grant.jti);
+    this.byIdempotency.delete(
+      buildSessionIdempotencyKey(
+        grant.idempotencyKey,
+        grant.payer,
+        grant.kind,
+        grant.slug,
+        grant.price,
+      ),
+    );
+  }
+
+  private activeByJti(
+    jti: string,
+    nowMs: number = Date.now(),
+  ): SessionGrant | null {
+    const grant = this.byJti.get(jti) ?? null;
+    if (!grant) {
+      return null;
+    }
+    if (nowMs >= grant.expiresAtMs) {
+      this.deleteGrant(grant);
+      return null;
+    }
+    return grant;
+  }
+
   async getByJti(jti: string): Promise<SessionGrant | null> {
-    return this.byJti.get(jti) ?? null;
+    return this.activeByJti(jti);
   }
 
   async getByIdempotency(
@@ -100,32 +132,31 @@ export class InMemorySessionStore implements SessionStore {
     if (!jti) {
       return null;
     }
-    return this.getByJti(jti);
+    return this.activeByJti(jti);
   }
 
   async put(input: SessionPutInput): Promise<SessionGrant> {
-    const existing = await this.getByIdempotency(
+    const key = buildSessionIdempotencyKey(
       input.idempotencyKey,
       input.payer,
       input.kind,
       input.slug,
       input.price,
     );
-    if (existing && !existing.revoked) {
-      return existing;
+    const existingJti = this.byIdempotency.get(key);
+    if (existingJti) {
+      const existing = this.byJti.get(existingJti);
+      if (existing) {
+        if (Date.now() >= existing.expiresAtMs) {
+          this.deleteGrant(existing);
+        } else if (!existing.revoked) {
+          return existing;
+        }
+      }
     }
     const grant = createGrantFromPut(input);
     this.byJti.set(grant.jti, grant);
-    this.byIdempotency.set(
-      buildSessionIdempotencyKey(
-        grant.idempotencyKey,
-        grant.payer,
-        grant.kind,
-        grant.slug,
-        grant.price,
-      ),
-      grant.jti,
-    );
+    this.byIdempotency.set(key, grant.jti);
     return grant;
   }
 
@@ -136,7 +167,12 @@ export class InMemorySessionStore implements SessionStore {
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   > {
-    const result = applySessionIncrement(this.byJti.get(jti), nowMs);
+    const current = this.byJti.get(jti);
+    if (current && nowMs >= current.expiresAtMs) {
+      this.deleteGrant(current);
+      return { ok: false, reason: "expired" };
+    }
+    const result = applySessionIncrement(current, nowMs);
     if (result.ok) {
       this.byJti.set(jti, result.grant);
     }

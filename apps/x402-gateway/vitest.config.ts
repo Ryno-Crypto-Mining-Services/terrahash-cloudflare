@@ -24,6 +24,7 @@ export default defineConfig({
             "test/session-mvp.test.ts",
             "test/prearm-appsec-residuals.test.ts",
             "test/appsec-pr51-leads.test.ts",
+            "test/appsec-pr53-leads.test.ts",
             "test/durable-session-store.test.ts",
           ],
           environment: "node",

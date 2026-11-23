@@ -189,3 +189,40 @@ export function buildLayerBClaims(input: {
     ver: LAYER_B_VER,
   };
 }
+
+/**
+ * Re-sign Layer B claims from a persisted grant (no stored bearer).
+ * Preserves jti + exp; refreshes iat/nbf to nowSec.
+ */
+export function buildLayerBClaimsFromGrant(
+  grant: {
+    jti: string;
+    payer: string;
+    kind: PaidRouteKind;
+    slug: string;
+    price: string;
+    settleRef: string;
+    grantId: string;
+    expiresAtMs: number;
+    callCap: number;
+  },
+  nowSec: number = Math.floor(Date.now() / 1000),
+): LayerBClaims {
+  return {
+    iss: LAYER_B_ISS,
+    aud: LAYER_B_AUD,
+    sub: grant.payer,
+    jti: grant.jti,
+    scope: layerBScope(grant.kind, grant.slug),
+    kind: grant.kind,
+    slug: grant.slug,
+    price: grant.price,
+    settle_ref: grant.settleRef,
+    grant_id: grant.grantId,
+    iat: nowSec,
+    nbf: nowSec,
+    exp: Math.floor(grant.expiresAtMs / 1000),
+    cap: grant.callCap,
+    ver: LAYER_B_VER,
+  };
+}

@@ -9,10 +9,17 @@ export type IncrementResult =
   | { ok: true; grant: SessionGrant }
   | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" };
 
+/**
+ * Build a grant record for persistence.
+ *
+ * AppSec (PR #53 L1): never persist the Layer B bearer JWT. Callers may still
+ * pass `input.token` for API compatibility; it is discarded. Idempotent replay
+ * must re-sign from grant metadata (see session-handler).
+ */
 export function createGrantFromPut(input: SessionPutInput): SessionGrant {
   return {
     jti: input.jti,
-    token: input.token,
+    token: "",
     settleRef: input.settleRef,
     payer: input.payer,
     slug: input.slug,

@@ -19,10 +19,11 @@ import type { SessionGrant, SessionPutInput } from "./session-store";
 export type SessionLedgerKv = {
   get(key: string): Promise<string | null>;
   put(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
 };
 
 export type SessionLedgerOp =
-  | { op: "getByJti"; jti: string }
+  | { op: "getByJti"; jti: string; nowMs?: number }
   | {
       op: "getByIdempotency";
       idempotencyKey: string;
@@ -30,8 +31,9 @@ export type SessionLedgerOp =
       kind: PaidRouteKind;
       slug: string;
       price: string;
+      nowMs?: number;
     }
-  | { op: "put"; input: SessionPutInput }
+  | { op: "put"; input: SessionPutInput; nowMs?: number }
   | { op: "increment"; jti: string; nowMs: number }
   | { op: "revoke"; jti: string };
 
@@ -43,6 +45,23 @@ function idemKeyStorage(key: string): string {
   return `idem:${key}`;
 }
 
+function grantIdemStorageKey(grant: SessionGrant): string {
+  return idemKeyStorage(
+    buildSessionIdempotencyKey(
+      grant.idempotencyKey,
+      grant.payer,
+      grant.kind,
+      grant.slug,
+      grant.price,
+    ),
+  );
+}
+
+/** Persist grant without a Layer B bearer (AppSec PR #53 L1). */
+function grantForStorage(grant: SessionGrant): SessionGrant {
+  return { ...grant, token: "" };
+}
+
 async function readGrant(
   kv: SessionLedgerKv,
   jti: string,
@@ -52,7 +71,9 @@ async function readGrant(
     return null;
   }
   try {
-    return JSON.parse(raw) as SessionGrant;
+    const parsed = JSON.parse(raw) as SessionGrant;
+    // Defense in depth: never surface a persisted bearer even from old rows.
+    return { ...parsed, token: "" };
   } catch {
     return null;
   }
@@ -62,7 +83,35 @@ async function writeGrant(
   kv: SessionLedgerKv,
   grant: SessionGrant,
 ): Promise<void> {
-  await kv.put(grantKey(grant.jti), JSON.stringify(grant));
+  await kv.put(grantKey(grant.jti), JSON.stringify(grantForStorage(grant)));
+}
+
+async function deleteGrantRecord(
+  kv: SessionLedgerKv,
+  grant: SessionGrant,
+): Promise<void> {
+  await kv.delete(grantKey(grant.jti));
+  await kv.delete(grantIdemStorageKey(grant));
+}
+
+/**
+ * If the grant is past expiresAtMs, delete grant + idem index and return null.
+ * Callers pass nowMs so Vitest can advance time without waiting.
+ */
+async function readActiveGrant(
+  kv: SessionLedgerKv,
+  jti: string,
+  nowMs: number,
+): Promise<SessionGrant | null> {
+  const grant = await readGrant(kv, jti);
+  if (!grant) {
+    return null;
+  }
+  if (nowMs >= grant.expiresAtMs) {
+    await deleteGrantRecord(kv, grant);
+    return null;
+  }
+  return grant;
 }
 
 export async function executeSessionLedgerOp(
@@ -71,10 +120,12 @@ export async function executeSessionLedgerOp(
 ): Promise<unknown> {
   switch (body.op) {
     case "getByJti": {
-      const grant = await readGrant(kv, body.jti);
+      const nowMs = body.nowMs ?? Date.now();
+      const grant = await readActiveGrant(kv, body.jti, nowMs);
       return grant ? cloneGrant(grant) : null;
     }
     case "getByIdempotency": {
+      const nowMs = body.nowMs ?? Date.now();
       const key = buildSessionIdempotencyKey(
         body.idempotencyKey,
         body.payer,
@@ -86,10 +137,11 @@ export async function executeSessionLedgerOp(
       if (!jti) {
         return null;
       }
-      const grant = await readGrant(kv, jti);
+      const grant = await readActiveGrant(kv, jti, nowMs);
       return grant ? cloneGrant(grant) : null;
     }
     case "put": {
+      const nowMs = body.nowMs ?? Date.now();
       const key = buildSessionIdempotencyKey(
         body.input.idempotencyKey,
         body.input.payer,
@@ -100,8 +152,12 @@ export async function executeSessionLedgerOp(
       const existingJti = await kv.get(idemKeyStorage(key));
       if (existingJti) {
         const existing = await readGrant(kv, existingJti);
-        if (existing && !existing.revoked) {
-          return cloneGrant(existing);
+        if (existing) {
+          if (nowMs >= existing.expiresAtMs) {
+            await deleteGrantRecord(kv, existing);
+          } else if (!existing.revoked) {
+            return cloneGrant(grantForStorage(existing));
+          }
         }
       }
       const grant = createGrantFromPut(body.input);
@@ -111,6 +167,10 @@ export async function executeSessionLedgerOp(
     }
     case "increment": {
       const grant = await readGrant(kv, body.jti);
+      if (grant && body.nowMs >= grant.expiresAtMs) {
+        await deleteGrantRecord(kv, grant);
+        return { ok: false as const, reason: "expired" as const };
+      }
       const result = applySessionIncrement(grant, body.nowMs);
       if (result.ok) {
         await writeGrant(kv, result.grant);
@@ -132,6 +192,37 @@ export async function executeSessionLedgerOp(
       return _exhaustive;
     }
   }
+}
+
+/**
+ * Delete expired grant rows given raw `grant:<jti>` storage entries.
+ * Used by SessionLedgerDO.alarm (and tests). Idem index keys are removed
+ * via grant metadata.
+ */
+export async function purgeExpiredGrantEntries(
+  kv: SessionLedgerKv,
+  entries: Iterable<[string, string]>,
+  nowMs: number,
+): Promise<number> {
+  let purged = 0;
+  for (const [key, raw] of entries) {
+    if (!key.startsWith("grant:")) {
+      continue;
+    }
+    let grant: SessionGrant;
+    try {
+      grant = JSON.parse(raw) as SessionGrant;
+    } catch {
+      await kv.delete(key);
+      purged += 1;
+      continue;
+    }
+    if (nowMs >= grant.expiresAtMs) {
+      await deleteGrantRecord(kv, { ...grant, token: "" });
+      purged += 1;
+    }
+  }
+  return purged;
 }
 
 export async function handleSessionLedgerRpc(
@@ -168,5 +259,32 @@ export function createMemorySessionLedgerKv(): SessionLedgerKv {
     async put(key: string, value: string): Promise<void> {
       map.set(key, value);
     },
+    async delete(key: string): Promise<void> {
+      map.delete(key);
+    },
   };
+}
+
+/**
+ * Test helper: same as createMemorySessionLedgerKv but exposes the Map so
+ * AppSec / unit tests can assert raw persisted rows (tokens redacted in
+ * assertions — never log full JWT values).
+ */
+export function createInspectableMemorySessionLedgerKv(): {
+  kv: SessionLedgerKv;
+  map: Map<string, string>;
+} {
+  const map = new Map<string, string>();
+  const kv: SessionLedgerKv = {
+    async get(key: string): Promise<string | null> {
+      return map.get(key) ?? null;
+    },
+    async put(key: string, value: string): Promise<void> {
+      map.set(key, value);
+    },
+    async delete(key: string): Promise<void> {
+      map.delete(key);
+    },
+  };
+  return { kv, map };
 }

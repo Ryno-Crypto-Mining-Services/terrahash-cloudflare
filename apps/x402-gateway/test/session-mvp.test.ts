@@ -498,7 +498,25 @@ describe("session handler acceptance", () => {
       deps,
     );
     expect(replay?.status).toBe(200);
-    expect(replay?.headers.get(SESSION_TOKEN_HEADER)).toBe(session);
+    const replaySession = replay?.headers.get(SESSION_TOKEN_HEADER);
+    expect(replaySession).toBeTruthy();
+    // AppSec PR #53 L1: idempotent replay re-signs (same jti/exp); JWT
+    // bytes may differ because stores no longer persist the bearer.
+    const openClaims = await verifyLayerBJwt(session!, SIGNING_KEY, {
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+    });
+    const replayClaims = await verifyLayerBJwt(replaySession!, SIGNING_KEY, {
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+    });
+    expect(openClaims.ok && replayClaims.ok).toBe(true);
+    if (openClaims.ok && replayClaims.ok) {
+      expect(replayClaims.claims.jti).toBe(openClaims.claims.jti);
+      expect(replayClaims.claims.exp).toBe(openClaims.claims.exp);
+    }
 
     const reuse = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
