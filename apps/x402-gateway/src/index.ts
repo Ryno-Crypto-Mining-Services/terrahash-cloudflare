@@ -107,10 +107,18 @@ export default {
       const baseUrl = registryGatewayBaseUrl(env);
       const tokenUrl = keycloakTokenUrl(env);
       const signingKey = sessionSigningKey(env);
+      const paymentSigningKey = paymentContextSigningKey(env);
 
-      // Without allowlisted upstream + Keycloak token URL + session key,
-      // keep fail-closed 404 (matches stub default; no 402 leak for disabled ops).
-      if (!baseUrl || !tokenUrl || !signingKey || settleMode(env) === "stub") {
+      // Without allowlisted upstream + Keycloak token URL + session key +
+      // payment-context signing key, keep fail-closed 404 (matches stub
+      // default; no 402 leak / no unsigned-test forward for disabled ops).
+      if (
+        !baseUrl ||
+        !tokenUrl ||
+        !signingKey ||
+        !paymentSigningKey ||
+        settleMode(env) === "stub"
+      ) {
         return textResponse("Not Found", 404, requestId);
       }
 
@@ -118,7 +126,7 @@ export default {
         const forwarder = new RegistryGatewayForwarder({
           baseUrl,
           paymentAud: paymentContextAud(env),
-          signingKey: paymentContextSigningKey(env) || undefined,
+          signingKey: paymentSigningKey,
         });
         const response = await handlePaidSessionRequest(request, requestId, {
           rows: PAID_ROUTE_ROWS,

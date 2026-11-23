@@ -285,6 +285,9 @@ describe("upstream headers + allowlist", () => {
       Forwarded: "for=1.2.3.4",
       "X-Real-IP": "1.2.3.4",
       "Mcp-Session-Id": "victim-session",
+      "Proxy-Authorization": "Basic YWRtaW46eA==",
+      "X-User-Id": "attacker",
+      "X-Scope": "admin",
       "Content-Type": "application/json",
       [SIGNED_PAYMENT_HEADER]: "forged",
     });
@@ -302,6 +305,9 @@ describe("upstream headers + allowlist", () => {
     expect(stripped.get("forwarded")).toBeNull();
     expect(stripped.get("x-real-ip")).toBeNull();
     expect(stripped.get("mcp-session-id")).toBeNull();
+    expect(stripped.get("proxy-authorization")).toBeNull();
+    expect(stripped.get("x-user-id")).toBeNull();
+    expect(stripped.get("x-scope")).toBeNull();
     expect(stripped.get("content-type")).toBe("application/json");
     expect(stripped.get(SIGNED_PAYMENT_HEADER.toLowerCase())).toBeNull();
   });
@@ -344,10 +350,12 @@ describe("upstream headers + allowlist", () => {
       aud: "terrahash-registry-gateway",
       signingKey: PAYMENT_KEY,
     });
+    const at = { nowSec: 1_700_000_100 };
     const verified = await verifySignedPaymentHeader(
       raw,
       PAYMENT_KEY,
       "terrahash-registry-gateway",
+      at,
     );
     expect(verified?.slug).toBe("dummy-fixture");
     expect(
@@ -355,6 +363,7 @@ describe("upstream headers + allowlist", () => {
         raw,
         "wrong",
         "terrahash-registry-gateway",
+        at,
       ),
     ).toBeNull();
   });

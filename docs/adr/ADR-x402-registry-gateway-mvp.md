@@ -187,7 +187,8 @@ client → x402-gateway (402, verify, settle, Layer B session)
 ```
 
 `InternalPaymentContext` claims: `slug`, `payer`, `settle_ref`, `session_exp`,
-`aud`, `jti`; short TTL; asymmetric signature; binding names only.
+`aud`, `jti`; short TTL; HMAC signature (MVP); binding names only. Consumers
+must reject `session_exp <= now` and replayed `jti` (durable seen-jti store).
 
 edge-gateway: accept binding requests only with valid context; hold registry
 allowlist + Keycloak clients; strip headers; reject missing context; keep

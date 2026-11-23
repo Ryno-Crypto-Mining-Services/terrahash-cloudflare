@@ -92,8 +92,8 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 | `KEYCLOAK_TOKEN_URL` / `KEYCLOAK_ISSUER` | Keycloak token/issuer URLs (bindings; do not hardcode host)                                                                                  |
 | `X402_IDP_CLIENT_SECRET`                 | Keycloak client_secret fallback for `x402-worker-*`                                                                                          |
 | `X402_IDP_CLIENT_ASSERTION`              | Preferred private_key_jwt assertion for `x402-worker-*`                                                                                      |
-| `X402_SESSION_SIGNING_KEY`               | HMAC key for Layer B session JWTs                                                                                                            |
-| `X402_PAYMENT_CONTEXT_SIGNING_KEY`       | HMAC key for signed payer/settle upstream header (not Layer B)                                                                               |
+| `X402_SESSION_SIGNING_KEY`               | HMAC key for Layer B session JWTs (required to arm paid session path)                                                                        |
+| `X402_PAYMENT_CONTEXT_SIGNING_KEY`       | HMAC key for signed payer/settle upstream header (not Layer B; required to arm paid session path — fail-closed if missing; never unsigned)   |
 
 ## Registry session sale (MVP)
 
@@ -112,6 +112,17 @@ Worker secret binding names.
 
 **Layer B:** Worker-signed session JWT (`x402.session:<kind>:<slug>`); never
 forwarded upstream. Counters keyed by `jti`.
+
+**Signed payment-context header (Worker → registry):** envelope fields
+`slug`, `payer`, `settle_ref`, `session_exp`, `aud`, `jti`, `sig` (HMAC).
+The Worker is the producer (`buildSignedPaymentHeader`). Registry / edge
+consumers must verify with `verifySignedPaymentHeader` and:
+
+1. Reject when `session_exp <= now` (clock skew tolerance is a consumer policy).
+2. Reject replayed `jti` values via a durable seen-jti store (KV / DO / shared
+   cache) with TTL at least through `session_exp`. The helper
+   `createJtiReplayGuard` is in-memory only (tests / single-isolate); do not
+   treat it as multi-instance production storage.
 
 Defaults keep settle stubbed and every new price row `enabled=false`. Live
 sale also waits on a durable session store and Keycloak client registration

@@ -47,14 +47,15 @@ export type SessionPutInput = {
 export type SessionStore = {
   getByJti(jti: string): Promise<SessionGrant | null>;
   /**
-   * Idempotency is scoped to payer + key + kind + slug so a replay on a
-   * different product cannot reuse another grant.
+   * Idempotency is scoped to payer + key + kind + slug + price so a replay
+   * on a different product or after a price change cannot reuse another grant.
    */
   getByIdempotency(
     idempotencyKey: string,
     payer: string,
     kind: PaidRouteKind,
     slug: string,
+    price: string,
   ): Promise<SessionGrant | null>;
   put(input: SessionPutInput): Promise<SessionGrant>;
   increment(
@@ -84,8 +85,9 @@ export class InMemorySessionStore implements SessionStore {
     payer: string,
     kind: PaidRouteKind,
     slug: string,
+    price: string,
   ): string {
-    return `${payer.trim().toLowerCase()}|${idempotencyKey.trim()}|${kind}|${slug}`;
+    return `${payer.trim().toLowerCase()}|${idempotencyKey.trim()}|${kind}|${slug}|${price.trim()}`;
   }
 
   async getByJti(jti: string): Promise<SessionGrant | null> {
@@ -97,9 +99,10 @@ export class InMemorySessionStore implements SessionStore {
     payer: string,
     kind: PaidRouteKind,
     slug: string,
+    price: string,
   ): Promise<SessionGrant | null> {
     const jti = this.byIdempotency.get(
-      this.idemKey(idempotencyKey, payer, kind, slug),
+      this.idemKey(idempotencyKey, payer, kind, slug, price),
     );
     if (!jti) {
       return null;
@@ -113,6 +116,7 @@ export class InMemorySessionStore implements SessionStore {
       input.payer,
       input.kind,
       input.slug,
+      input.price,
     );
     if (existing && !existing.revoked) {
       return existing;
@@ -136,7 +140,13 @@ export class InMemorySessionStore implements SessionStore {
     };
     this.byJti.set(grant.jti, grant);
     this.byIdempotency.set(
-      this.idemKey(grant.idempotencyKey, grant.payer, grant.kind, grant.slug),
+      this.idemKey(
+        grant.idempotencyKey,
+        grant.payer,
+        grant.kind,
+        grant.slug,
+        grant.price,
+      ),
       grant.jti,
     );
     return grant;
