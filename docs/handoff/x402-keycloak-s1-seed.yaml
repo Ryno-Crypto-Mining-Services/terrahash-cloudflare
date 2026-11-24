@@ -1,0 +1,123 @@
+# S1 Keycloak client/scope seed — config as code (NAMES ONLY).
+# Source of truth for path scopes: apps/x402-gateway/config/scopes.yml
+# (generated from fixtures; do not hand-edit scopes there).
+#
+# Status: NOT APPLIED. Default recommendation locked for TA-283:
+#   S1 + private_key_jwt + Option A token URL.
+# Elvis OK required before Keycloak create, Helm, BWS, Worker inject, settle.
+# Do not invent secret values. Do not reuse mcp-gateway-m2m / mcp-gateway-web.
+# HOLD merge of terrahash-cloudflare #54 until Elvis OK in his own words.
+#
+# AppSec PR #54 verified leads (doc/seed only — no live apply):
+#   L1: Worker sends a STATIC pre-signed X402_IDP_CLIENT_ASSERTION on every
+#       token request (keycloak.ts prefers assertion; no per-request jti mint).
+#       Treat as bearer secret until rotated; prefer short exp + BWS rotate,
+#       or later Worker mint with unique jti / short exp.
+#   L2: Single shared assertion+secret bindings for BOTH clients — RFC 7523
+#       private_key_jwt sub must equal client_id, so one static JWT cannot
+#       authenticate both x402-worker-mcp and x402-worker-agent. Split
+#       bindings (or secret-only for one client) before dual-client arm.
+#   L3: Do NOT put agent SA in mcp-servers-restricted until agent price rows;
+#       upstream registry maps that group → restricted/read|execute (all
+#       servers listed in those mcp_scopes docs).
+#   L4: Option A public token + client_secret fallback — WAF/Access deferred
+#       in this repo; cross-ref ansible #59 HIGH public Tunnel surface.
+#
+# Companion: docs/handoff/x402-registry-ansible.md
+#            docs/plans/x402-keycloak-s1-ansible-pr-shape.md
+# Project store: docs/x402-keycloak-clients-mutate-prep.md
+# AppSec report: docs/terrahash-cloudflare-pr54-appsec-leads.md (Project store)
+
+version: 1
+recommendation:
+  scope_model: S1
+  authenticator: private_key_jwt
+  authenticator_fallback: client_secret
+  token_path: OptionA
+  enabled_default: false
+
+issuer:
+  # Binding KEYCLOAK_ISSUER (var) — set after Elvis OK; do not hardcode in Worker source.
+  keycloak_issuer: "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway"
+  # Binding KEYCLOAK_TOKEN_URL (var) — Option A public canonical token endpoint.
+  keycloak_token_url: "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway/protocol/openid-connect/token"
+
+do_not_reuse:
+  - mcp-gateway-m2m
+  - mcp-gateway-web
+
+clients:
+  - client_id: x402-worker-mcp
+    public_client: false
+    grant_type: client_credentials
+    service_accounts_enabled: true
+    standard_flow_enabled: false
+    implicit_flow_enabled: false
+    direct_access_grants_enabled: false
+    full_scope_allowed: false
+    preferred_authenticator: private_key_jwt
+    fallback_authenticator: client-secret
+    # Path client scopes below are the least-privilege grant for MCP MVP.
+    # SA group still maps upstream to restricted/read|execute — keep group
+    # only if registry Mongo/custom_scopes for S1 path scopes are also seeded
+    # and group mapping is tightened; otherwise prefer scopes-only.
+    service_account_group: mcp-servers-restricted
+    # Never assign: mcp-servers-unrestricted, mcp-registry-admin, DCR admin, OBO requester.
+    default_client_scopes:
+      - mcp-servers-restricted/btc-insights
+      - mcp-servers-restricted/dummy-fixture
+      - mcp-servers-restricted/profitability-advisor
+    worker_bindings:
+      client_id_override: X402_IDP_CLIENT_ID_MCP
+      # WARNING (AppSec #54 L1/L2): shared MVP bindings — static assertion is
+      # bearer-equivalent; one JWT cannot sub= both client ids. Prefer split
+      # X402_IDP_CLIENT_ASSERTION_MCP / _AGENT (and secrets) before dual arm.
+      assertion: X402_IDP_CLIENT_ASSERTION
+      secret: X402_IDP_CLIENT_SECRET
+
+  - client_id: x402-worker-agent
+    public_client: false
+    grant_type: client_credentials
+    service_accounts_enabled: true
+    standard_flow_enabled: false
+    implicit_flow_enabled: false
+    direct_access_grants_enabled: false
+    full_scope_allowed: false
+    preferred_authenticator: private_key_jwt
+    fallback_authenticator: client-secret
+    # AppSec #54 L3: DROP group until agent price rows exist. Empty OAuth
+    # scopes + mcp-servers-restricted group ⇒ registry can grant all servers
+    # listed under restricted/read|execute via group_mappings.
+    service_account_group: null
+    default_client_scopes: []
+    worker_bindings:
+      client_id_override: X402_IDP_CLIENT_ID_AGENT
+      # Same shared-binding warning as mcp (L2). Do not inject until split
+      # bindings or agent client intentionally unused.
+      assertion: X402_IDP_CLIENT_ASSERTION
+      secret: X402_IDP_CLIENT_SECRET
+
+client_scopes_to_create:
+  - name: mcp-servers-restricted/btc-insights
+    protocol: openid-connect
+  - name: mcp-servers-restricted/dummy-fixture
+    protocol: openid-connect
+  - name: mcp-servers-restricted/profitability-advisor
+    protocol: openid-connect
+
+# Proposed BWS labels (metadata only — do not create without Elvis OK).
+bws_labels_staging:
+  keycloak_token_url: th-autopilot-x402-stg-keycloak-token-url
+  keycloak_issuer: th-autopilot-x402-stg-keycloak-issuer
+  idp_client_assertion: th-autopilot-x402-stg-idp-client-assertion
+  idp_client_secret: th-autopilot-x402-stg-idp-client-secret
+
+registry_followon:
+  # S1 also needs Mongo/custom_scopes docs so auth-server accepts path scopes.
+  # Separate Elvis OK; not Keycloak-only.
+  note: "Seed mcp_scopes / custom_scopes for each path scope name above."
+
+ansible_gate:
+  role_var: mcp_gateway_registry_x402_worker_clients_enabled
+  chart_value: keycloak-configure.x402WorkerClients.enabled
+  inventory_default: false

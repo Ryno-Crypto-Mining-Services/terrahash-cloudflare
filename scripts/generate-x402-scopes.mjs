@@ -61,8 +61,9 @@ const doc = `# Generated from apps/x402-gateway/fixtures/registry/registration-m
 # Layer A Keycloak clients: x402-worker-mcp / x402-worker-agent
 # Restricted path scopes only — never unrestricted/admin/registration.
 #
-# Service-account group → registry mapping: UNVERIFIED offline (see
-# src/idp/keycloak.ts KEYCLOAK_SERVICE_ACCOUNT_GROUP_MAPPING_NOTE).
+# Service-account group → registry mapping: upstream maps
+# mcp-servers-restricted → restricted/read|execute (AppSec #54 L3); live
+# x402-worker-* token claims still UNVERIFIED (see keycloak.ts note).
 
 version: 1
 clients:
