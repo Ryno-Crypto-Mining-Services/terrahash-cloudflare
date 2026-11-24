@@ -37,13 +37,21 @@ describe("AppSec PR #54 Lead 1 — static private_key_jwt assertion reuse", () =
       },
     });
 
-    const a = await client.getAccessToken("mcp-servers-restricted/btc-insights");
-    const b = await client.getAccessToken("mcp-servers-restricted/dummy-fixture");
+    const a = await client.getAccessToken(
+      "mcp-servers-restricted/btc-insights",
+    );
+    const b = await client.getAccessToken(
+      "mcp-servers-restricted/dummy-fixture",
+    );
     expect(a.ok).toBe(true);
     expect(b.ok).toBe(true);
     expect(bodies).toHaveLength(2);
-    expect(bodies[0]).toContain(`client_assertion=${encodeURIComponent(assertion)}`);
-    expect(bodies[1]).toContain(`client_assertion=${encodeURIComponent(assertion)}`);
+    expect(bodies[0]).toContain(
+      `client_assertion=${encodeURIComponent(assertion)}`,
+    );
+    expect(bodies[1]).toContain(
+      `client_assertion=${encodeURIComponent(assertion)}`,
+    );
     expect(bodies[0]).not.toContain("client_secret=");
     expect(bodies[1]).not.toContain("client_secret=");
     // Identical assertion bytes reused — bearer-secret risk if long-lived.
