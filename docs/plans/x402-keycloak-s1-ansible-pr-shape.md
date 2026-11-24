@@ -43,14 +43,17 @@ refs only.
 x402WorkerClients:
   enabled: false
   authenticator: private_key_jwt # fallback: client-secret via Worker binding
-  serviceAccountGroup: mcp-servers-restricted
+  # AppSec #54 L3: per-client SA group — agent must stay null until price rows.
+  serviceAccountGroup: mcp-servers-restricted # default for mcp only
   clients:
     - clientId: x402-worker-mcp
+      serviceAccountGroup: mcp-servers-restricted
       scopes:
         - mcp-servers-restricted/btc-insights
         - mcp-servers-restricted/dummy-fixture
         - mcp-servers-restricted/profitability-advisor
     - clientId: x402-worker-agent
+      serviceAccountGroup: null
       scopes: []
 ```
 
@@ -65,7 +68,8 @@ Mirror the same under umbrella
 # roles/mcp_gateway_registry/defaults/main.yml
 mcp_gateway_registry_x402_worker_clients_enabled: false
 mcp_gateway_registry_x402_worker_authenticator: private_key_jwt
-mcp_gateway_registry_x402_worker_sa_group: mcp-servers-restricted
+mcp_gateway_registry_x402_worker_sa_group: mcp-servers-restricted # mcp default
+mcp_gateway_registry_x402_worker_agent_sa_group: null # AppSec #54 L3
 mcp_gateway_registry_x402_worker_mcp_scopes:
   - mcp-servers-restricted/btc-insights
   - mcp-servers-restricted/dummy-fixture
@@ -111,7 +115,9 @@ When enabled:
      git)
 3. Assign **only** listed scopes as default client scopes (do **not** copy
    `setup_m2m_scopes` which grants unrestricted to `mcp-gateway-m2m`).
-4. Place SA user in group `mcp-servers-restricted` **only**.
+4. Place **mcp** SA user in group `mcp-servers-restricted` **only** when
+   configured. **Do not** assign agent SA to that group while
+   `serviceAccountGroup` / agent scopes are empty (AppSec #54 L3).
 5. Run **after** `setup_obo_exchange` so `create_clients` PUTs cannot erase OBO
    flags on `mcp-gateway-web`. Do **not** mark x402 clients as OBO requesters.
 6. When `enabled: false`, print skip and exit that branch cleanly.

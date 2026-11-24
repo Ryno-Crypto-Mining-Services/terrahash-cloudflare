@@ -43,8 +43,14 @@ MVP MCP scopes:
 - `mcp-servers-restricted/dummy-fixture`
 - `mcp-servers-restricted/profitability-advisor`
 
-Agent scopes: `[]` until agent price rows exist. SA group:
-`mcp-servers-restricted` only.
+Agent scopes: `[]` until agent price rows exist. **AppSec #54 L3:** do **not**
+assign agent SA to `mcp-servers-restricted` until agent price rows + path
+scopes exist — empty OAuth scopes + that group maps (upstream
+`docs/scopes.md` / `docs/keycloak-agent-m2m.md`) to
+`mcp-servers-restricted/read|execute` and can authorize every server listed
+in those Mongo `mcp_scopes` docs. MCP client may keep
+`service_account_group: mcp-servers-restricted` only with S1 path scopes +
+tightened registry seed; agent seed sets `service_account_group: null`.
 
 ### Scope model (S1 locked as recommendation)
 
@@ -85,13 +91,28 @@ KEYCLOAK_TOKEN_URL = https://mcp-gateway.rynocrypto.com/realms/mcp-gateway/proto
 | `X402_IDP_CLIENT_SECRET`                          | secret       | Fallback; shared for both clients today      |
 | `scopes.yml` / `paid-routes.json` `requiredScope` | config       | **Exact S1 path scopes** — no Worker rename  |
 
-**Code gaps (non-blocking for client seed):**
+**Code gaps / AppSec #54 verified leads (HOLD apply; staging plan in Project
+store `docs/terrahash-cloudflare-pr54-appsec-leads.md`):**
 
-1. Assertion is a static secret JWT — rotation via BWS/Worker secret update, or
-   later code to mint from a private key.
-2. Single shared assertion/secret for mcp + agent (split bindings = small
-   Cloudflare change if Elvis wants isolation).
-3. Registry Mongo path-scope seed still required for auth-server to accept S1
+1. **L1 — static assertion reuse:** Worker binding
+   `X402_IDP_CLIENT_ASSERTION` is a **pre-signed JWT** resent on every
+   `client_credentials` mint (`keycloak.ts` L24–25, L130–135). Equivalent to
+   a bearer client secret until `exp`; Keycloak single-use `jti` would break
+   reuse. Prefer short `exp` + BWS rotate, or Worker-side mint with unique
+   `jti` / short `exp` (code change).
+2. **L2 — shared bindings:** One assertion + one secret for both
+   `x402-worker-mcp` and `x402-worker-agent`. RFC 7523 `private_key_jwt`
+   requires `sub`/`iss` = `client_id` — one static JWT cannot authenticate
+   both. Split bindings (or leave agent unarmed) before dual-client inject.
+3. **L3 — agent group:** Drop agent SA group until price rows (seed now
+   `null`). Registry group→scope authz confirmed from upstream docs (not
+   live token).
+4. **L4 — Option A + secret fallback:** Public token URL +
+   `X402_IDP_CLIENT_SECRET` fallback. This repo: WAF “Deferred; no rules”,
+   Access prepare-only/disabled (`service-catalog.md`). Cross-ref ansible
+   **#59 HIGH** public Tunnel admin/Keycloak surface — rate-limit /
+   path-allowlist still Elvis-owned; no live guessing from this verify.
+5. Registry Mongo path-scope seed still required for auth-server to accept S1
    `scope` claims (separate Elvis OK).
 
 ## Exact ansible / chart paths proposed (do not apply)

@@ -71,16 +71,18 @@ export function isAllowedKeycloakTokenUrl(tokenUrl: string): boolean {
 }
 
 /**
- * Documented (UNVERIFIED offline): registry maps Keycloak service-account
- * groups / realm roles into allowed path scopes. Expected pattern from
- * upstream mcp-gateway-registry scopes.md: group names or client scopes
- * appear in the access token `scope` / `realm_access` / `resource_access`
- * claims and the gateway authorizes `mcp-servers-restricted/<path>` only.
- * Live token claim shape for x402-worker-* clients is UNVERIFIED until Elvis
- * registers the clients and returns a sample (redacted) token.
+ * Group → registry authz (AppSec #54 L3): upstream mcp-gateway-registry
+ * `docs/scopes.md` + `docs/keycloak-agent-m2m.md` map Keycloak SA **groups**
+ * (e.g. `mcp-servers-restricted`) via Mongo `mcp_scopes` `group_mappings` to
+ * stock scopes `mcp-servers-restricted/read|execute` (all servers listed in
+ * those docs) — **not** per-slug `mcp-servers-restricted/<path>` alone.
+ * Token `groups` + `scope` are both consumed by auth_server KeycloakProvider.
+ * Live claim shape for x402-worker-* remains UNVERIFIED until Elvis returns a
+ * redacted token after client registration. Prefer path client scopes; drop
+ * agent SA group until agent price rows exist.
  */
 export const KEYCLOAK_SERVICE_ACCOUNT_GROUP_MAPPING_NOTE =
-  "UNVERIFIED offline: expect service-account groups or client scopes to map to mcp-servers-restricted/<path> in registry auth; confirm against a redacted token after client registration.";
+  "AppSec#54: upstream maps SA group mcp-servers-restricted → restricted/read|execute (all listed servers); path scopes are separate. Live x402-worker-* token claims still UNVERIFIED — confirm redacted sample after registration.";
 
 export class KeycloakClientCredentials {
   private cache: CacheEntry | null = null;
