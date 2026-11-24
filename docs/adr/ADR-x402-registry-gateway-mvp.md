@@ -158,9 +158,15 @@ cap** (no refund).
 ### Storage
 
 - `SessionStore` (`get` / `put` / `increment` by jti / `revoke`) with in-memory
-  impl for tests.
-- Durable Object / KV proposal documented; **no live storage binding**.
-- Live sale blocked until durable session ledger exists.
+  impl for tests and default runtime.
+- Durable Object path implemented (`SessionLedgerDO` +
+  `X402_SESSION_STORE_BACKEND=durable` + binding `SESSION_LEDGER`); **checked-in
+  wrangler leaves the binding disabled**. Fail closed when durable is selected
+  but unreachable. Free methods do not use the store.
+- Autopilot `packages/entitlement` remains SSOT; Worker store is enforcement
+  cache; entitlement-report is advisory sync.
+- Live sale still blocked until Elvis enables the durable binding (and other
+  open conflicts).
 
 ## Conflicts table
 

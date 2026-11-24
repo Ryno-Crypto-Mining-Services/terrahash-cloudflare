@@ -125,8 +125,60 @@ consumers must verify with `verifySignedPaymentHeader` and:
    treat it as multi-instance production storage.
 
 Defaults keep settle stubbed and every new price row `enabled=false`. Live
-sale also waits on a durable session store and Keycloak client registration
-(ADR conflicts e/f). `apps/edge-gateway` is unchanged in MVP.
+sale also waits on Keycloak client registration (ADR conflict e) and an
+**enabled** durable session ledger (code path exists; wrangler binding still
+default-off — see below). `apps/edge-gateway` is unchanged in MVP.
+
+### Durable session ledger (default-off)
+
+| Flag / binding               | Default (checked-in wrangler) | Role                                                             |
+| ---------------------------- | ----------------------------- | ---------------------------------------------------------------- |
+| `X402_SESSION_STORE_BACKEND` | unset → **memory**            | `memory` (isolate-local) or `durable` (DO-backed `SessionStore`) |
+| `SESSION_LEDGER`             | **not declared**              | Durable Object namespace for class `SessionLedgerDO`             |
+
+**Behavior:** Grant idempotency key is `payer\|idem\|kind\|slug\|price`. Counters
+are keyed by Layer B `jti`. Revoke is supported. When
+`X402_SESSION_STORE_BACKEND=durable` but `SESSION_LEDGER` is missing or RPC
+fails, paid session paths **fail closed** (503). Free MCP methods never touch
+the store and stay unaffected.
+
+**How to enable (Elvis yes only — this doc does not authorize deploy):**
+
+1. Add to the target wrangler env (staging/production) — do **not** merge this
+   into the default-off checked-in config without explicit approval:
+
+```jsonc
+{
+  "vars": {
+    "X402_SESSION_STORE_BACKEND": "durable",
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SESSION_LEDGER",
+        "class_name": "SessionLedgerDO",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "session-ledger-v1",
+      "new_sqlite_classes": ["SessionLedgerDO"],
+    },
+  ],
+}
+```
+
+2. Ensure `SessionLedgerDO` remains exported from `apps/x402-gateway/src/index.ts`.
+3. Deploy only with separate founder/Elvis approval. Local Vitest uses an
+   in-memory DO/KV shim — no account credentials required.
+
+**SSOT vs advisory:** Autopilot `packages/entitlement` remains the entitlement
+**source of truth**. The Worker durable store is the edge **enforcement cache**
+for Layer B caps/rate. The existing entitlement-report client
+(`X402_ENTITLEMENT_REPORT_ENABLED`, `entitlement-report.ts`) is **advisory
+sync** into Autopilot intake after settle/grant — not a second ledger. When
+reporting is enabled and intake fails, grant create still fail-closes.
 
 ## What this Worker is not
 

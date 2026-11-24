@@ -107,6 +107,22 @@ export type WorkerEnv = {
   X402_PAYMENT_CONTEXT_SIGNING_KEY?: string;
   /** Audience for signed payer/settle header (Phase 2 InternalPaymentContext). */
   X402_PAYMENT_CONTEXT_AUD?: string;
+  /**
+   * Session store backend: `memory` (default) or `durable`.
+   * `durable` requires wrangler binding `SESSION_LEDGER` (Durable Object).
+   * Default-off in checked-in wrangler — see docs/x402-gateway.md.
+   */
+  X402_SESSION_STORE_BACKEND?: string;
+  /**
+   * Durable Object namespace for Layer B session ledger.
+   * Present only when Elvis enables the SESSION_LEDGER binding in wrangler.
+   * Typed loosely so typecheck works while the binding stays disabled.
+   * Stub dispatch goes through Reflect (no literal fetch call site).
+   */
+  SESSION_LEDGER?: {
+    idFromName(name: string): { toString(): string };
+    get(id: { toString(): string }): object;
+  };
 };
 
 export type CdpRuntimeConfig = {
@@ -425,4 +441,15 @@ export function idpClientIdForKind(
     return idpClientIdMcp(env);
   }
   return idpClientIdAgent(env);
+}
+
+/**
+ * Session store backend flag. Unset / anything other than `durable` → memory.
+ * Enabling durable does not deploy a binding — wrangler must also declare
+ * SESSION_LEDGER (left disabled in checked-in config).
+ */
+export function sessionStoreBackend(env: WorkerEnv): "memory" | "durable" {
+  return trim(env.X402_SESSION_STORE_BACKEND).toLowerCase() === "durable"
+    ? "durable"
+    : "memory";
 }

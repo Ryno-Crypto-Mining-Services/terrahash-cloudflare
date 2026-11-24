@@ -58,6 +58,19 @@ if (config.vars?.X402_ENTITLEMENT_REPORT_ENABLED !== "false") {
     "x402 X402_ENTITLEMENT_REPORT_ENABLED must default to false (TA-218 fail closed).",
   );
 }
+if (
+  config.vars?.X402_SESSION_STORE_BACKEND !== undefined &&
+  String(config.vars.X402_SESSION_STORE_BACKEND).toLowerCase() === "durable"
+) {
+  throw new Error(
+    "x402 X402_SESSION_STORE_BACKEND must not default to durable (session ledger default-off).",
+  );
+}
+if (config.durable_objects !== undefined) {
+  throw new Error(
+    "x402 durable_objects must stay unset in checked-in wrangler (SESSION_LEDGER default-off; enable only with Elvis yes).",
+  );
+}
 if (config.vars?.SERVICE_NAME !== "x402-gateway") {
   throw new Error("x402 SERVICE_NAME must remain x402-gateway.");
 }
@@ -139,6 +152,19 @@ function assertSharedEnvShape(environment, selected) {
   if (selected.vars?.X402_ENTITLEMENT_REPORT_ENABLED !== "false") {
     throw new Error(
       `x402 ${environment} must keep X402_ENTITLEMENT_REPORT_ENABLED=false.`,
+    );
+  }
+  if (
+    selected.vars?.X402_SESSION_STORE_BACKEND !== undefined &&
+    String(selected.vars.X402_SESSION_STORE_BACKEND).toLowerCase() === "durable"
+  ) {
+    throw new Error(
+      `x402 ${environment} must not set X402_SESSION_STORE_BACKEND=durable by default.`,
+    );
+  }
+  if (selected.durable_objects !== undefined) {
+    throw new Error(
+      `x402 ${environment} must not declare durable_objects (SESSION_LEDGER default-off).`,
     );
   }
   if (selected.vars?.ORIGIN_BASE_URL !== undefined) {

@@ -9,6 +9,7 @@
 import { KeycloakClientCredentials } from "./idp/keycloak";
 import {
   buildLayerBClaims,
+  buildLayerBClaimsFromGrant,
   signLayerBJwt,
   verifyLayerBJwt,
 } from "./layer-b-jwt";
@@ -403,7 +404,12 @@ export async function handlePaidSessionRequest(
   let sessionJwt: string;
 
   if (grant && !grant.revoked) {
-    sessionJwt = grant.token;
+    // AppSec PR #53 L1: stores do not keep the bearer JWT. Re-sign from
+    // grant metadata (same jti/exp) for idempotent payment replay.
+    sessionJwt = await signLayerBJwt(
+      buildLayerBClaimsFromGrant(grant, nowSec),
+      deps.sessionSigningKey,
+    );
   } else {
     const claims = buildLayerBClaims({
       payerCaip10: paymentOrChallenge.payer,
@@ -441,6 +447,7 @@ export async function handlePaidSessionRequest(
 
     grant = await deps.store.put({
       jti: claims.jti,
+      // Intentionally not persisted by createGrantFromPut / durable write.
       token: sessionJwt,
       settleRef: paymentOrChallenge.settleRef,
       payer: paymentOrChallenge.payer,
@@ -453,7 +460,12 @@ export async function handlePaidSessionRequest(
       rateLimit: row.sessionRateLimit,
       grantId: claims.grant_id,
     });
-    sessionJwt = grant.token;
+    // Re-sign from the grant the store actually kept (concurrent put may
+    // return a different jti). Never return a JWT whose jti is not stored.
+    sessionJwt = await signLayerBJwt(
+      buildLayerBClaimsFromGrant(grant, nowSec),
+      deps.sessionSigningKey,
+    );
   }
 
   const bumped = await deps.store.increment(grant.jti, nowMs);

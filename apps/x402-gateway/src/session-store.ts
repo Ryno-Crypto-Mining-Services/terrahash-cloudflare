@@ -2,17 +2,32 @@
  * Entitlement session store for Layer B grants (counters keyed by jti).
  *
  * In-memory impl is for tests / single-isolate demos only.
- * Live sale is blocked until a durable ledger (proposed: Durable Object per
- * jti/settleRef, or KV+DO hybrid; Autopilot packages/entitlement remains SSOT).
- * Do NOT enable a live storage binding in this MVP.
+ * Durable Object path: `DurableSessionStore` + `SessionLedgerDO` behind
+ * `X402_SESSION_STORE_BACKEND=durable` and binding `SESSION_LEDGER`
+ * (default-off in wrangler — see docs/x402-gateway.md).
+ * Autopilot packages/entitlement remains SSOT; Worker store is enforcement
+ * cache (+ advisory entitlement-report sync when that flag is on).
+ *
+ * AppSec: expired grants must keep their idempotency index so a replayed
+ * payment proof cannot remint a fresh window/cap after expiry.
  */
 
 import type { PaidRouteKind } from "./paid-routes";
+import { buildSessionIdempotencyKey } from "./session-idempotency";
+import {
+  applySessionIncrement,
+  applySessionRevoke,
+  createGrantFromPut,
+} from "./session-ledger-ops";
 
 export type SessionGrant = {
   /** Layer B jti — primary counter key. */
   jti: string;
-  /** Compact Layer B JWT (optional cache; client may resend). */
+  /**
+   * Layer B JWT cache — always empty in persisted stores (AppSec PR #53 L1).
+   * Clients resend `X-TerraHash-Session-Token`; idempotent payment replay
+   * re-signs from grant metadata instead of reading a stored bearer.
+   */
   token: string;
   settleRef: string;
   payer: string;
@@ -49,6 +64,7 @@ export type SessionStore = {
   /**
    * Idempotency is scoped to payer + key + kind + slug + price so a replay
    * on a different product or after a price change cannot reuse another grant.
+   * May return an **expired** grant so callers block remint (increment → 402).
    */
   getByIdempotency(
     idempotencyKey: string,
@@ -70,28 +86,21 @@ export type SessionStore = {
 
 /**
  * Process-local store. Not durable across isolate recycles.
- *
- * Durable Object proposal: one DO id = jti (or settleRef); alarm at exp;
- * atomic increment for callCount/rate window.
- * KV proposal: session:{jti} with expirationTtl; pair with DO for counters
- * because KV lacks safe concurrent increment.
  */
 export class InMemorySessionStore implements SessionStore {
   private readonly byJti = new Map<string, SessionGrant>();
   private readonly byIdempotency = new Map<string, string>();
 
-  private idemKey(
-    idempotencyKey: string,
-    payer: string,
-    kind: PaidRouteKind,
-    slug: string,
-    price: string,
-  ): string {
-    return `${payer.trim().toLowerCase()}|${idempotencyKey.trim()}|${kind}|${slug}|${price.trim()}`;
-  }
-
   async getByJti(jti: string): Promise<SessionGrant | null> {
-    return this.byJti.get(jti) ?? null;
+    const grant = this.byJti.get(jti) ?? null;
+    if (!grant) {
+      return null;
+    }
+    // Layer B continuing path: expired → miss (402). Keep row + idem index.
+    if (Date.now() >= grant.expiresAtMs) {
+      return null;
+    }
+    return grant;
   }
 
   async getByIdempotency(
@@ -102,53 +111,34 @@ export class InMemorySessionStore implements SessionStore {
     price: string,
   ): Promise<SessionGrant | null> {
     const jti = this.byIdempotency.get(
-      this.idemKey(idempotencyKey, payer, kind, slug, price),
+      buildSessionIdempotencyKey(idempotencyKey, payer, kind, slug, price),
     );
     if (!jti) {
       return null;
     }
-    return this.getByJti(jti);
+    // Return expired grants too — payment replay must not remint.
+    return this.byJti.get(jti) ?? null;
   }
 
   async put(input: SessionPutInput): Promise<SessionGrant> {
-    const existing = await this.getByIdempotency(
+    const key = buildSessionIdempotencyKey(
       input.idempotencyKey,
       input.payer,
       input.kind,
       input.slug,
       input.price,
     );
-    if (existing && !existing.revoked) {
-      return existing;
+    const existingJti = this.byIdempotency.get(key);
+    if (existingJti) {
+      const existing = this.byJti.get(existingJti);
+      // Non-revoked (including expired) blocks remint under the same idem key.
+      if (existing && !existing.revoked) {
+        return existing;
+      }
     }
-    const grant: SessionGrant = {
-      jti: input.jti,
-      token: input.token,
-      settleRef: input.settleRef,
-      payer: input.payer,
-      slug: input.slug,
-      kind: input.kind,
-      price: input.price,
-      idempotencyKey: input.idempotencyKey,
-      expiresAtMs: input.expiresAtMs,
-      callCap: input.callCap,
-      callCount: 0,
-      rateLimit: input.rateLimit,
-      recentCallAtMs: [],
-      revoked: false,
-      grantId: input.grantId,
-    };
+    const grant = createGrantFromPut(input);
     this.byJti.set(grant.jti, grant);
-    this.byIdempotency.set(
-      this.idemKey(
-        grant.idempotencyKey,
-        grant.payer,
-        grant.kind,
-        grant.slug,
-        grant.price,
-      ),
-      grant.jti,
-    );
+    this.byIdempotency.set(key, grant.jti);
     return grant;
   }
 
@@ -159,38 +149,21 @@ export class InMemorySessionStore implements SessionStore {
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   > {
-    const grant = this.byJti.get(jti);
-    if (!grant) {
-      return { ok: false, reason: "missing" };
+    const current = this.byJti.get(jti);
+    // Do not drop idempotency on expiry — remint must stay blocked.
+    const result = applySessionIncrement(current, nowMs);
+    if (result.ok) {
+      this.byJti.set(jti, result.grant);
     }
-    if (grant.revoked) {
-      return { ok: false, reason: "revoked" };
-    }
-    if (nowMs >= grant.expiresAtMs) {
-      return { ok: false, reason: "expired" };
-    }
-    if (grant.callCount >= grant.callCap) {
-      return { ok: false, reason: "cap" };
-    }
-    const windowStart = nowMs - 60_000;
-    const recent = grant.recentCallAtMs.filter((t) => t >= windowStart);
-    if (recent.length >= grant.rateLimit) {
-      return { ok: false, reason: "rate" };
-    }
-    recent.push(nowMs);
-    grant.recentCallAtMs = recent;
-    grant.callCount += 1;
-    this.byJti.set(jti, grant);
-    return { ok: true, grant };
+    return result;
   }
 
   async revoke(jti: string): Promise<boolean> {
-    const grant = this.byJti.get(jti);
-    if (!grant) {
+    const revoked = applySessionRevoke(this.byJti.get(jti));
+    if (!revoked) {
       return false;
     }
-    grant.revoked = true;
-    this.byJti.set(jti, grant);
+    this.byJti.set(jti, revoked);
     return true;
   }
 }
