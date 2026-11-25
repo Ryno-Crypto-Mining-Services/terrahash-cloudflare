@@ -19,10 +19,51 @@ import { mintPrivateKeyJwtAssertion } from "./assertion";
 export const KEYCLOAK_CLIENT_MCP = "x402-worker-mcp" as const;
 export const KEYCLOAK_CLIENT_AGENT = "x402-worker-agent" as const;
 
+/**
+ * Optional Keycloak client scope whose audience mapper injects
+ * `mcp-gateway-web` into the subject token `aud`. Registry auth-server
+ * exchanges as that client; without it, OBO fails with
+ * `obo_exchange_failed` / "client is not within the token audience".
+ * Assigned optional (not default) on x402-worker-mcp|agent — must be
+ * requested explicitly on client_credentials mint.
+ */
+export const MCP_GATEWAY_WEB_OBO_SUBJECT_SCOPE =
+  "mcp-gateway-web-obo-subject" as const;
+
 export const CLIENT_ASSERTION_TYPE_JWT_BEARER =
   "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" as const;
 
 export type KeycloakWorkerKind = "mcp" | "agent";
+
+/**
+ * Assemble the `scope` form field for Keycloak client_credentials mint.
+ * Always includes `row.requiredScope` plus the OBO subject scope for both
+ * mcp and agent (both forward through registry OBO). Does not seed or
+ * request stock `mcp-servers-restricted/read|execute`.
+ */
+export function assembleKeycloakMintScope(
+  requiredScope: string,
+  kind: KeycloakWorkerKind,
+): string {
+  const path = requiredScope.trim();
+  if (!path) {
+    return path;
+  }
+  switch (kind) {
+    case "mcp":
+    case "agent": {
+      const parts = path.split(/\s+/).filter((p) => p.length > 0);
+      if (parts.includes(MCP_GATEWAY_WEB_OBO_SUBJECT_SCOPE)) {
+        return parts.join(" ");
+      }
+      return `${parts.join(" ")} ${MCP_GATEWAY_WEB_OBO_SUBJECT_SCOPE}`;
+    }
+    default: {
+      const _exhaustive: never = kind;
+      throw new Error(`unsupported Keycloak kind: ${String(_exhaustive)}`);
+    }
+  }
+}
 
 export type KeycloakClientConfig = {
   tokenUrl: string;

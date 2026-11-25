@@ -6,7 +6,10 @@
  * JSON-RPC errors as HTTP 200 inside a paid session count against cap (no refund).
  */
 
-import { KeycloakClientCredentials } from "./idp/keycloak";
+import {
+  assembleKeycloakMintScope,
+  KeycloakClientCredentials,
+} from "./idp/keycloak";
 import {
   buildLayerBClaims,
   buildLayerBClaimsFromGrant,
@@ -284,8 +287,9 @@ export async function handlePaidSessionRequest(
     settleRef: string;
     sessionExp: number;
   }): Promise<Response> => {
-    const idp = deps.idpFor(row.kind, row.requiredScope);
-    const token = await idp.getAccessToken(row.requiredScope);
+    const mintScope = assembleKeycloakMintScope(row.requiredScope, row.kind);
+    const idp = deps.idpFor(row.kind, mintScope);
+    const token = await idp.getAccessToken(mintScope);
     if (!token.ok) {
       return jsonResponse(
         {
@@ -372,8 +376,10 @@ export async function handlePaidSessionRequest(
 
   // Mint Keycloak BEFORE payment/settle so IdP failure can cancel settle
   // (handler ≥400 / 5xx before charge) when wired through CDP middleware.
-  const idpProbe = deps.idpFor(row.kind, row.requiredScope);
-  const probe = await idpProbe.getAccessToken(row.requiredScope);
+  // Scope = path requiredScope + mcp-gateway-web-obo-subject (registry OBO).
+  const mintScope = assembleKeycloakMintScope(row.requiredScope, row.kind);
+  const idpProbe = deps.idpFor(row.kind, mintScope);
+  const probe = await idpProbe.getAccessToken(mintScope);
   if (!probe.ok) {
     return jsonResponse(
       {

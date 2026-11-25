@@ -60,11 +60,18 @@ clients:
     # only if registry Mongo/custom_scopes for S1 path scopes are also seeded
     # and group mapping is tightened; otherwise prefer scopes-only.
     service_account_group: mcp-servers-restricted
-    # Never assign: mcp-servers-unrestricted, mcp-registry-admin, DCR admin, OBO requester.
+    # Never assign: mcp-servers-unrestricted, mcp-registry-admin, DCR admin,
+    # OBO requester. Never seed stock mcp-servers-restricted/read|execute for
+    # x402 path auth.
     default_client_scopes:
       - mcp-servers-restricted/btc-insights
       - mcp-servers-restricted/dummy-fixture
       - mcp-servers-restricted/profitability-advisor
+    # Optional (not default): request on every Worker mint so subject aud
+    # includes mcp-gateway-web for registry OBO. Hermes live: path alone →
+    # obo_exchange_failed; path + this scope → initialize 200.
+    optional_client_scopes:
+      - mcp-gateway-web-obo-subject
     worker_bindings:
       client_id_override: X402_IDP_CLIENT_ID_MCP
       private_key: X402_IDP_PRIVATE_KEY_MCP
@@ -88,6 +95,9 @@ clients:
     # listed under restricted/read|execute via group_mappings.
     service_account_group: null
     default_client_scopes: []
+    # Same OBO subject optional scope — agent also forwards via registry OBO.
+    optional_client_scopes:
+      - mcp-gateway-web-obo-subject
     worker_bindings:
       client_id_override: X402_IDP_CLIENT_ID_AGENT
       private_key: X402_IDP_PRIVATE_KEY_AGENT
