@@ -94,7 +94,7 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 | `X402_IDP_PRIVATE_KEY_AGENT`             | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-agent`                                                                            |
 | `X402_IDP_JWKS_KID_MCP` / `_AGENT`       | Optional JWKS `kid` embedded in assertion header (must match uploaded JWKS)                                                                  |
 | `X402_IDP_CLIENT_SECRET_MCP` / `_AGENT`  | Deprecated local/test `client_secret` only — live Keycloak client-jwt rejects secret-only POSTs                                              |
-| `X402_IDP_CLIENT_SECRET`                 | Deprecated shared secret fallback (prefer per-kind); not valid for live client-jwt                                                           |
+| `X402_IDP_CLIENT_SECRET`                 | Deprecated shared secret — **unused by auth wiring** (no per-kind fallback; AppSec #55 L1); not valid for live client-jwt                    |
 | `X402_IDP_CLIENT_ASSERTION*`             | **Deprecated / ignored** — static assertion replay breaks Keycloak 26 single-use `jti`                                                       |
 | `X402_SESSION_SIGNING_KEY`               | HMAC key for Layer B session JWTs (required to arm paid session path)                                                                        |
 | `X402_PAYMENT_CONTEXT_SIGNING_KEY`       | HMAC key for signed payer/settle upstream header (not Layer B; required to arm paid session path — fail-closed if missing; never unsigned)   |

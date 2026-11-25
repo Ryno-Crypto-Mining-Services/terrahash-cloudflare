@@ -111,9 +111,11 @@ export type WorkerEnv = {
   /** Optional JWKS kid for agent assertion header. */
   X402_IDP_JWKS_KID_AGENT?: string;
   /**
-   * Deprecated shared client_secret (pre-split). Prefer per-kind
-   * X402_IDP_CLIENT_SECRET_MCP / _AGENT. Live client-jwt Keycloak rejects
-   * secret-only POSTs — private key mint is required for arm.
+   * Deprecated shared client_secret (pre-split). **Not** used by
+   * idpClientSecretForKind — do not inject for auth. Per-kind
+   * X402_IDP_CLIENT_SECRET_MCP / _AGENT remain local/test only; live
+   * client-jwt Keycloak rejects secret-only POSTs — private key mint
+   * is required for arm.
    */
   X402_IDP_CLIENT_SECRET?: string;
   /** Deprecated / local-only: client_secret for x402-worker-mcp. */
@@ -448,29 +450,26 @@ export function paymentContextAud(env: WorkerEnv): string {
 }
 
 /**
- * @deprecated Shared secret — prefer idpClientSecretForKind. Live client-jwt
- * clients need private_key_jwt mint, not client_secret.
+ * @deprecated Shared secret — unused by auth wiring. Prefer per-kind
+ * idpClientSecretForKind for local/test only. Live client-jwt clients need
+ * private_key_jwt mint, not client_secret.
  */
 export function idpClientSecret(env: WorkerEnv): string {
   return trim(env.X402_IDP_CLIENT_SECRET);
 }
 
 /**
- * Per-kind client_secret (deprecated for live client-jwt). Falls back to
- * shared X402_IDP_CLIENT_SECRET when the kind-specific binding is empty.
+ * Per-kind client_secret (deprecated for live client-jwt; local/test only).
+ * Fail-closed: never falls back to shared X402_IDP_CLIENT_SECRET (AppSec #55
+ * Lead 1 — shared fallback undoes MCP/AGENT credential split).
  */
 export function idpClientSecretForKind(
   env: WorkerEnv,
   kind: "mcp" | "agent",
 ): string {
-  const specific =
-    kind === "mcp"
-      ? trim(env.X402_IDP_CLIENT_SECRET_MCP)
-      : trim(env.X402_IDP_CLIENT_SECRET_AGENT);
-  if (specific.length > 0) {
-    return specific;
-  }
-  return idpClientSecret(env);
+  return kind === "mcp"
+    ? trim(env.X402_IDP_CLIENT_SECRET_MCP)
+    : trim(env.X402_IDP_CLIENT_SECRET_AGENT);
 }
 
 /**

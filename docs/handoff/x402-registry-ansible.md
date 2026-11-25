@@ -103,6 +103,8 @@ KEYCLOAK_TOKEN_URL = https://mcp-gateway.rynocrypto.com/realms/mcp-gateway/proto
 2. **L2 — shared bindings:** **FIXED** — per-kind
    `X402_IDP_PRIVATE_KEY_MCP` / `_AGENT` (and optional kids). Do not inject
    legacy shared `X402_IDP_CLIENT_ASSERTION` / `X402_IDP_CLIENT_SECRET`.
+   AppSec **#55 L1**: `idpClientSecretForKind` no longer falls back to shared
+   `X402_IDP_CLIENT_SECRET` (fail-closed per kind).
 3. **L3 — agent group:** Drop agent SA group until price rows (seed now
    `null`). Registry group→scope authz confirmed from upstream docs (not
    live token).

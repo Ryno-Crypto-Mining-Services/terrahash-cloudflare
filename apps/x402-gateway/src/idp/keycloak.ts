@@ -7,7 +7,8 @@
  * single-use jti). Static X402_IDP_CLIENT_ASSERTION replay is removed.
  * client_secret is deprecated for live client-jwt clients (needs
  * client_assertion_type) — kept only as a local/test escape hatch via
- * per-kind X402_IDP_CLIENT_SECRET_{MCP|AGENT}.
+ * per-kind X402_IDP_CLIENT_SECRET_{MCP|AGENT} (no shared-secret fallback;
+ * AppSec #55 Lead 1).
  * Token/issuer URLs are bindings (KEYCLOAK_TOKEN_URL / KEYCLOAK_ISSUER).
  * Do not hardcode realm hostnames. Local tests mock the token endpoint;
  * do not live-hit production IdP from CI.

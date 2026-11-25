@@ -12,6 +12,7 @@
 #       request from X402_IDP_PRIVATE_KEY_{MCP|AGENT}. Static
 #       X402_IDP_CLIENT_ASSERTION replay removed (KC 26 single-use jti).
 #   L2 FIXED: Per-kind private key + optional JWKS kid bindings.
+#       AppSec #55 L1: no shared X402_IDP_CLIENT_SECRET fallback across kinds.
 #   L3: Do NOT put agent SA in mcp-servers-restricted until agent price rows;
 #       upstream registry maps that group → restricted/read|execute (all
 #       servers listed in those mcp_scopes docs).

@@ -58,7 +58,8 @@ export { SessionLedgerDO };
  */
 const keycloakClientsByKind = new Map<string, KeycloakClientCredentials>();
 
-function keycloakClientFor(
+/** Exported for AppSec/unit tests (mocked token endpoint only). */
+export function keycloakClientFor(
   env: WorkerEnv,
   kind: KeycloakWorkerKind,
   scope: string,

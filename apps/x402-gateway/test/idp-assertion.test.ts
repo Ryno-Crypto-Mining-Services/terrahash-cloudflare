@@ -223,9 +223,9 @@ describe("IdP env bindings — per-kind private keys", () => {
     expect(idpClientAssertion(env)).toBe("");
   });
 
-  it("falls back shared secret only when per-kind empty", () => {
+  it("does not fall back to shared secret when per-kind empty (AppSec #55 L1)", () => {
     const env = { X402_IDP_CLIENT_SECRET: "shared" };
-    expect(idpClientSecretForKind(env, "mcp")).toBe("shared");
-    expect(idpClientSecretForKind(env, "agent")).toBe("shared");
+    expect(idpClientSecretForKind(env, "mcp")).toBe("");
+    expect(idpClientSecretForKind(env, "agent")).toBe("");
   });
 });
