@@ -2,31 +2,48 @@
  * Keycloak client_credentials mint for registry Layer A scopes.
  *
  * Fixed clients: x402-worker-mcp | x402-worker-agent (kind selects which).
- * Prefer private_key_jwt (X402_IDP_CLIENT_ASSERTION); fall back to
- * client_secret (X402_IDP_CLIENT_SECRET) — binding names only.
+ * Prefer private_key_jwt: Worker mints a fresh RS256 client_assertion per
+ * token request from X402_IDP_PRIVATE_KEY_{MCP|AGENT} (Keycloak 26
+ * single-use jti). Static X402_IDP_CLIENT_ASSERTION replay is removed.
+ * client_secret is deprecated for live client-jwt clients (needs
+ * client_assertion_type) — kept only as a local/test escape hatch via
+ * per-kind X402_IDP_CLIENT_SECRET_{MCP|AGENT}.
  * Token/issuer URLs are bindings (KEYCLOAK_TOKEN_URL / KEYCLOAK_ISSUER).
  * Do not hardcode realm hostnames. Local tests mock the token endpoint;
  * do not live-hit production IdP from CI.
  */
 
+import { mintPrivateKeyJwtAssertion } from "./assertion";
+
 export const KEYCLOAK_CLIENT_MCP = "x402-worker-mcp" as const;
 export const KEYCLOAK_CLIENT_AGENT = "x402-worker-agent" as const;
+
+export const CLIENT_ASSERTION_TYPE_JWT_BEARER =
+  "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" as const;
 
 export type KeycloakWorkerKind = "mcp" | "agent";
 
 export type KeycloakClientConfig = {
   tokenUrl: string;
-  /** Optional issuer URL for documentation / future JWT validation. */
+  /** Audience for private_key_jwt (issuer preferred; token URL fallback). */
   issuer?: string;
   /** Override client id; defaults to x402-worker-{kind}. */
   clientId?: string;
+  /**
+   * Deprecated: client_secret for non-jwt clients / local mocks only.
+   * Live Keycloak client-jwt clients reject secret-only POSTs.
+   */
   clientSecret?: string;
-  /** Pre-signed client_assertion JWT for private_key_jwt. */
-  clientAssertion?: string;
+  /** PKCS#8 PEM for per-request private_key_jwt mint. */
+  privateKeyPem?: string;
+  /** Optional JWKS kid embedded in assertion header. */
+  privateKeyKid?: string;
   scope: string;
   kind: KeycloakWorkerKind;
   fetchImpl?: typeof fetch;
   nowMs?: () => number;
+  /** Test hook: override jti generation for assertion mint. */
+  assertionJti?: () => string;
 };
 
 export type KeycloakTokenResult =
@@ -129,16 +146,28 @@ export class KeycloakClientCredentials {
     body.set("client_id", clientId);
     body.set("scope", scope);
 
-    if (this.config.clientAssertion && this.config.clientAssertion.length > 0) {
-      body.set(
-        "client_assertion_type",
-        "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-      );
-      body.set("client_assertion", this.config.clientAssertion);
+    const privateKeyPem = this.config.privateKeyPem?.trim();
+    if (privateKeyPem) {
+      const audience =
+        this.config.issuer?.trim() || this.config.tokenUrl.trim();
+      const minted = await mintPrivateKeyJwtAssertion({
+        clientId,
+        audience,
+        privateKeyPem,
+        kid: this.config.privateKeyKid,
+        nowMs: this.config.nowMs,
+        jti: this.config.assertionJti,
+      });
+      if (!minted.ok) {
+        return { ok: false, reason: minted.reason };
+      }
+      body.set("client_assertion_type", CLIENT_ASSERTION_TYPE_JWT_BEARER);
+      body.set("client_assertion", minted.assertion);
     } else if (
       this.config.clientSecret &&
       this.config.clientSecret.length > 0
     ) {
+      // Deprecated for live client-jwt Keycloak clients — local/tests only.
       body.set("client_secret", this.config.clientSecret);
     } else {
       return { ok: false, reason: "keycloak_client_credential_missing" };

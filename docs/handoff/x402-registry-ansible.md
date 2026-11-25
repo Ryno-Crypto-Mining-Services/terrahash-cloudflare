@@ -12,13 +12,13 @@ Tunnel, DNS, Keycloak client creation, Access, deploy/arm.
 
 ## Locked default recommendation (TA-283)
 
-| Decision        | Default                                            | Notes                                                                           |
-| --------------- | -------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Scope model     | **S1**                                             | Path scopes `mcp-servers-restricted/<slug>` matching `scopes.yml` / paid-routes |
-| Authenticator   | **`private_key_jwt`** (+ `client_secret` fallback) | Worker prefers `X402_IDP_CLIENT_ASSERTION`                                      |
-| Token path      | **Option A**                                       | Public canonical token URL on live issuer — no Access mutate                    |
-| Clients         | `x402-worker-mcp` / `x402-worker-agent`            | Never reuse `mcp-gateway-m2m` or `mcp-gateway-web`                              |
-| Chart/role gate | **`enabled: false`** until Elvis OK                | Config-as-code only                                                             |
+| Decision        | Default                                  | Notes                                                                           |
+| --------------- | ---------------------------------------- | ------------------------------------------------------------------------------- |
+| Scope model     | **S1**                                   | Path scopes `mcp-servers-restricted/<slug>` matching `scopes.yml` / paid-routes |
+| Authenticator   | **`private_key_jwt`** (per-request mint) | Worker signs from `X402_IDP_PRIVATE_KEY_{MCP\|AGENT}`; static assertion removed |
+| Token path      | **Option A**                             | Public canonical token URL on live issuer — no Access mutate                    |
+| Clients         | `x402-worker-mcp` / `x402-worker-agent`  | Never reuse `mcp-gateway-m2m` or `mcp-gateway-web`                              |
+| Chart/role gate | **`enabled: false`** until Elvis OK      | Config-as-code only                                                             |
 
 Near-term revenue path; non-blocking AppSec polish (Option B, split bindings)
 stays deferred.
@@ -28,10 +28,10 @@ stays deferred.
 Register two confidential clients (bindings, not hardcoded hosts in Worker
 source):
 
-| Client              | Grant                | Auth                                      |
-| ------------------- | -------------------- | ----------------------------------------- |
-| `x402-worker-mcp`   | `client_credentials` | prefer `private_key_jwt`; secret fallback |
-| `x402-worker-agent` | `client_credentials` | prefer `private_key_jwt`; secret fallback |
+| Client              | Grant                | Auth                                                        |
+| ------------------- | -------------------- | ----------------------------------------------------------- |
+| `x402-worker-mcp`   | `client_credentials` | `private_key_jwt` only (Worker mints assertion per request) |
+| `x402-worker-agent` | `client_credentials` | `private_key_jwt` only (Worker mints assertion per request) |
 
 Assign **only** path-scoped scopes from
 `apps/x402-gateway/config/scopes.yml` (generated from fixtures). Never
@@ -82,38 +82,40 @@ KEYCLOAK_TOKEN_URL = https://mcp-gateway.rynocrypto.com/realms/mcp-gateway/proto
 
 ### Worker binding cross-check (`apps/x402-gateway`)
 
-| Binding                                           | Kind         | Matches S1 seed?                             |
-| ------------------------------------------------- | ------------ | -------------------------------------------- |
-| `KEYCLOAK_TOKEN_URL`                              | var          | Option A URL after OK                        |
-| `KEYCLOAK_ISSUER`                                 | var          | Same issuer string                           |
-| `X402_IDP_CLIENT_ID_MCP` / `_AGENT`               | var optional | Empty → `x402-worker-*`                      |
-| `X402_IDP_CLIENT_ASSERTION`                       | secret       | Prefer; **pre-signed JWT** (not private key) |
-| `X402_IDP_CLIENT_SECRET`                          | secret       | Fallback; shared for both clients today      |
-| `scopes.yml` / `paid-routes.json` `requiredScope` | config       | **Exact S1 path scopes** — no Worker rename  |
+| Binding                                           | Kind         | Matches S1 seed?                                    |
+| ------------------------------------------------- | ------------ | --------------------------------------------------- |
+| `KEYCLOAK_TOKEN_URL`                              | var          | Option A URL after OK                               |
+| `KEYCLOAK_ISSUER`                                 | var          | Same issuer string (also assertion `aud`)           |
+| `X402_IDP_CLIENT_ID_MCP` / `_AGENT`               | var optional | Empty → `x402-worker-*`                             |
+| `X402_IDP_PRIVATE_KEY_MCP`                        | secret       | PKCS#8 PEM — mint assertion for mcp (unique `jti`)  |
+| `X402_IDP_PRIVATE_KEY_AGENT`                      | secret       | PKCS#8 PEM — mint assertion for agent               |
+| `X402_IDP_JWKS_KID_MCP` / `_AGENT`                | var optional | JWKS `kid` in assertion header                      |
+| `X402_IDP_CLIENT_SECRET_MCP` / `_AGENT`           | secret       | **Deprecated** local/test only; live client-jwt N/A |
+| `X402_IDP_CLIENT_ASSERTION*`                      | —            | **Removed / ignored** (single-use `jti` on KC 26)   |
+| `scopes.yml` / `paid-routes.json` `requiredScope` | config       | **Exact S1 path scopes** — no Worker rename         |
 
-**Code gaps / AppSec #54 verified leads (HOLD apply; staging plan in Project
-store `docs/terrahash-cloudflare-pr54-appsec-leads.md`):**
+**AppSec #54 leads — Worker code status:**
 
-1. **L1 — static assertion reuse:** Worker binding
-   `X402_IDP_CLIENT_ASSERTION` is a **pre-signed JWT** resent on every
-   `client_credentials` mint (`keycloak.ts` L24–25, L130–135). Equivalent to
-   a bearer client secret until `exp`; Keycloak single-use `jti` would break
-   reuse. Prefer short `exp` + BWS rotate, or Worker-side mint with unique
-   `jti` / short `exp` (code change).
-2. **L2 — shared bindings:** One assertion + one secret for both
-   `x402-worker-mcp` and `x402-worker-agent`. RFC 7523 `private_key_jwt`
-   requires `sub`/`iss` = `client_id` — one static JWT cannot authenticate
-   both. Split bindings (or leave agent unarmed) before dual-client inject.
+1. **L1 — static assertion reuse:** **FIXED** in Worker — mints RS256
+   `client_assertion` per token request (`src/idp/assertion.ts` +
+   `keycloak.ts`). Keycloak attrs `oidc.token.endpoint.auth.signing.alg` +
+   `token.endpoint.auth.signing.max.exp` must stay set for live clients.
+2. **L2 — shared bindings:** **FIXED** — per-kind
+   `X402_IDP_PRIVATE_KEY_MCP` / `_AGENT` (and optional kids). Do not inject
+   legacy shared `X402_IDP_CLIENT_ASSERTION` / `X402_IDP_CLIENT_SECRET`.
 3. **L3 — agent group:** Drop agent SA group until price rows (seed now
    `null`). Registry group→scope authz confirmed from upstream docs (not
    live token).
-4. **L4 — Option A + secret fallback:** Public token URL +
-   `X402_IDP_CLIENT_SECRET` fallback. This repo: WAF “Deferred; no rules”,
-   Access prepare-only/disabled (`service-catalog.md`). Cross-ref ansible
-   **#59 HIGH** public Tunnel admin/Keycloak surface — rate-limit /
-   path-allowlist still Elvis-owned; no live guessing from this verify.
+4. **L4 — Option A + secret fallback:** Public token URL remains Option A.
+   **`client_secret` fallback is dead** for live client-jwt clients (needs
+   `client_assertion_type`). WAF/Access still Elvis-owned; cross-ref ansible
+   **#59 HIGH**.
 5. Registry Mongo path-scope seed still required for auth-server to accept S1
    `scope` claims (separate Elvis OK).
+
+**HOLD:** no wrangler deploy, no staging/prod secret inject, no Access/settle
+from docs merge alone. Hermes inject steps after merge: Project store
+`docs/x402-worker-assertion-mint.md`.
 
 ## Exact ansible / chart paths proposed (do not apply)
 

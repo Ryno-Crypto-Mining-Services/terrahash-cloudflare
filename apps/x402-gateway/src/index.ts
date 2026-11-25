@@ -18,9 +18,11 @@
 import { handleCdpRequest } from "./cdp";
 import { SessionStoreUnavailableError } from "./durable-session-store";
 import {
-  idpClientAssertion,
   idpClientIdForKind,
-  idpClientSecret,
+  idpClientSecretForKind,
+  idpJwksKidForKind,
+  idpPrivateKeyForKind,
+  keycloakIssuer,
   keycloakTokenUrl,
   paymentContextAud,
   paymentContextSigningKey,
@@ -67,14 +69,21 @@ function keycloakClientFor(
   const cacheKey = `${kind}|${clientId}|${tokenUrl}`;
   let client = keycloakClientsByKind.get(cacheKey);
   if (!client) {
+    const privateKeyPem = idpPrivateKeyForKind(env, kind) || undefined;
+    const privateKeyKid = idpJwksKidForKind(env, kind) || undefined;
     client = new KeycloakClientCredentials({
       tokenUrl,
+      issuer: keycloakIssuer(env) || undefined,
       kind,
       // Placeholder; getAccessToken always receives the row scope.
       scope: scope || "openid",
       clientId,
-      clientSecret: idpClientSecret(env) || undefined,
-      clientAssertion: idpClientAssertion(env) || undefined,
+      privateKeyPem,
+      privateKeyKid,
+      // Deprecated local/test escape hatch; live client-jwt needs private key.
+      clientSecret: privateKeyPem
+        ? undefined
+        : idpClientSecretForKind(env, kind) || undefined,
     });
     keycloakClientsByKind.set(cacheKey, client);
   }

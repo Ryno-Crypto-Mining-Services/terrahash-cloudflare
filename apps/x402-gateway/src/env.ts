@@ -97,10 +97,42 @@ export type WorkerEnv = {
   /** Optional override; defaults to x402-worker-mcp / x402-worker-agent. */
   X402_IDP_CLIENT_ID_MCP?: string;
   X402_IDP_CLIENT_ID_AGENT?: string;
-  /** Worker secret: client_secret fallback for Keycloak clients. */
+  /**
+   * Worker secret: PKCS#8 PEM for x402-worker-mcp private_key_jwt mint.
+   * Preferred auth — Worker signs a fresh assertion (unique jti) per token request.
+   */
+  X402_IDP_PRIVATE_KEY_MCP?: string;
+  /**
+   * Worker secret: PKCS#8 PEM for x402-worker-agent private_key_jwt mint.
+   */
+  X402_IDP_PRIVATE_KEY_AGENT?: string;
+  /** Optional JWKS kid for mcp assertion header (matches uploaded JWKS). */
+  X402_IDP_JWKS_KID_MCP?: string;
+  /** Optional JWKS kid for agent assertion header. */
+  X402_IDP_JWKS_KID_AGENT?: string;
+  /**
+   * Deprecated shared client_secret (pre-split). Prefer per-kind
+   * X402_IDP_CLIENT_SECRET_MCP / _AGENT. Live client-jwt Keycloak rejects
+   * secret-only POSTs — private key mint is required for arm.
+   */
   X402_IDP_CLIENT_SECRET?: string;
-  /** Worker secret: private_key_jwt client_assertion. */
+  /** Deprecated / local-only: client_secret for x402-worker-mcp. */
+  X402_IDP_CLIENT_SECRET_MCP?: string;
+  /** Deprecated / local-only: client_secret for x402-worker-agent. */
+  X402_IDP_CLIENT_SECRET_AGENT?: string;
+  /**
+   * @deprecated Static pre-signed assertion (single-use jti on Keycloak 26).
+   * Ignored by the Worker — use X402_IDP_PRIVATE_KEY_{MCP|AGENT}.
+   */
   X402_IDP_CLIENT_ASSERTION?: string;
+  /**
+   * @deprecated Per-kind static assertion; ignored — use private key mint.
+   */
+  X402_IDP_CLIENT_ASSERTION_MCP?: string;
+  /**
+   * @deprecated Per-kind static assertion; ignored — use private key mint.
+   */
+  X402_IDP_CLIENT_ASSERTION_AGENT?: string;
   /** Worker secret: HMAC key for Layer B session JWTs. */
   X402_SESSION_SIGNING_KEY?: string;
   /** Worker secret: HMAC for signed payer/settle upstream header. */
@@ -415,12 +447,58 @@ export function paymentContextAud(env: WorkerEnv): string {
   return aud.length > 0 ? aud : "terrahash-registry-gateway";
 }
 
+/**
+ * @deprecated Shared secret — prefer idpClientSecretForKind. Live client-jwt
+ * clients need private_key_jwt mint, not client_secret.
+ */
 export function idpClientSecret(env: WorkerEnv): string {
   return trim(env.X402_IDP_CLIENT_SECRET);
 }
 
-export function idpClientAssertion(env: WorkerEnv): string {
-  return trim(env.X402_IDP_CLIENT_ASSERTION);
+/**
+ * Per-kind client_secret (deprecated for live client-jwt). Falls back to
+ * shared X402_IDP_CLIENT_SECRET when the kind-specific binding is empty.
+ */
+export function idpClientSecretForKind(
+  env: WorkerEnv,
+  kind: "mcp" | "agent",
+): string {
+  const specific =
+    kind === "mcp"
+      ? trim(env.X402_IDP_CLIENT_SECRET_MCP)
+      : trim(env.X402_IDP_CLIENT_SECRET_AGENT);
+  if (specific.length > 0) {
+    return specific;
+  }
+  return idpClientSecret(env);
+}
+
+/**
+ * @deprecated Static assertion binding — always empty for auth. Worker mints
+ * from private key; Keycloak 26 rejects reused jti.
+ */
+export function idpClientAssertion(_env: WorkerEnv): string {
+  return "";
+}
+
+/** PKCS#8 PEM for private_key_jwt mint (per client kind). */
+export function idpPrivateKeyForKind(
+  env: WorkerEnv,
+  kind: "mcp" | "agent",
+): string {
+  return kind === "mcp"
+    ? trim(env.X402_IDP_PRIVATE_KEY_MCP)
+    : trim(env.X402_IDP_PRIVATE_KEY_AGENT);
+}
+
+/** Optional JWKS kid for the kind's uploaded public key. */
+export function idpJwksKidForKind(
+  env: WorkerEnv,
+  kind: "mcp" | "agent",
+): string {
+  return kind === "mcp"
+    ? trim(env.X402_IDP_JWKS_KID_MCP)
+    : trim(env.X402_IDP_JWKS_KID_AGENT);
 }
 
 /** Optional override for x402-worker-mcp; empty → default client id. */
