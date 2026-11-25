@@ -79,6 +79,9 @@ clients:
     scopes:${yamlList(agent) === "[]" ? " []" : yamlList(agent)}
 notes:
   - Path scopes derived from registry fixture gatewayPath/slug.
+  - Worker mint also requests optional mcp-gateway-web-obo-subject (not listed
+    here; not a path scope) so registry OBO subject aud includes mcp-gateway-web.
+  - Do not seed stock mcp-servers-restricted/read|execute for x402 path auth.
   - Live Keycloak client create/apply is Elvis-only (not performed by this repo).
 `;
 

@@ -34,18 +34,30 @@ source):
 | `x402-worker-agent` | `client_credentials` | `private_key_jwt` only (Worker mints assertion per request) |
 
 Assign **only** path-scoped scopes from
-`apps/x402-gateway/config/scopes.yml` (generated from fixtures). Never
-unrestricted / admin / registration scopes.
+`apps/x402-gateway/config/scopes.yml` (generated from fixtures), plus the
+**optional** OBO subject scope below. Never unrestricted / admin /
+registration scopes. Do **not** seed stock
+`mcp-servers-restricted/read|execute` for x402 path auth.
 
-MVP MCP scopes:
+MVP MCP **default** client scopes (path):
 
 - `mcp-servers-restricted/btc-insights`
 - `mcp-servers-restricted/dummy-fixture`
 - `mcp-servers-restricted/profitability-advisor`
 
-Agent scopes: `[]` until agent price rows exist. **AppSec #54 L3:** do **not**
-assign agent SA to `mcp-servers-restricted` until agent price rows + path
-scopes exist — empty OAuth scopes + that group maps (upstream
+**Optional** client scope (both `x402-worker-mcp` and `x402-worker-agent`;
+Hermes live — not a default so it does not widen every token):
+
+- `mcp-gateway-web-obo-subject` — audience mapper injects `mcp-gateway-web`
+  into subject `aud` so registry auth-server OBO succeeds. Worker mint
+  **must** request it beside `row.requiredScope` via
+  `assembleKeycloakMintScope` (`apps/x402-gateway/src/idp/keycloak.ts`).
+  Path scope alone → `obo_exchange_failed`; path + OBO subject →
+  initialize 200 + tools/list (Hermes live).
+
+Agent path scopes: `[]` until agent price rows exist. **AppSec #54 L3:** do
+**not** assign agent SA to `mcp-servers-restricted` until agent price rows +
+path scopes exist — empty OAuth scopes + that group maps (upstream
 `docs/scopes.md` / `docs/keycloak-agent-m2m.md`) to
 `mcp-servers-restricted/read|execute` and can authorize every server listed
 in those Mongo `mcp_scopes` docs. MCP client may keep
@@ -93,6 +105,7 @@ KEYCLOAK_TOKEN_URL = https://mcp-gateway.rynocrypto.com/realms/mcp-gateway/proto
 | `X402_IDP_CLIENT_SECRET_MCP` / `_AGENT`           | secret       | **Deprecated** local/test only; live client-jwt N/A |
 | `X402_IDP_CLIENT_ASSERTION*`                      | —            | **Removed / ignored** (single-use `jti` on KC 26)   |
 | `scopes.yml` / `paid-routes.json` `requiredScope` | config       | **Exact S1 path scopes** — no Worker rename         |
+| Mint `scope` form field                           | Worker code  | `requiredScope` + `mcp-gateway-web-obo-subject`     |
 
 **AppSec #54 leads — Worker code status:**
 

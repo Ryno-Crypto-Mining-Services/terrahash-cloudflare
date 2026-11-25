@@ -54,7 +54,8 @@ export { SessionLedgerDO };
 /**
  * Isolate-local Keycloak clients keyed by kind+clientId. Reusing the client
  * preserves its in-memory token cache across paid requests in the same isolate.
- * Per-request scope is passed to getAccessToken (cache keyed by scope inside).
+ * Per-request mint scope (path + mcp-gateway-web-obo-subject) is passed to
+ * getAccessToken (cache keyed by that assembled scope string).
  */
 const keycloakClientsByKind = new Map<string, KeycloakClientCredentials>();
 
@@ -76,7 +77,7 @@ export function keycloakClientFor(
       tokenUrl,
       issuer: keycloakIssuer(env) || undefined,
       kind,
-      // Placeholder; getAccessToken always receives the row scope.
+      // Placeholder; getAccessToken always receives assembleKeycloakMintScope(…).
       scope: scope || "openid",
       clientId,
       privateKeyPem,
