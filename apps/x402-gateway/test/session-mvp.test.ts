@@ -234,13 +234,34 @@ describe("Keycloak client", () => {
     ).toBe("custom-agent");
   });
 
-  it("prefers private_key_jwt assertion over secret", async () => {
+  it("prefers private_key_jwt mint over secret", async () => {
+    const pair = await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    );
+    const pkcs8 = await crypto.subtle.exportKey("pkcs8", pair.privateKey);
+    const bytes = new Uint8Array(pkcs8);
+    let binary = "";
+    for (const b of bytes) {
+      binary += String.fromCharCode(b);
+    }
+    const b64 = btoa(binary);
+    const lines = b64.match(/.{1,64}/g) ?? [b64];
+    const privateKeyPem = `-----BEGIN PRIVATE KEY-----\n${lines.join("\n")}\n-----END PRIVATE KEY-----`;
+
     let body = "";
     const client = new KeycloakClientCredentials({
       tokenUrl: "http://127.0.0.1:9/token",
+      issuer: "https://example.test/realms/mcp-gateway",
       kind: "mcp",
       scope: "mcp-servers-restricted/x",
-      clientAssertion: "assert.jwt",
+      privateKeyPem,
       clientSecret: "should-not-send",
       fetchImpl: async (_url, init) => {
         body = String(init?.body ?? "");
@@ -253,6 +274,7 @@ describe("Keycloak client", () => {
     const result = await client.getAccessToken();
     expect(result.ok).toBe(true);
     expect(body).toContain("client_assertion=");
+    expect(body).toContain("client_assertion_type=");
     expect(body).not.toContain("client_secret=");
   });
 

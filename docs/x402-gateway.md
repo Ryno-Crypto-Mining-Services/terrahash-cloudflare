@@ -90,8 +90,12 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 | `CF_ACCESS_CLIENT_SECRET`                | Optional Access service-token Client Secret → `CF-Access-Client-Secret`. Required with Client ID for Access-gated intake                     |
 | `REGISTRY_GATEWAY_BASE_URL`              | Allowlisted registry gateway base (session forward). Not `ORIGIN_BASE_URL`.                                                                  |
 | `KEYCLOAK_TOKEN_URL` / `KEYCLOAK_ISSUER` | Keycloak token/issuer URLs (bindings; do not hardcode host)                                                                                  |
-| `X402_IDP_CLIENT_SECRET`                 | Keycloak client_secret fallback for `x402-worker-*`                                                                                          |
-| `X402_IDP_CLIENT_ASSERTION`              | Preferred private_key_jwt assertion for `x402-worker-*`                                                                                      |
+| `X402_IDP_PRIVATE_KEY_MCP`               | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-mcp` (required for live client-jwt)                                               |
+| `X402_IDP_PRIVATE_KEY_AGENT`             | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-agent`                                                                            |
+| `X402_IDP_JWKS_KID_MCP` / `_AGENT`       | Optional JWKS `kid` embedded in assertion header (must match uploaded JWKS)                                                                  |
+| `X402_IDP_CLIENT_SECRET_MCP` / `_AGENT`  | Deprecated local/test `client_secret` only — live Keycloak client-jwt rejects secret-only POSTs                                              |
+| `X402_IDP_CLIENT_SECRET`                 | Deprecated shared secret — **unused by auth wiring** (no per-kind fallback; AppSec #55 L1); not valid for live client-jwt                    |
+| `X402_IDP_CLIENT_ASSERTION*`             | **Deprecated / ignored** — static assertion replay breaks Keycloak 26 single-use `jti`                                                       |
 | `X402_SESSION_SIGNING_KEY`               | HMAC key for Layer B session JWTs (required to arm paid session path)                                                                        |
 | `X402_PAYMENT_CONTEXT_SIGNING_KEY`       | HMAC key for signed payer/settle upstream header (not Layer B; required to arm paid session path — fail-closed if missing; never unsigned)   |
 
@@ -107,8 +111,12 @@ mcp-gateway-registry gateway via allowlisted **`REGISTRY_GATEWAY_BASE_URL`**
 
 **Layer A:** Keycloak `client_credentials` as `x402-worker-mcp` /
 `x402-worker-agent` (path-scoped `mcp-servers-restricted/*` only; realm/host
-bindings — never hardcoded). Prefer `private_key_jwt`; secret fallback via
-Worker secret binding names.
+bindings — never hardcoded). Auth is **`private_key_jwt`**: the Worker signs a
+short-lived RS256 `client_assertion` (unique `jti`) per token request from
+`X402_IDP_PRIVATE_KEY_{MCP|AGENT}`. Static assertion replay and shared
+`client_secret` are deprecated (Keycloak 26 client-jwt needs
+`client_assertion_type`; single-use `jti`). See
+[`docs/handoff/x402-registry-ansible.md`](./handoff/x402-registry-ansible.md).
 
 **Layer B:** Worker-signed session JWT (`x402.session:<kind>:<slug>`); never
 forwarded upstream. Counters keyed by `jti`.

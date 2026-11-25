@@ -72,7 +72,9 @@ client
 
 - Clients: confidential `x402-worker-mcp` / `x402-worker-agent`.
 - Grant: `client_credentials` only.
-- Auth: prefer `private_key_jwt`; document `client_secret` fallback via Worker
+- Auth: `private_key_jwt` with Worker per-request mint from
+  `X402_IDP_PRIVATE_KEY_{MCP|AGENT}` (unique `jti`); `client_secret` /
+  static assertion deprecated for live client-jwt Keycloak 26
   secret binding names only.
 - Scopes: path-scoped **restricted** only (`mcp-servers-restricted/...`).
   Never `unrestricted`, admin, or registration scopes.

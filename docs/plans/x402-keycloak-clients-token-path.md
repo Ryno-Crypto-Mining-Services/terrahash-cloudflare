@@ -27,8 +27,10 @@ Full Elvis-facing plan + mutate checklist also live in the Project store:
    edge-gateway mint.
 4. **Bindings (names only):** `KEYCLOAK_TOKEN_URL`, `KEYCLOAK_ISSUER`,
    `X402_IDP_CLIENT_ID_MCP`, `X402_IDP_CLIENT_ID_AGENT`,
-   `X402_IDP_CLIENT_ASSERTION`, `X402_IDP_CLIENT_SECRET` (single shared
-   assertion/secret for MVP).
+   `X402_IDP_PRIVATE_KEY_MCP`, `X402_IDP_PRIVATE_KEY_AGENT` (per-kind PKCS#8;
+   Worker mints fresh `private_key_jwt` per token request). Static
+   `X402_IDP_CLIENT_ASSERTION*` ignored; `client_secret` deprecated for live
+   client-jwt.
 5. **Ansible:** default-off `x402WorkerClients` in vendored
    `keycloak-configure` + role defaults; **do not apply** until Elvis OK;
    PR shape documented; open from ansible-capable checkout.
@@ -41,12 +43,12 @@ Full Elvis-facing plan + mutate checklist also live in the Project store:
 
 ## Open Elvis decisions (confirm or override defaults)
 
-| ID             | Default                                     | Topic                                         |
-| -------------- | ------------------------------------------- | --------------------------------------------- |
-| Scope S1/S2/S3 | **S1**                                      | Path scopes vs stock `…/read\|execute`        |
-| Token A/B      | **A**                                       | Public token URL vs Access-hardened M2M route |
-| Authenticator  | **`private_key_jwt` first**                 | vs secret-only MVP                            |
-| Secret shape   | **Single** Worker assertion/secret bindings | vs split mcp/agent                            |
+| ID             | Default                                          | Topic                                         |
+| -------------- | ------------------------------------------------ | --------------------------------------------- |
+| Scope S1/S2/S3 | **S1**                                           | Path scopes vs stock `…/read\|execute`        |
+| Token A/B      | **A**                                            | Public token URL vs Access-hardened M2M route |
+| Authenticator  | **`private_key_jwt` per-request mint**           | secret-only dead on client-jwt KC 26          |
+| Secret shape   | **Per-kind** `X402_IDP_PRIVATE_KEY_{MCP\|AGENT}` | static assertion removed                      |
 
 ## Non-claims
 

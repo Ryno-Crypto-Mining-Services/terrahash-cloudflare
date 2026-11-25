@@ -26,6 +26,8 @@ export default defineConfig({
             "test/appsec-pr51-leads.test.ts",
             "test/appsec-pr53-leads.test.ts",
             "test/appsec-pr54-leads.test.ts",
+            "test/appsec-pr55-leads.test.ts",
+            "test/idp-assertion.test.ts",
             "test/durable-session-store.test.ts",
           ],
           environment: "node",

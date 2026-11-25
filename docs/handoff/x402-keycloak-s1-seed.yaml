@@ -6,38 +6,34 @@
 #   S1 + private_key_jwt + Option A token URL.
 # Elvis OK required before Keycloak create, Helm, BWS, Worker inject, settle.
 # Do not invent secret values. Do not reuse mcp-gateway-m2m / mcp-gateway-web.
-# HOLD merge of terrahash-cloudflare #54 until Elvis OK in his own words.
 #
-# AppSec PR #54 verified leads (doc/seed only — no live apply):
-#   L1: Worker sends a STATIC pre-signed X402_IDP_CLIENT_ASSERTION on every
-#       token request (keycloak.ts prefers assertion; no per-request jti mint).
-#       Treat as bearer secret until rotated; prefer short exp + BWS rotate,
-#       or later Worker mint with unique jti / short exp.
-#   L2: Single shared assertion+secret bindings for BOTH clients — RFC 7523
-#       private_key_jwt sub must equal client_id, so one static JWT cannot
-#       authenticate both x402-worker-mcp and x402-worker-agent. Split
-#       bindings (or secret-only for one client) before dual-client arm.
+# AppSec PR #54 leads — Worker code (TA-291):
+#   L1 FIXED: Worker mints a fresh private_key_jwt (unique jti) per token
+#       request from X402_IDP_PRIVATE_KEY_{MCP|AGENT}. Static
+#       X402_IDP_CLIENT_ASSERTION replay removed (KC 26 single-use jti).
+#   L2 FIXED: Per-kind private key + optional JWKS kid bindings.
+#       AppSec #55 L1: no shared X402_IDP_CLIENT_SECRET fallback across kinds.
 #   L3: Do NOT put agent SA in mcp-servers-restricted until agent price rows;
 #       upstream registry maps that group → restricted/read|execute (all
 #       servers listed in those mcp_scopes docs).
-#   L4: Option A public token + client_secret fallback — WAF/Access deferred
-#       in this repo; cross-ref ansible #59 HIGH public Tunnel surface.
+#   L4: Option A public token; client_secret fallback is DEAD for live
+#       client-jwt clients (needs client_assertion_type).
 #
 # Companion: docs/handoff/x402-registry-ansible.md
 #            docs/plans/x402-keycloak-s1-ansible-pr-shape.md
-# Project store: docs/x402-keycloak-clients-mutate-prep.md
-# AppSec report: docs/terrahash-cloudflare-pr54-appsec-leads.md (Project store)
+# Project store: docs/x402-worker-assertion-mint.md (Hermes inject after merge)
 
 version: 1
 recommendation:
   scope_model: S1
   authenticator: private_key_jwt
-  authenticator_fallback: client_secret
+  authenticator_fallback: none # client_secret dead for client-jwt on KC 26
   token_path: OptionA
   enabled_default: false
 
 issuer:
   # Binding KEYCLOAK_ISSUER (var) — set after Elvis OK; do not hardcode in Worker source.
+  # Also used as private_key_jwt aud (issuer preferred over token URL).
   keycloak_issuer: "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway"
   # Binding KEYCLOAK_TOKEN_URL (var) — Option A public canonical token endpoint.
   keycloak_token_url: "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway/protocol/openid-connect/token"
@@ -56,7 +52,9 @@ clients:
     direct_access_grants_enabled: false
     full_scope_allowed: false
     preferred_authenticator: private_key_jwt
-    fallback_authenticator: client-secret
+    # Live client-jwt: set oidc.token.endpoint.auth.signing.alg +
+    # token.endpoint.auth.signing.max.exp; upload public JWKS.
+    fallback_authenticator: none
     # Path client scopes below are the least-privilege grant for MCP MVP.
     # SA group still maps upstream to restricted/read|execute — keep group
     # only if registry Mongo/custom_scopes for S1 path scopes are also seeded
@@ -69,11 +67,11 @@ clients:
       - mcp-servers-restricted/profitability-advisor
     worker_bindings:
       client_id_override: X402_IDP_CLIENT_ID_MCP
-      # WARNING (AppSec #54 L1/L2): shared MVP bindings — static assertion is
-      # bearer-equivalent; one JWT cannot sub= both client ids. Prefer split
-      # X402_IDP_CLIENT_ASSERTION_MCP / _AGENT (and secrets) before dual arm.
-      assertion: X402_IDP_CLIENT_ASSERTION
-      secret: X402_IDP_CLIENT_SECRET
+      private_key: X402_IDP_PRIVATE_KEY_MCP
+      jwks_kid: X402_IDP_JWKS_KID_MCP
+      # Deprecated / ignored — do not inject:
+      # assertion: X402_IDP_CLIENT_ASSERTION(_MCP)
+      # secret: X402_IDP_CLIENT_SECRET(_MCP)
 
   - client_id: x402-worker-agent
     public_client: false
@@ -84,7 +82,7 @@ clients:
     direct_access_grants_enabled: false
     full_scope_allowed: false
     preferred_authenticator: private_key_jwt
-    fallback_authenticator: client-secret
+    fallback_authenticator: none
     # AppSec #54 L3: DROP group until agent price rows exist. Empty OAuth
     # scopes + mcp-servers-restricted group ⇒ registry can grant all servers
     # listed under restricted/read|execute via group_mappings.
@@ -92,10 +90,8 @@ clients:
     default_client_scopes: []
     worker_bindings:
       client_id_override: X402_IDP_CLIENT_ID_AGENT
-      # Same shared-binding warning as mcp (L2). Do not inject until split
-      # bindings or agent client intentionally unused.
-      assertion: X402_IDP_CLIENT_ASSERTION
-      secret: X402_IDP_CLIENT_SECRET
+      private_key: X402_IDP_PRIVATE_KEY_AGENT
+      jwks_kid: X402_IDP_JWKS_KID_AGENT
 
 client_scopes_to_create:
   - name: mcp-servers-restricted/btc-insights
@@ -109,8 +105,11 @@ client_scopes_to_create:
 bws_labels_staging:
   keycloak_token_url: th-autopilot-x402-stg-keycloak-token-url
   keycloak_issuer: th-autopilot-x402-stg-keycloak-issuer
-  idp_client_assertion: th-autopilot-x402-stg-idp-client-assertion
-  idp_client_secret: th-autopilot-x402-stg-idp-client-secret
+  idp_private_key_mcp: th-autopilot-x402-stg-idp-private-key-mcp
+  idp_private_key_agent: th-autopilot-x402-stg-idp-private-key-agent
+  # Deprecated — do not create / rotate for Worker auth:
+  # idp_client_assertion: th-autopilot-x402-stg-idp-client-assertion
+  # idp_client_secret: th-autopilot-x402-stg-idp-client-secret
 
 registry_followon:
   # S1 also needs Mongo/custom_scopes docs so auth-server accepts path scopes.
