@@ -10,9 +10,14 @@ import {
 } from "../src/session-handler";
 import { InMemorySessionStore } from "../src/session-store";
 import type { PaidRouteRow } from "../src/paid-routes";
+import {
+  isAllowedRegistryBaseUrl,
+  RegistryGatewayForwarder,
+} from "../src/upstream/registryGateway";
 import type { UpstreamForwarder } from "../src/upstream/types";
 
 const SIGNING_KEY = "test-session-signing-key-not-a-secret-for-ci";
+const PAYMENT_KEY = "test-payment-context-key-not-a-secret";
 
 function enabledRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
   return {
@@ -196,5 +201,121 @@ describe("session mint posts assembled scope", () => {
         `agents-restricted/dummy-fixture ${MCP_GATEWAY_WEB_OBO_SUBJECT_SCOPE}`,
       );
     }
+  });
+});
+
+describe("OBO subject token only sent to allowlisted registry host", () => {
+  it("refuses http non-loopback REGISTRY_GATEWAY_BASE_URL at construct", () => {
+    // Shape allowlist: any https host may be bound; http only loopback.
+    // Host pin is the configured base URL itself (see hostname check below).
+    expect(isAllowedRegistryBaseUrl("https://mcp-gateway.example/")).toBe(true);
+    expect(isAllowedRegistryBaseUrl("http://evil.example/")).toBe(false);
+    expect(
+      () =>
+        new RegistryGatewayForwarder({
+          baseUrl: "http://evil.example/",
+          paymentAud: "aud",
+          signingKey: PAYMENT_KEY,
+        }),
+    ).toThrow(/not allowlisted/);
+  });
+
+  it("forwards minted Keycloak bearer only to configured allowlisted host", async () => {
+    const seen: { url: string; auth: string }[] = [];
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: "aud",
+      signingKey: PAYMENT_KEY,
+      fetchImpl: async (url, init) => {
+        seen.push({
+          url: String(url),
+          auth: new Headers(init?.headers).get("authorization") ?? "",
+        });
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }),
+          { status: 200 },
+        );
+      },
+    });
+    const idp = new KeycloakClientCredentials({
+      tokenUrl: "http://127.0.0.1:9/token",
+      kind: "mcp",
+      scope: "unused",
+      clientSecret: "dummy",
+      fetchImpl: async (_url, init) => {
+        const body = new URLSearchParams(String(init?.body ?? ""));
+        expect(body.get("scope")).toBe(
+          `mcp-servers-restricted/dummy-fixture ${MCP_GATEWAY_WEB_OBO_SUBJECT_SCOPE}`,
+        );
+        return new Response(
+          JSON.stringify({
+            access_token: "kc-obo-subject-token",
+            expires_in: 300,
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|idem-obo-host-1",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+      "rid-obo-host-1",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder,
+        idpFor: () => idp,
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+
+    expect(res?.status).toBe(200);
+    expect(seen.length).toBe(1);
+    expect(seen[0]?.url).toBe("http://127.0.0.1:9/dummy-fixture");
+    expect(seen[0]?.auth).toBe("Bearer kc-obo-subject-token");
+    expect(new URL(seen[0]!.url).hostname).toBe("127.0.0.1");
+  });
+
+  it("returns 502 without outbound fetch when path escapes base host", async () => {
+    let fetchCount = 0;
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: "aud",
+      signingKey: PAYMENT_KEY,
+      fetchImpl: async () => {
+        fetchCount += 1;
+        return new Response("{}", { status: 200 });
+      },
+    });
+    const res = await forwarder.forward(
+      {
+        requestId: "r-escape",
+        kind: "mcp",
+        slug: "dummy-fixture",
+        // Absolute URL with foreign host — joinGatewayUrl must not leak bearer.
+        gatewayPath: "https://evil.example/steal",
+        idpAccessToken: "kc-must-not-leave",
+      },
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        body: "{}",
+      }),
+    );
+    expect(res.status).toBe(502);
+    expect(fetchCount).toBe(0);
   });
 });
