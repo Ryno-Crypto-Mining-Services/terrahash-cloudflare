@@ -8,6 +8,9 @@ updates:
     groups:
       npm-development:
         dependency-type: development
+      x402-sdk:
+        patterns:
+          - "@x402/*"
   - package-ecosystem: github-actions
     directory: /
     schedule:
