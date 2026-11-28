@@ -1,12 +1,11 @@
 /**
  * AppSec #65–#68: single @x402/core instance + mocked facilitator settle gates.
  * Hold merge until Elvis OK; no live/testnet facilitator calls.
+ *
+ * Version / install checks use package.json + package-lock.json only
+ * (Worker tsconfig has no @types/node — no node: builtins).
  */
 
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type {
   SettleResultContext,
@@ -26,6 +25,7 @@ import {
   PAID_PRODUCT_PATH,
 } from "../src/env";
 import gatewayPackage from "../package.json";
+import lockfile from "../../../package-lock.json";
 import { buildProductCancelSettleHarness } from "./product-cancel-settle-harness";
 
 const PINNED_X402_VERSION = "2.32.0";
@@ -70,51 +70,6 @@ function decodePaymentRequired(header: string | null): Record<string, unknown> {
   return JSON.parse(atob(header as string)) as Record<string, unknown>;
 }
 
-function readPackageJson(packageJsonPath: string): {
-  name?: string;
-  version: string;
-} {
-  return JSON.parse(readFileSync(packageJsonPath, "utf8")) as {
-    name?: string;
-    version: string;
-  };
-}
-
-/** Resolve a package root by walking up from an exported entry (exports hide package.json). */
-function resolvePackageRoot(
-  packageName: string,
-  entrySpecifier: string,
-  fromPaths: string[],
-): string {
-  const require = createRequire(import.meta.url);
-  let dir = dirname(
-    require.resolve(entrySpecifier, { paths: fromPaths }),
-  );
-  for (;;) {
-    const pkgPath = join(dir, "package.json");
-    try {
-      const pkg = readPackageJson(pkgPath);
-      if (pkg.name === packageName) {
-        return dir;
-      }
-    } catch {
-      // keep walking
-    }
-    const parent = dirname(dir);
-    if (parent === dir) {
-      throw new Error(`package root not found for ${packageName}`);
-    }
-    dir = parent;
-  }
-}
-
-const PACKAGE_ENTRY: Record<(typeof X402_PACKAGES)[number], string> = {
-  "@x402/core": "@x402/core/server",
-  "@x402/evm": "@x402/evm/exact/server",
-  "@x402/extensions": "@x402/extensions/bazaar",
-  "@x402/hono": "@x402/hono",
-};
-
 describe("AppSec @x402 version skew (#65–#68)", () => {
   it("pins all @x402/* gateway deps to the same exact version", () => {
     for (const name of X402_PACKAGES) {
@@ -122,45 +77,26 @@ describe("AppSec @x402 version skew (#65–#68)", () => {
     }
   });
 
-  it("resolves a single @x402/core instance across core/evm/extensions/hono", () => {
-    const gatewayDir = dirname(fileURLToPath(import.meta.url));
-    const packageRoots = X402_PACKAGES.map((name) =>
-      resolvePackageRoot(name, PACKAGE_ENTRY[name], [gatewayDir]),
+  it("lockfile installs a single @x402/core (no nested dual core)", () => {
+    const packages = lockfile.packages as Record<
+      string,
+      { version?: string } | undefined
+    >;
+    const coreKeys = Object.keys(packages).filter(
+      (key) =>
+        key === "node_modules/@x402/core" ||
+        key.endsWith("/node_modules/@x402/core"),
+    );
+    expect(coreKeys).toEqual(["node_modules/@x402/core"]);
+    expect(packages["node_modules/@x402/core"]?.version).toBe(
+      PINNED_X402_VERSION,
     );
 
-    const require = createRequire(import.meta.url);
-    const coreRoots = packageRoots.map((root) =>
-      resolvePackageRoot("@x402/core", "@x402/core/server", [root]),
-    );
-    const uniqueRoots = [...new Set(coreRoots)];
-    expect(uniqueRoots).toHaveLength(1);
-
-    const versions = uniqueRoots.map((root) =>
-      readPackageJson(join(root, "package.json")).version,
-    );
-    expect(versions).toEqual([PINNED_X402_VERSION]);
-
-    // Nested copies under any package root must not diverge.
-    for (const root of packageRoots) {
-      const nested = join(root, "node_modules", "@x402", "core", "package.json");
-      try {
-        expect(readPackageJson(nested).version).toBe(PINNED_X402_VERSION);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          throw error;
-        }
-      }
+    for (const name of X402_PACKAGES) {
+      expect(packages[`node_modules/${name}`]?.version).toBe(
+        PINNED_X402_VERSION,
+      );
     }
-
-    // Sanity: root install matches pin.
-    const rootCore = resolvePackageRoot(
-      "@x402/core",
-      "@x402/core/server",
-      [gatewayDir],
-    );
-    expect(require.resolve("@x402/core/server", { paths: [rootCore] })).toBe(
-      require.resolve("@x402/core/server", { paths: [gatewayDir] }),
-    );
   });
 
   it("mocked facilitator: no payment header → 402 and zero settle", async () => {
@@ -232,7 +168,7 @@ describe("AppSec @x402 version skew (#65–#68)", () => {
           mode: "observation",
           observation: {
             blockHeight: 1,
-            difficulty: "1",
+            difficulty: 1,
             sourceTimestamp: new Date(),
             source: "public-chain",
           },
@@ -252,16 +188,19 @@ describe("AppSec @x402 version skew (#65–#68)", () => {
       const accepts = decoded.accepts as Array<Record<string, unknown>>;
       const accepted = accepts[0];
 
-      const paid = await app.request(`https://worker.test${PAID_PRODUCT_PATH}`, {
-        headers: {
-          "PAYMENT-SIGNATURE": encodePaymentSignature({
-            x402Version: 2,
-            resource: decoded.resource,
-            accepted,
-            payload: { signature: "0xbad" },
-          }),
+      const paid = await app.request(
+        `https://worker.test${PAID_PRODUCT_PATH}`,
+        {
+          headers: {
+            "PAYMENT-SIGNATURE": encodePaymentSignature({
+              x402Version: 2,
+              resource: decoded.resource,
+              accepted,
+              payload: { signature: "0xbad" },
+            }),
+          },
         },
-      });
+      );
 
       expect(paid.status).toBe(402);
       expect(verifyCalls).toBeGreaterThanOrEqual(1);
@@ -314,26 +253,29 @@ describe("AppSec @x402 version skew (#65–#68)", () => {
       const accepts = decoded.accepts as Array<Record<string, unknown>>;
       const accepted = accepts[0];
 
-      const paid = await app.request(`https://worker.test${PAID_PRODUCT_PATH}`, {
-        headers: {
-          "PAYMENT-SIGNATURE": encodePaymentSignature({
-            x402Version: 2,
-            resource: decoded.resource,
-            accepted,
-            payload: {
-              signature: "0x",
-              authorization: {
-                from: "0x0000000000000000000000000000000000000001",
-                to: harnessConfig.payToAddress,
-                value: accepted.amount,
-                validAfter: "0",
-                validBefore: "9999999999",
-                nonce: "0xskew",
+      const paid = await app.request(
+        `https://worker.test${PAID_PRODUCT_PATH}`,
+        {
+          headers: {
+            "PAYMENT-SIGNATURE": encodePaymentSignature({
+              x402Version: 2,
+              resource: decoded.resource,
+              accepted,
+              payload: {
+                signature: "0x",
+                authorization: {
+                  from: "0x0000000000000000000000000000000000000001",
+                  to: harnessConfig.payToAddress,
+                  value: accepted.amount,
+                  validAfter: "0",
+                  validBefore: "9999999999",
+                  nonce: "0xskew",
+                },
               },
-            },
-          }),
+            }),
+          },
         },
-      });
+      );
 
       expect(paid.status).toBeGreaterThanOrEqual(400);
       expect(verifyCalls).toBeGreaterThanOrEqual(1);
