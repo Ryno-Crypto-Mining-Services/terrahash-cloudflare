@@ -46,9 +46,16 @@ export function buildProductCancelSettleHarness(options: {
   });
 
   const app = new Hono();
+  // Same dual-@x402/core bridge as src/cdp.ts (hono 2.32 nests core 2.32).
   app.use(
     PAID_PRODUCT_PATH,
-    paymentMiddleware(routes, resourceServer, undefined, undefined, false),
+    paymentMiddleware(
+      routes,
+      resourceServer as unknown as Parameters<typeof paymentMiddleware>[1],
+      undefined,
+      undefined,
+      false,
+    ),
   );
   app.get(PAID_PRODUCT_PATH, (c) => {
     const result = resolveProductDelivery(deliveryStub);

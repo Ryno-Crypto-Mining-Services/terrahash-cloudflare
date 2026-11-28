@@ -168,6 +168,17 @@ async function resolveLiveProductDelivery(): Promise<ProductDeliveryResult> {
   });
 }
 
+/**
+ * Bridge root `@x402/core` (2.31) into `@x402/hono` 2.32 middleware types.
+ * Dependabot #65 leaves a nested core under hono; dual install is intentional
+ * until the grouped `@x402/*` bump (#69). Runtime settle-order is unchanged.
+ */
+function resourceServerForHonoMiddleware(
+  resourceServer: x402ResourceServer,
+): Parameters<typeof paymentMiddleware>[1] {
+  return resourceServer as unknown as Parameters<typeof paymentMiddleware>[1];
+}
+
 function buildPaidApp(
   config: CdpRuntimeConfig,
   entitlementClient?: EntitlementClient,
@@ -200,13 +211,14 @@ function buildPaidApp(
 
   const routes = buildPaidRoutes(config);
   const productOpen = productSettleRegistrationOpen(config);
+  const honoResourceServer = resourceServerForHonoMiddleware(resourceServer);
 
   const app = new Hono<{ Bindings: Bindings }>();
   // Initialize once via getOrCreatePaidApp; syncFacilitatorOnStart=false avoids
   // a second /supported round-trip on the memoized instance.
   app.use(
     PAID_PING_PATH,
-    paymentMiddleware(routes, resourceServer, undefined, undefined, false),
+    paymentMiddleware(routes, honoResourceServer, undefined, undefined, false),
   );
   app.get(PAID_PING_PATH, (c) =>
     c.json({
@@ -217,7 +229,13 @@ function buildPaidApp(
   if (productOpen) {
     app.use(
       PAID_PRODUCT_PATH,
-      paymentMiddleware(routes, resourceServer, undefined, undefined, false),
+      paymentMiddleware(
+        routes,
+        honoResourceServer,
+        undefined,
+        undefined,
+        false,
+      ),
     );
     app.get(PAID_PRODUCT_PATH, async (c) => {
       const result = await resolveLiveProductDelivery();
