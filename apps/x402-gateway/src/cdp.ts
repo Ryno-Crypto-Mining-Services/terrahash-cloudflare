@@ -169,9 +169,10 @@ async function resolveLiveProductDelivery(): Promise<ProductDeliveryResult> {
 }
 
 /**
- * Bridge root `@x402/core` (2.31) into `@x402/hono` 2.32 middleware types.
- * Dependabot #65 leaves a nested core under hono; dual install is intentional
- * until the grouped `@x402/*` bump (#69). Runtime settle-order is unchanged.
+ * Bridge gateway `@x402/core` (2.32) into `@x402/hono` 2.32 middleware types.
+ * Dependabot #65+#67 leave dual core while `@x402/evm` stays 2.31; dual install
+ * is intentional until the grouped `@x402/*` bump (#69). Runtime settle-order
+ * is unchanged.
  */
 function resourceServerForHonoMiddleware(
   resourceServer: x402ResourceServer,
