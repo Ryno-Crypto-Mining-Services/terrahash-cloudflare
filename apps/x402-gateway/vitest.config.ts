@@ -30,6 +30,7 @@ export default defineConfig({
             "test/idp-assertion.test.ts",
             "test/durable-session-store.test.ts",
             "test/obo-subject-scope.test.ts",
+            "test/appsec-x402-version-skew.test.ts",
           ],
           environment: "node",
         },

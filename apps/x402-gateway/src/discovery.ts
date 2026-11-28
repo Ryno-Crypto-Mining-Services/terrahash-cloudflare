@@ -16,7 +16,7 @@ import {
 } from "./env";
 
 /**
- * `@x402/extensions@2.31.0` `DeclareDiscoveryExtensionInput` omits `method`
+ * `@x402/extensions@2.32.0` `DeclareDiscoveryExtensionInput` omits `method`
  * via DistributiveOmit even though runtime + CDP docs require it for HTTP
  * routes. Keep an explicit local input and cast at the SDK boundary.
  */
