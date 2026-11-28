@@ -46,7 +46,7 @@ export function buildProductCancelSettleHarness(options: {
   });
 
   const app = new Hono();
-  // Same dual-@x402/core bridge as src/cdp.ts (core 2.32 vs hono peer 2.31).
+  // Same dual-@x402/core bridge as src/cdp.ts (core/hono 2.32 vs evm peer 2.31).
   app.use(
     PAID_PRODUCT_PATH,
     paymentMiddleware(
