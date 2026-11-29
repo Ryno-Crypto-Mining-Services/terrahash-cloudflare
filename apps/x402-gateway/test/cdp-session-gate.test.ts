@@ -198,7 +198,7 @@ describe("cdp-session-gate helpers", () => {
     expect(bad).toEqual({ error: "invalid_tx" });
   });
 
-  it("binds PAYMENT-SIGNATURE resource to the session path", () => {
+  it("binds PAYMENT-SIGNATURE resource to the session path and origin", () => {
     const payload = paymentPayload({
       scheme: "exact",
       network: "eip155:84532",
@@ -222,6 +222,36 @@ describe("cdp-session-gate helpers", () => {
         "/v1/paid/mcp/btc-insights",
       ),
     ).toBe(false);
+    expect(
+      paymentResourceBoundToSession(
+        {
+          ...payload,
+          resource: {
+            url: "https://another-origin.example/v1/paid/mcp/btc-insights",
+          },
+        } as PaymentPayload,
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        "/v1/paid/mcp/btc-insights",
+      ),
+    ).toBe(false);
+  });
+
+  it("rejects settle proof when facilitator network mismatches row", async () => {
+    const payload = paymentPayload({
+      scheme: "exact",
+      network: "eip155:84532",
+    });
+    const badNet = await sessionProofFromSettle({
+      settle: {
+        success: true,
+        transaction: TX,
+        network: "eip155:8453",
+        payer: PAYER,
+      },
+      network: "eip155:84532",
+      paymentPayload: payload,
+    });
+    expect(badNet).toEqual({ error: "invalid_network" });
   });
 });
 

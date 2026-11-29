@@ -24,7 +24,11 @@ import {
 } from "./mcp-method";
 import {
   extractPaymentSignature,
+  paidSessionResourcePath,
+  paymentAcceptedMatchesRow,
+  paymentResourceBoundToSession,
   paymentSignatureReplayKeys,
+  serverAuthoredSessionResourceUrl,
 } from "./cdp-session-gate";
 import {
   findPaidRoute,
@@ -422,6 +426,7 @@ export async function handlePaidSessionRequest(
 
   // Pre-settle grant replay: PAYMENT-SIGNATURE digests to paydigest:* before
   // CDP settle so lost responses / entitlement 503s do not re-charge EIP-3009.
+  // Re-check resource origin + accepted network (digest covers auth only).
   let paymentOrChallenge: Response | SessionPaymentProof | null = null;
   const signatureHeader = extractPaymentSignature(request);
   if (signatureHeader) {
@@ -430,15 +435,25 @@ export async function handlePaidSessionRequest(
       row.network,
     );
     if (replayKeys) {
-      const prior = await deps.store.getByIdempotency(
-        replayKeys.idempotencyKey,
-        replayKeys.payer,
-        row.kind,
-        row.slug,
-        row.price,
-      );
-      if (prior && !prior.revoked) {
-        paymentOrChallenge = proofFromGrant(prior);
+      const resourceUrl = serverAuthoredSessionResourceUrl(request, row);
+      const resourcePath = paidSessionResourcePath(row);
+      const replayBound =
+        paymentResourceBoundToSession(
+          replayKeys.paymentPayload,
+          resourceUrl,
+          resourcePath,
+        ) && paymentAcceptedMatchesRow(replayKeys.paymentPayload, row);
+      if (replayBound) {
+        const prior = await deps.store.getByIdempotency(
+          replayKeys.idempotencyKey,
+          replayKeys.payer,
+          row.kind,
+          row.slug,
+          row.price,
+        );
+        if (prior && !prior.revoked) {
+          paymentOrChallenge = proofFromGrant(prior);
+        }
       }
     }
   }

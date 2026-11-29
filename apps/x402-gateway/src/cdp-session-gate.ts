@@ -89,9 +89,41 @@ export async function getOrCreateSessionCdpServer(
   return server;
 }
 
-/** Test-only: clear isolate memo. */
+/**
+ * Isolate-local in-flight settle promises keyed by paydigest.
+ * Serializes concurrent identical PAYMENT-SIGNATURE opens so only one CDP
+ * settle runs before the grant is persisted (Copilot #76).
+ */
+const inflightSettlesByDigest = new Map<
+  string,
+  Promise<Response | SessionPaymentProof>
+>();
+
+/**
+ * Successful settle proofs keyed by paydigest (cap 256). Bridges the window
+ * between settle return and `store.put` so a twin request cannot re-settle.
+ */
+const SETTLED_PROOF_CACHE_CAP = 256;
+const settledProofByDigest = new Map<string, SessionPaymentProof>();
+
+function rememberSettledProof(
+  digest: string,
+  proof: SessionPaymentProof,
+): void {
+  if (settledProofByDigest.size >= SETTLED_PROOF_CACHE_CAP) {
+    const oldest = settledProofByDigest.keys().next().value;
+    if (oldest !== undefined) {
+      settledProofByDigest.delete(oldest);
+    }
+  }
+  settledProofByDigest.set(digest, proof);
+}
+
+/** Test-only: clear isolate memo (server + in-flight + settle-proof cache). */
 export function resetSessionCdpServerCacheForTests(): void {
   sessionServerCache = null;
+  inflightSettlesByDigest.clear();
+  settledProofByDigest.clear();
 }
 
 export function paidSessionResourcePath(input: {
@@ -234,7 +266,11 @@ export async function paymentPayloadIdempotencyKey(
 export async function paymentSignatureReplayKeys(
   signatureHeader: string,
   network: string,
-): Promise<{ idempotencyKey: string; payer: string } | null> {
+): Promise<{
+  idempotencyKey: string;
+  payer: string;
+  paymentPayload: PaymentPayload;
+} | null> {
   let paymentPayload: PaymentPayload;
   try {
     paymentPayload = decodePaymentSignatureHeader(signatureHeader);
@@ -246,12 +282,13 @@ export async function paymentSignatureReplayKeys(
     return null;
   }
   const idempotencyKey = await paymentPayloadIdempotencyKey(paymentPayload);
-  return { idempotencyKey, payer };
+  return { idempotencyKey, payer, paymentPayload };
 }
 
 /**
  * Bind client PAYMENT-SIGNATURE resource to the server-authored session URL.
- * Path-only or absolute URL match; rejects foreign product/session resources.
+ * Path-only match is allowed; absolute URLs must match path **and** origin
+ * (Copilot #76 — pathname-only would accept a foreign host).
  */
 export function paymentResourceBoundToSession(
   paymentPayload: PaymentPayload,
@@ -272,10 +309,40 @@ export function paymentResourceBoundToSession(
   }
   try {
     const parsed = new URL(trimmed);
-    return parsed.pathname === resourcePath;
+    if (parsed.pathname !== resourcePath) {
+      return false;
+    }
+    // Absolute client URL → require same origin as server-authored resource.
+    const authored = new URL(resourceUrl);
+    return parsed.origin === authored.origin;
   } catch {
     return false;
   }
+}
+
+/**
+ * Replay-time check that `accepted` still targets this route's network/scheme.
+ * paydigest covers only authorization material, so resource/accepted must be
+ * revalidated before reusing a stored grant (Copilot #76).
+ */
+export function paymentAcceptedMatchesRow(
+  paymentPayload: PaymentPayload,
+  row: PaidRouteRow,
+): boolean {
+  const accepted = paymentPayload.accepted;
+  if (!accepted || typeof accepted !== "object") {
+    return false;
+  }
+  const record = accepted as Record<string, unknown>;
+  const scheme = record.scheme;
+  if (typeof scheme === "string" && scheme.trim().toLowerCase() !== "exact") {
+    return false;
+  }
+  const network = record.network;
+  if (typeof network !== "string" || !network.trim()) {
+    return false;
+  }
+  return network.trim().toLowerCase() === row.network.trim().toLowerCase();
 }
 
 /**
@@ -288,7 +355,20 @@ export async function sessionProofFromSettle(input: {
   network: string;
   paymentPayload: PaymentPayload;
   verifyPayer?: string | null;
-}): Promise<SessionPaymentProof | { error: "invalid_tx" | "invalid_payer" }> {
+}): Promise<
+  | SessionPaymentProof
+  | { error: "invalid_tx" | "invalid_payer" | "invalid_network" }
+> {
+  const settledNetwork =
+    input.settle.network === null || input.settle.network === undefined
+      ? ""
+      : String(input.settle.network).trim().toLowerCase();
+  if (
+    settledNetwork.length > 0 &&
+    settledNetwork !== input.network.trim().toLowerCase()
+  ) {
+    return { error: "invalid_network" };
+  }
   const receipt: FacilitatorSettleReceipt = {
     success: input.settle.success,
     transaction: input.settle.transaction,
@@ -398,6 +478,10 @@ export function createCdpSessionPaymentGate(
         return challenge402(row, requestId);
       }
 
+      if (!paymentAcceptedMatchesRow(paymentPayload, row)) {
+        return challenge402(row, requestId);
+      }
+
       const matched = server.findMatchingRequirements(
         requirements,
         paymentPayload,
@@ -406,59 +490,81 @@ export function createCdpSessionPaymentGate(
         return challenge402(row, requestId);
       }
 
-      const transportContext = {
-        request: {
-          path: resourcePath,
-          method: "POST",
-        },
-      };
+      const digest = await paymentPayloadIdempotencyKey(paymentPayload);
+      const cachedProof = settledProofByDigest.get(digest);
+      if (cachedProof) {
+        return cachedProof;
+      }
+      const inflight = inflightSettlesByDigest.get(digest);
+      if (inflight) {
+        return inflight;
+      }
 
-      let verifyResult: { isValid: boolean; payer?: string };
-      try {
-        verifyResult = await server.verifyPayment(
+      const settleWork = (async (): Promise<Response | SessionPaymentProof> => {
+        const transportContext = {
+          request: {
+            path: resourcePath,
+            method: "POST",
+          },
+        };
+
+        let verifyResult: { isValid: boolean; payer?: string };
+        try {
+          verifyResult = await server.verifyPayment(
+            paymentPayload,
+            matched,
+            undefined,
+            transportContext,
+          );
+        } catch {
+          return paymentUnavailable(requestId);
+        }
+        if (!verifyResult.isValid) {
+          return challenge402(row, requestId);
+        }
+
+        let settle: SettleResponse;
+        try {
+          settle = await server.settlePayment(
+            paymentPayload,
+            matched,
+            undefined,
+            transportContext,
+          );
+        } catch {
+          return paymentUnavailable(requestId);
+        }
+
+        // After verify, do not return unpaid 402 — that prompts a new auth and
+        // a second charge. Fail closed so the client retries the same payload
+        // (handler can recover via paydigest grant replay when settle did land).
+        if (!settle.success) {
+          return paymentUnavailable(requestId);
+        }
+
+        const proof = await sessionProofFromSettle({
+          settle,
+          network: row.network,
           paymentPayload,
-          matched,
-          undefined,
-          transportContext,
-        );
-      } catch {
-        return paymentUnavailable(requestId);
-      }
-      if (!verifyResult.isValid) {
-        return challenge402(row, requestId);
-      }
+          verifyPayer: verifyResult.payer ?? null,
+        });
+        if ("error" in proof) {
+          // Buyer may have paid on-chain but we refuse grants without a valid
+          // tx:{hash} settle_ref (AppSec: do not invent settle_id).
+          return paymentUnavailable(requestId);
+        }
+        rememberSettledProof(digest, proof);
+        return proof;
+      })();
 
-      let settle: SettleResponse;
+      inflightSettlesByDigest.set(digest, settleWork);
       try {
-        settle = await server.settlePayment(
-          paymentPayload,
-          matched,
-          undefined,
-          transportContext,
-        );
-      } catch {
-        return paymentUnavailable(requestId);
+        return await settleWork;
+      } finally {
+        if (inflightSettlesByDigest.get(digest) === settleWork) {
+          inflightSettlesByDigest.delete(digest);
+        }
       }
-
-      // After verify, do not return unpaid 402 — that prompts a new auth and
-      // a second charge. Fail closed so the client retries the same payload
-      // (handler can recover via paydigest grant replay when settle did land).
-      if (!settle.success) {
-        return paymentUnavailable(requestId);
-      }
-
-      const proof = await sessionProofFromSettle({
-        settle,
-        network: row.network,
-        paymentPayload,
-        verifyPayer: verifyResult.payer ?? null,
-      });
-      if ("error" in proof) {
-        // Buyer may have paid on-chain but we refuse grants without a valid
-        // tx:{hash} settle_ref (AppSec: do not invent settle_id).
-        return paymentUnavailable(requestId);
-      }
-      return proof;
     },
   };
 }
