@@ -166,6 +166,9 @@ export default {
           idpFor: (kind, scope) => keycloakClientFor(env, kind, scope),
           paymentGate,
           sessionSigningKey: signingKey,
+          // Overlay enablement is mint-smoke only — do not open unpaid
+          // initialize/tools/list registry proxy (AppSec medium on TA-303).
+          allowFreeForward: !enableBtcInsights,
         });
         if (response) {
           return response;

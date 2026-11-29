@@ -63,6 +63,13 @@ export type SessionHandlerDeps = {
   sessionSigningKey: string;
   freeRateLimitPerMinute?: number;
   nowMs?: () => number;
+  /**
+   * When false, free MCP methods (`initialize`, `tools/list`, …) stay closed
+   * (404) — no Keycloak mint and no registry forward. Default true for a
+   * fully armed paid session sale. Staging mint-smoke overlay sets false so
+   * enabling the price row does not open an unauthenticated discovery proxy.
+   */
+  allowFreeForward?: boolean;
   /** Optional Autopilot entitlement report hook after grant create. */
   onGrantCreated?: (input: {
     settleRef: string;
@@ -314,6 +321,11 @@ export async function handlePaidSessionRequest(
   };
 
   if (classification.kind === "free") {
+    // Staging overlay / mint-smoke: keep free methods closed so enabling the
+    // price row cannot proxy discovery to the private registry unpaid.
+    if (deps.allowFreeForward === false) {
+      return textResponse("Not Found", 404, requestId);
+    }
     if (!allowFreeRate(freeMethodCallerKey(request), freeLimit, nowMs)) {
       return jsonResponse({ error: "rate_limited" }, 429, requestId);
     }

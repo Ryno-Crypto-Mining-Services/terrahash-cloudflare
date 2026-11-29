@@ -528,6 +528,46 @@ describe("session handler acceptance", () => {
     expect(res?.status).toBe(404);
   });
 
+  it("blocks free MCP forward when allowFreeForward is false (overlay mint-smoke)", async () => {
+    let forwarded = 0;
+    const rows = withPaidRouteEnvOverrides(
+      [
+        enabledRow({
+          slug: "btc-insights",
+          enabled: false,
+          gatewayPath: "/registry/btc-insights/",
+          requiredScope: "mcp-servers-restricted/btc-insights",
+        }),
+      ],
+      { enableBtcInsights: true },
+    );
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "initialize",
+        },
+        body: rpc("initialize"),
+      }),
+      "rid-btc-free-closed",
+      {
+        rows,
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => {
+          forwarded += 1;
+          return new Response("ok");
+        }),
+        idpFor: () => mockIdp(),
+        paymentGate: createChallengeOnlyPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+        allowFreeForward: false,
+      },
+    );
+    expect(res?.status).toBe(404);
+    expect(forwarded).toBe(0);
+  });
+
   it("GET on enabled btc-insights is 405 (POST-only session path)", async () => {
     const rows = withPaidRouteEnvOverrides(
       [

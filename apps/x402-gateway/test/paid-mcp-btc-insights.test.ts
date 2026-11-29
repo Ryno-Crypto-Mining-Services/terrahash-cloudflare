@@ -90,4 +90,42 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
     );
     expect(response.status).toBe(404);
   });
+
+  it("keeps free MCP methods closed (no registry proxy) under overlay", async () => {
+    let registryHits = 0;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/registry/btc-insights")) {
+        registryHits += 1;
+        return new Response("should-not-forward", { status: 200 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const response = await SELF.fetch(
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "initialize",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+          }),
+        },
+      );
+      expect(response.status).toBe(404);
+      expect(registryHits).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

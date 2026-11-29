@@ -113,9 +113,11 @@ stays forbidden**). The checked-in `paid-routes.json` keeps every row
 `enabled=false`. Runtime enablement also requires the staging Sepolia + CDP
 pin (`X402_NETWORK=eip155:84532` and `X402_SETTLE_MODE=cdp`); a stray flag on
 production (stub + mainnet) stays fail-closed. While the overlay is active the
-Worker uses a **challenge-only** payment gate (unpaid → **402**, no
-verify/settle) so IdP mint smoke is distinguishable from the old disabled-row
-404; full CDP session settle remains separately founder-gated.
+Worker uses a **challenge-only** payment gate (unpaid session-opening →
+**402**, no verify/settle) so IdP mint smoke is distinguishable from the old
+disabled-row 404, and **free** MCP methods (`initialize`, `tools/list`, …)
+stay **404** (no unpaid registry proxy). Full CDP session settle remains
+separately founder-gated.
 
 **Layer A:** Keycloak `client_credentials` as `x402-worker-mcp` /
 `x402-worker-agent` (path-scoped `mcp-servers-restricted/*` only; realm/host
