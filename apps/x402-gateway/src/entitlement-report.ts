@@ -1,9 +1,11 @@
 /**
  * Gate 2 (F-02 / TA-243): after CDP product settle → Autopilot entitlement report.
+ * Gate 2 paid MCP: session `onGrantCreated` → same intake with MCP deliverable.
  *
  * Wires `x402ResourceServer.onAfterSettle` to the default-off EntitlementClient.
  * Live reporting stays fail-closed (`X402_ENTITLEMENT_REPORT_ENABLED=false`).
- * Report failures must not abort an on-chain-successful settle (buyer already paid).
+ * Product afterSettle failures must not abort an on-chain-successful settle.
+ * Session grant create fail-closes when reporting is enabled and intake fails.
  *
  * Product identity is gated on the **server request path** from settle
  * transportContext (not client-supplied PAYMENT-SIGNATURE resource.url).
@@ -25,13 +27,20 @@ import {
   PAID_PRODUCT_PATH,
   type WorkerEnv,
 } from "./env";
+import type { PaidRouteKind } from "./paid-routes";
 import {
   digestPaymentPayloadMaterial,
   mapFacilitatorReceiptToSettleEvidence,
+  normalizeTxHash,
   type FacilitatorSettleReceipt,
 } from "./settle-evidence-mapper";
 
 export const PRODUCT_RESOURCE_ID = "btc.network_overview";
+
+/** Autopilot resource_id for paid MCP session grants. */
+export function mcpSessionResourceId(slug: string): string {
+  return `mcp.session.${slug.trim().toLowerCase()}`;
+}
 
 /** Fallback host when transport adapter URL is unavailable (offline fixtures). */
 export const PRODUCT_RESOURCE_URL_FALLBACK = `https://terrahash-x402.local${PAID_PRODUCT_PATH}`;
@@ -49,6 +58,61 @@ export type ProductSettleReportInput = {
   deliverable?: Record<string, unknown> | null;
   paymentPayloadDigest?: string | null;
 };
+
+export type SessionSettleReportInput = {
+  client: EntitlementClient;
+  /** Must be `tx:{0x+64 hex}` from CDP settle (TA-250); never invented. */
+  settleRef: string;
+  network: string;
+  price: string;
+  payTo: string;
+  /** Server-authored session resource URL. */
+  resourceUrl: string;
+  slug: string;
+  kind: PaidRouteKind;
+  requestId: string;
+  deliverable?: Record<string, unknown> | null;
+  paymentPayloadDigest?: string | null;
+};
+
+/**
+ * Minimal MCP session deliverable for Gate 2 grant→replay (TA-250 shape).
+ */
+export function mcpSessionDeliverable(input: {
+  slug: string;
+  kind: PaidRouteKind;
+}): Record<string, unknown> {
+  return {
+    resource: mcpSessionResourceId(input.slug),
+    kind: input.kind,
+    slug: input.slug,
+    status: "ok",
+    session: true,
+  };
+}
+
+/**
+ * Parse `tx:{hash}` settle_ref into a facilitator receipt fragment.
+ * Rejects malformed refs so we never invent settle_id.
+ */
+export function receiptFromSessionSettleRef(
+  settleRef: string,
+): FacilitatorSettleReceipt | null {
+  const raw = settleRef.trim().toLowerCase();
+  if (!raw.startsWith("tx:")) {
+    return null;
+  }
+  const hash = raw.slice(3);
+  const normalized = normalizeTxHash({ transaction: hash });
+  if (!normalized) {
+    return null;
+  }
+  return {
+    success: true,
+    transaction: normalized,
+    settleStatus: "confirmed",
+  };
+}
 
 /**
  * True when the settled **server** path is the Option B product route.
@@ -227,6 +291,127 @@ export async function reportProductSettleEvidence(
       ? { deliverable: input.deliverable }
       : {}),
   });
+}
+
+/**
+ * Map MCP session grant settle_ref → Autopilot entitlement report.
+ * Uses TA-250 `tx:{hash}` settle_id mapping; refuses malformed settle_ref.
+ */
+export async function reportSessionSettleEvidence(
+  input: SessionSettleReportInput,
+): Promise<EntitlementReportResult> {
+  if (!input.client.isEnabled) {
+    return {
+      kind: "disabled",
+      message: "Autopilot entitlement reporter is disabled (fail closed)",
+    };
+  }
+  const receipt = receiptFromSessionSettleRef(input.settleRef);
+  if (!receipt) {
+    return {
+      kind: "disabled",
+      message: "entitlement report skipped: invalid session settle_ref",
+    };
+  }
+  const path = (() => {
+    try {
+      if (input.resourceUrl.includes("://")) {
+        return new URL(input.resourceUrl).pathname;
+      }
+    } catch {
+      return "";
+    }
+    return input.resourceUrl.trim();
+  })();
+  if (
+    !path.startsWith("/v1/paid/mcp/") &&
+    !path.startsWith("/v1/paid/agent/")
+  ) {
+    return {
+      kind: "disabled",
+      message: "entitlement report skipped: not session settle resource",
+    };
+  }
+  const evidence = mapFacilitatorReceiptToSettleEvidence({
+    receipt,
+    network: input.network,
+    price: input.price,
+    payTo: input.payTo,
+    resourceUrl: input.resourceUrl,
+    resourceId: mcpSessionResourceId(input.slug),
+    requestId: input.requestId,
+    paymentPayloadDigest: input.paymentPayloadDigest ?? null,
+    idempotencyKey: input.settleRef,
+  });
+  const deliverable =
+    input.deliverable !== undefined
+      ? input.deliverable
+      : mcpSessionDeliverable({ slug: input.slug, kind: input.kind });
+  return input.client.reportSettle({
+    evidence,
+    deliverable,
+  });
+}
+
+/**
+ * `onGrantCreated` hook for paid session routes → Autopilot intake.
+ * Disabled reporter → `{ ok: true }` (advisory skip). Enabled + failure →
+ * `{ ok: false }` so the session handler fail-closes before returning a grant.
+ */
+export function createSessionGrantEntitlementReporter(options: {
+  client: EntitlementClient;
+  network: string;
+  payTo: string;
+  resourceUrlFor: (input: { kind: PaidRouteKind; slug: string }) => string;
+}): (input: {
+  settleRef: string;
+  payer: string;
+  slug: string;
+  kind: PaidRouteKind;
+  price: string;
+  jti: string;
+}) => Promise<{ ok: boolean; reason?: string }> {
+  return async (input) => {
+    if (!options.client.isEnabled) {
+      return { ok: true };
+    }
+    const requestId = deriveSettleRequestId({
+      transaction: input.settleRef.startsWith("tx:")
+        ? input.settleRef.slice(3)
+        : undefined,
+      settleId: input.settleRef,
+    });
+    try {
+      const result = await reportSessionSettleEvidence({
+        client: options.client,
+        settleRef: input.settleRef,
+        network: options.network,
+        price: input.price,
+        payTo: options.payTo,
+        resourceUrl: options.resourceUrlFor({
+          kind: input.kind,
+          slug: input.slug,
+        }),
+        slug: input.slug,
+        kind: input.kind,
+        requestId,
+      });
+      if (result.kind === "disabled") {
+        // Reporting armed but helper refused (bad settle_ref / path) → fail closed.
+        return {
+          ok: false,
+          reason: result.message ?? "entitlement_report_disabled_path",
+        };
+      }
+      if (result.kind === "transport_error" || result.kind === "rejected") {
+        return { ok: false, reason: result.message ?? result.kind };
+      }
+      // granted / replayed / reconcile — intake accepted or queued.
+      return { ok: true };
+    } catch {
+      return { ok: false, reason: "entitlement_report_failed" };
+    }
+  };
 }
 
 export type EntitlementFetchImpl = (

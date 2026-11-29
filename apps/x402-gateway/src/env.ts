@@ -62,6 +62,12 @@ export type WorkerEnv = {
    */
   X402_PAID_MCP_BTC_INSIGHTS_ENABLED?: string;
   /**
+   * Founder arm for CDP Path B **session settle** on paid MCP (Gate 2).
+   * Default-off everywhere — mint-smoke overlay can stay 402-only until
+   * Elvis sets this true with CDP secrets + Sepolia pin. Never opens mainnet.
+   */
+  X402_PAID_MCP_SESSION_SETTLE_ENABLED?: string;
+  /**
    * Default-off Autopilot settle-evidence reporter (TA-218).
    * When false/unset, Worker never posts evidence (fail closed).
    */
@@ -247,6 +253,21 @@ export function paidMcpBtcInsightsEnabled(env: WorkerEnv): boolean {
     return false;
   }
   return trim(env.X402_NETWORK).toLowerCase() === NETWORK_BASE_SEPOLIA;
+}
+
+/**
+ * CDP session settle for paid MCP (Gate 2). Requires the btc-insights overlay
+ * pin **and** an explicit settle arm flag **and** resolved CDP Path B config.
+ * Mainnet remains fail-closed via resolveCdpConfig / paidMcpBtcInsightsEnabled.
+ */
+export function paidMcpSessionSettleEnabled(env: WorkerEnv): boolean {
+  if (!isTruthyFlag(env.X402_PAID_MCP_SESSION_SETTLE_ENABLED)) {
+    return false;
+  }
+  if (!paidMcpBtcInsightsEnabled(env)) {
+    return false;
+  }
+  return pathBArmed(env);
 }
 
 /** TA-218: settle-evidence → Autopilot reporter (default off). */

@@ -21,6 +21,7 @@ export default defineConfig({
             "test/public-chain.test.ts",
             "test/settle-evidence.test.ts",
             "test/entitlement-report.test.ts",
+            "test/cdp-session-gate.test.ts",
             "test/session-mvp.test.ts",
             "test/prearm-appsec-residuals.test.ts",
             "test/appsec-pr51-leads.test.ts",

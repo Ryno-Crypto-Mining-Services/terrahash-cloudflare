@@ -58,6 +58,11 @@ if (config.vars?.X402_PAID_MCP_BTC_INSIGHTS_ENABLED !== "false") {
     "x402 X402_PAID_MCP_BTC_INSIGHTS_ENABLED must default to false (paid MCP fail-closed).",
   );
 }
+if (config.vars?.X402_PAID_MCP_SESSION_SETTLE_ENABLED !== "false") {
+  throw new Error(
+    "x402 X402_PAID_MCP_SESSION_SETTLE_ENABLED must default to false (Gate 2 settle founder-gated).",
+  );
+}
 if (config.vars?.X402_ENTITLEMENT_REPORT_ENABLED !== "false") {
   throw new Error(
     "x402 X402_ENTITLEMENT_REPORT_ENABLED must default to false (TA-218 fail closed).",
@@ -216,6 +221,11 @@ if (staging.vars?.X402_PAID_MCP_BTC_INSIGHTS_ENABLED !== "true") {
     "x402 staging must pin X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true (TA-303 mint smoke path).",
   );
 }
+if (staging.vars?.X402_PAID_MCP_SESSION_SETTLE_ENABLED !== "false") {
+  throw new Error(
+    "x402 staging must keep X402_PAID_MCP_SESSION_SETTLE_ENABLED=false until Elvis arms Gate 2 settle.",
+  );
+}
 
 const production = config.env?.production;
 assertSharedEnvShape("production", production);
@@ -240,6 +250,11 @@ if (production.vars?.X402_PRODUCT_DELIVERY_READY !== "false") {
 if (production.vars?.X402_PAID_MCP_BTC_INSIGHTS_ENABLED !== "false") {
   throw new Error(
     "x402 production must keep X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false.",
+  );
+}
+if (production.vars?.X402_PAID_MCP_SESSION_SETTLE_ENABLED !== "false") {
+  throw new Error(
+    "x402 production must keep X402_PAID_MCP_SESSION_SETTLE_ENABLED=false.",
   );
 }
 

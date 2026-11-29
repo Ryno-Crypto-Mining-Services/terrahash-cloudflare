@@ -6,6 +6,7 @@ import {
   isAllowedPrice,
   isValidPayToAddress,
   paidMcpBtcInsightsEnabled,
+  paidMcpSessionSettleEnabled,
   PAID_PING_PATH,
   PAID_PING_ROUTE,
   PAID_PRODUCT_PATH,
@@ -217,6 +218,38 @@ describe("x402 env resolution", () => {
         X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
         X402_SETTLE_MODE: "stub",
         X402_NETWORK: "eip155:84532",
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps paid MCP session settle founder-gated (default-off)", () => {
+    expect(paidMcpSessionSettleEnabled({})).toBe(false);
+    expect(
+      paidMcpSessionSettleEnabled({
+        X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+        X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
+        X402_SETTLE_MODE: "cdp",
+        X402_NETWORK: "eip155:84532",
+      }),
+    ).toBe(false);
+    expect(
+      paidMcpSessionSettleEnabled({
+        ...secrets,
+        X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+        X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
+        X402_SETTLE_MODE: "cdp",
+        X402_NETWORK: "eip155:84532",
+      }),
+    ).toBe(true);
+    // Mainnet pin stays closed even with settle arm + secrets.
+    expect(
+      paidMcpSessionSettleEnabled({
+        ...secrets,
+        X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+        X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
+        X402_SETTLE_MODE: "cdp",
+        X402_NETWORK: "eip155:8453",
+        X402_MAINNET_OPT_IN: "true",
       }),
     ).toBe(false);
   });

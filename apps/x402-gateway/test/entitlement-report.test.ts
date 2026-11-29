@@ -23,12 +23,17 @@ import {
 import {
   attachProductEntitlementReporter,
   createEntitlementClientFromEnv,
+  createSessionGrantEntitlementReporter,
   deriveSettleRequestId,
   extractSettleIdFromSettleResult,
   isProductSettleRequestPath,
+  mcpSessionDeliverable,
+  mcpSessionResourceId,
   PRODUCT_RESOURCE_ID,
   PRODUCT_RESOURCE_URL_FALLBACK,
+  receiptFromSessionSettleRef,
   reportProductSettleEvidence,
+  reportSessionSettleEvidence,
   resolveSettledRequestPath,
   serverAuthoredProductResourceUrl,
 } from "../src/entitlement-report";
@@ -709,5 +714,131 @@ describe("PR #44 AppSec leads 2–5 (entitlement-report)", () => {
 
     expect(posts).toHaveLength(1);
     expect(posts[0]?.pay_to).toBe(PAY_TO);
+  });
+});
+
+describe("Gate 2 MCP session entitlement report", () => {
+  const MCP_URL = "https://terrahash-x402.example/v1/paid/mcp/btc-insights";
+  const TX = `0x${"22".repeat(32)}`;
+
+  it("maps MCP resource id + deliverable", () => {
+    expect(mcpSessionResourceId("btc-insights")).toBe(
+      "mcp.session.btc-insights",
+    );
+    expect(
+      mcpSessionDeliverable({ slug: "btc-insights", kind: "mcp" }),
+    ).toEqual({
+      resource: "mcp.session.btc-insights",
+      kind: "mcp",
+      slug: "btc-insights",
+      status: "ok",
+      session: true,
+    });
+  });
+
+  it("parses tx:{hash} settle_ref and rejects malformed", () => {
+    expect(receiptFromSessionSettleRef(`tx:${TX}`)?.transaction).toBe(TX);
+    expect(receiptFromSessionSettleRef("tx:0xdead")).toBeNull();
+    expect(receiptFromSessionSettleRef("settle-xyz")).toBeNull();
+  });
+
+  it("reports confirmed MCP session settle with TA-250 tx:{hash}", async () => {
+    const transport: EntitlementTransport = {
+      async postSettleEvidence(body, options) {
+        expect(body.settle_status).toBe("confirmed");
+        expect(body.settle_id).toBe(`tx:${TX}`);
+        expect(body.resource_id).toBe("mcp.session.btc-insights");
+        expect(body.resource_url).toBe(MCP_URL);
+        expect(options?.deliverable).toMatchObject({
+          resource: "mcp.session.btc-insights",
+          session: true,
+        });
+        return {
+          kind: "granted",
+          payment_id: `cdp:${body.network}:settle:${body.settle_id}`,
+          entitlement_id: "ent-mcp-1",
+          reused: false,
+        };
+      },
+    };
+    const client = new EntitlementClient({ enabled: true, transport });
+    const outcome = await reportSessionSettleEvidence({
+      client,
+      settleRef: `tx:${TX}`,
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: MCP_URL,
+      slug: "btc-insights",
+      kind: "mcp",
+      requestId: "req-mcp-1",
+    });
+    expect(outcome.kind).toBe("granted");
+    expect(outcome.reused).toBe(false);
+  });
+
+  it("onGrantCreated skips when reporter disabled; fail-closes on transport error", async () => {
+    const disabledHook = createSessionGrantEntitlementReporter({
+      client: createDisabledEntitlementClient(),
+      network: NETWORK_BASE_SEPOLIA,
+      payTo: PAY_TO,
+      resourceUrlFor: () => MCP_URL,
+    });
+    expect(
+      await disabledHook({
+        settleRef: `tx:${TX}`,
+        payer: `eip155:84532:0xabc`,
+        slug: "btc-insights",
+        kind: "mcp",
+        price: DEFAULT_PRODUCT_PRICE,
+        jti: "jti-1",
+      }),
+    ).toEqual({ ok: true });
+
+    const failing = createSessionGrantEntitlementReporter({
+      client: new EntitlementClient({
+        enabled: true,
+        transport: {
+          async postSettleEvidence() {
+            return { kind: "transport_error", message: "down" };
+          },
+        },
+      }),
+      network: NETWORK_BASE_SEPOLIA,
+      payTo: PAY_TO,
+      resourceUrlFor: () => MCP_URL,
+    });
+    const failed = await failing({
+      settleRef: `tx:${TX}`,
+      payer: `eip155:84532:0xabc`,
+      slug: "btc-insights",
+      kind: "mcp",
+      price: DEFAULT_PRODUCT_PRICE,
+      jti: "jti-2",
+    });
+    expect(failed.ok).toBe(false);
+
+    const badRef = createSessionGrantEntitlementReporter({
+      client: new EntitlementClient({
+        enabled: true,
+        transport: {
+          async postSettleEvidence() {
+            return { kind: "granted" };
+          },
+        },
+      }),
+      network: NETWORK_BASE_SEPOLIA,
+      payTo: PAY_TO,
+      resourceUrlFor: () => MCP_URL,
+    });
+    const rejected = await badRef({
+      settleRef: "not-a-tx",
+      payer: `eip155:84532:0xabc`,
+      slug: "btc-insights",
+      kind: "mcp",
+      price: DEFAULT_PRODUCT_PRICE,
+      jti: "jti-3",
+    });
+    expect(rejected.ok).toBe(false);
   });
 });
