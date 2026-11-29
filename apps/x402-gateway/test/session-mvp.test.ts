@@ -24,7 +24,9 @@ import {
   withPaidRouteEnvOverrides,
 } from "../src/paid-routes";
 import {
+  createChallengeOnlyPaymentGate,
   createHeaderMockPaymentGate,
+  createStubPaymentGate,
   handlePaidSessionRequest,
   resetFreeRateWindowForTests,
 } from "../src/session-handler";
@@ -483,11 +485,47 @@ describe("session handler acceptance", () => {
         store: new InMemorySessionStore(),
         forwarder: mockForwarder(() => new Response("ok")),
         idpFor: () => mockIdp(),
-        paymentGate: createHeaderMockPaymentGate(),
+        paymentGate: createChallengeOnlyPaymentGate(),
         sessionSigningKey: SIGNING_KEY,
       },
     );
     expect(res?.status).toBe(402);
+    const body = (await res?.json()) as { error?: string };
+    expect(body.error).toBe("payment_required");
+  });
+
+  it("stub payment gate stays 404 after IdP (ambiguous without challenge-only)", async () => {
+    const rows = withPaidRouteEnvOverrides(
+      [
+        enabledRow({
+          slug: "btc-insights",
+          enabled: false,
+          gatewayPath: "/registry/btc-insights/",
+          requiredScope: "mcp-servers-restricted/btc-insights",
+        }),
+      ],
+      { enableBtcInsights: true },
+    );
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-btc-stub",
+      {
+        rows,
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp(),
+        paymentGate: createStubPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(404);
   });
 
   it("GET on enabled btc-insights is 405 (POST-only session path)", async () => {

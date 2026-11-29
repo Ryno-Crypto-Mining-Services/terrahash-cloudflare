@@ -535,3 +535,17 @@ export function createStubPaymentGate(): SessionPaymentGate {
     },
   };
 }
+
+/**
+ * Unpaid challenge only — no verify/settle. Used when a staging opt-in opens
+ * a price-table row so IdP mint smoke can observe 402 after a successful
+ * Keycloak probe (stub gate would collapse that into an ambiguous 404).
+ * Full CDP session settle remains founder-gated separately.
+ */
+export function createChallengeOnlyPaymentGate(): SessionPaymentGate {
+  return {
+    async requirePayment({ row, requestId }) {
+      return challenge402(row, requestId);
+    },
+  };
+}

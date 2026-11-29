@@ -43,6 +43,7 @@ import { PAID_ROUTE_ROWS } from "./paid-routes-data";
 import { jsonResponse, textResponse } from "./response";
 import { SessionLedgerDO } from "./session-ledger-do";
 import {
+  createChallengeOnlyPaymentGate,
   createStubPaymentGate,
   handlePaidSessionRequest,
   matchPaidSessionPath,
@@ -149,15 +150,21 @@ export default {
         // Durable store is fail-closed when configured but unreachable.
         // Free MCP methods never touch the store, so they stay unaffected.
         const { store } = resolveWorkerSessionStore(env);
+        const enableBtcInsights = paidMcpBtcInsightsEnabled(env);
         const rows = withPaidRouteEnvOverrides(PAID_ROUTE_ROWS, {
-          enableBtcInsights: paidMcpBtcInsightsEnabled(env),
+          enableBtcInsights,
         });
+        // Staging overlay: challenge-only gate so mint smoke sees 402 after
+        // IdP success (not stub 404). No CDP verify/settle here.
+        const paymentGate = enableBtcInsights
+          ? createChallengeOnlyPaymentGate()
+          : createStubPaymentGate();
         const response = await handlePaidSessionRequest(request, requestId, {
           rows,
           store,
           forwarder,
           idpFor: (kind, scope) => keycloakClientFor(env, kind, scope),
-          paymentGate: createStubPaymentGate(),
+          paymentGate,
           sessionSigningKey: signingKey,
         });
         if (response) {

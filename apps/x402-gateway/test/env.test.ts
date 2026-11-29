@@ -187,11 +187,38 @@ describe("x402 env resolution", () => {
         X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "false",
       }),
     ).toBe(false);
+  });
+
+  it("requires staging Sepolia + CDP pin with the btc-insights flag", () => {
     expect(
       paidMcpBtcInsightsEnabled({
         X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+        X402_SETTLE_MODE: "cdp",
+        X402_NETWORK: "eip155:84532",
       }),
     ).toBe(true);
+    // Flag alone on production-shaped pin stays closed.
+    expect(
+      paidMcpBtcInsightsEnabled({
+        X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+        X402_SETTLE_MODE: "stub",
+        X402_NETWORK: "eip155:8453",
+      }),
+    ).toBe(false);
+    expect(
+      paidMcpBtcInsightsEnabled({
+        X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+        X402_SETTLE_MODE: "cdp",
+        X402_NETWORK: "eip155:8453",
+      }),
+    ).toBe(false);
+    expect(
+      paidMcpBtcInsightsEnabled({
+        X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+        X402_SETTLE_MODE: "stub",
+        X402_NETWORK: "eip155:84532",
+      }),
+    ).toBe(false);
   });
 
   it("keeps product price distinct from diagnostic ping price", () => {

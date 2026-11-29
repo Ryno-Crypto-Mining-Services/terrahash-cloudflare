@@ -110,8 +110,12 @@ checked-in `btc-insights` row), `POST /v1/paid/{mcp|agent}/:slug` can sell a
 to the private mcp-gateway-registry gateway via allowlisted
 **`REGISTRY_GATEWAY_BASE_URL`** (never caller-supplied; **`ORIGIN_BASE_URL`
 stays forbidden**). The checked-in `paid-routes.json` keeps every row
-`enabled=false`; production must not set the btc-insights env flag without
-separate founder approval.
+`enabled=false`. Runtime enablement also requires the staging Sepolia + CDP
+pin (`X402_NETWORK=eip155:84532` and `X402_SETTLE_MODE=cdp`); a stray flag on
+production (stub + mainnet) stays fail-closed. While the overlay is active the
+Worker uses a **challenge-only** payment gate (unpaid → **402**, no
+verify/settle) so IdP mint smoke is distinguishable from the old disabled-row
+404; full CDP session settle remains separately founder-gated.
 
 **Layer A:** Keycloak `client_credentials` as `x402-worker-mcp` /
 `x402-worker-agent` (path-scoped `mcp-servers-restricted/*` only; realm/host
