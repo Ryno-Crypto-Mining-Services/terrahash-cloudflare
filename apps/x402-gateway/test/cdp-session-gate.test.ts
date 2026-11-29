@@ -584,8 +584,12 @@ describe("createCdpSessionPaymentGate", () => {
     expect(b).toBeInstanceOf(Response);
     expect((a as Response).status).toBe(503);
     expect((b as Response).status).toBe(503);
-    expect((a as Response).headers.get("X-Request-ID")).toBe("rid-concurrent-a");
-    expect((b as Response).headers.get("X-Request-ID")).toBe("rid-concurrent-b");
+    expect((a as Response).headers.get("X-Request-ID")).toBe(
+      "rid-concurrent-a",
+    );
+    expect((b as Response).headers.get("X-Request-ID")).toBe(
+      "rid-concurrent-b",
+    );
     // Bodies must each be readable (not a shared one-shot stream).
     const bodyA = (await (a as Response).json()) as { error?: string };
     const bodyB = (await (b as Response).json()) as { error?: string };

@@ -128,10 +128,7 @@ export function settleCacheKey(input: {
   ].join("|");
 }
 
-function rememberSettledProof(
-  key: string,
-  proof: SessionPaymentProof,
-): void {
+function rememberSettledProof(key: string, proof: SessionPaymentProof): void {
   if (settledProofByKey.size >= SETTLED_PROOF_CACHE_CAP) {
     const oldest = settledProofByKey.keys().next().value;
     if (oldest !== undefined) {
