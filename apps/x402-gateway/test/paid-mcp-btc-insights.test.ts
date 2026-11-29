@@ -6,13 +6,21 @@
 
 import { SELF } from "cloudflare:test";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { MCP_GATEWAY_WEB_OBO_SUBJECT_SCOPE } from "../src/idp/keycloak";
 import { resetKeycloakClientCacheForTests } from "../src/index";
 
 const TOKEN_URL =
   "http://127.0.0.1:9/realms/mcp-gateway/protocol/openid-connect/token";
 
+type TokenProbe = {
+  grantType: string | null;
+  clientId: string | null;
+  scope: string | null;
+};
+
 describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
   const originalFetch = globalThis.fetch;
+  let tokenProbes: TokenProbe[] = [];
 
   beforeAll(() => {
     globalThis.fetch = (async (
@@ -22,6 +30,18 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
       const url = String(input instanceof Request ? input.url : input);
       if (url === TOKEN_URL || url.startsWith("http://127.0.0.1:9/")) {
         if (url.includes("/token") || url === TOKEN_URL) {
+          const rawBody =
+            typeof init?.body === "string"
+              ? init.body
+              : init?.body instanceof URLSearchParams
+                ? init.body.toString()
+                : "";
+          const params = new URLSearchParams(rawBody);
+          tokenProbes.push({
+            grantType: params.get("grant_type"),
+            clientId: params.get("client_id"),
+            scope: params.get("scope"),
+          });
           return Response.json({
             access_token: "test-kc-access-token",
             expires_in: 300,
@@ -35,6 +55,7 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
   });
 
   beforeEach(() => {
+    tokenProbes = [];
     resetKeycloakClientCacheForTests();
   });
 
@@ -44,6 +65,8 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
   });
 
   it("POST /v1/paid/mcp/btc-insights returns 402 after IdP mint (challenge-only)", async () => {
+    expect(tokenProbes).toHaveLength(0);
+
     const response = await SELF.fetch(
       "https://worker.test/v1/paid/mcp/btc-insights",
       {
@@ -58,6 +81,14 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
           method: "tools/call",
         }),
       },
+    );
+
+    // Mint-before-payment: Keycloak token probe must happen before 402.
+    expect(tokenProbes).toHaveLength(1);
+    expect(tokenProbes[0]?.grantType).toBe("client_credentials");
+    expect(tokenProbes[0]?.clientId).toBe("x402-worker-mcp");
+    expect(tokenProbes[0]?.scope).toBe(
+      `mcp-servers-restricted/btc-insights ${MCP_GATEWAY_WEB_OBO_SUBJECT_SCOPE}`,
     );
 
     expect(response.status).toBe(402);
@@ -89,11 +120,12 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
       },
     );
     expect(response.status).toBe(404);
+    expect(tokenProbes).toHaveLength(0);
   });
 
   it("keeps free MCP methods closed (no registry proxy) under overlay", async () => {
     let registryHits = 0;
-    const originalFetch = globalThis.fetch;
+    const previousFetch = globalThis.fetch;
     globalThis.fetch = (async (
       input: RequestInfo | URL,
       init?: RequestInit,
@@ -103,7 +135,7 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
         registryHits += 1;
         return new Response("should-not-forward", { status: 200 });
       }
-      return originalFetch(input, init);
+      return previousFetch(input, init);
     }) as typeof fetch;
 
     try {
@@ -124,8 +156,9 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
       );
       expect(response.status).toBe(404);
       expect(registryHits).toBe(0);
+      expect(tokenProbes).toHaveLength(0);
     } finally {
-      globalThis.fetch = originalFetch;
+      globalThis.fetch = previousFetch;
     }
   });
 });
