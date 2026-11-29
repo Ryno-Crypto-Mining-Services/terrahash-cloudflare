@@ -24,11 +24,13 @@ import {
 } from "./mcp-method";
 import {
   extractPaymentSignature,
+  forgetSettledProof,
   paidSessionResourcePath,
   paymentAcceptedMatchesRow,
   paymentResourceBoundToSession,
   paymentSignatureReplayKeys,
   serverAuthoredSessionResourceUrl,
+  settleCacheKey,
 } from "./cdp-session-gate";
 import {
   findPaidRoute,
@@ -453,7 +455,16 @@ export async function handlePaidSessionRequest(
         );
         if (prior?.revoked) {
           // Same paydigest after revoke must not remint (Copilot #76).
-          // Challenge for a fresh authorization; do not reuse settle cache.
+          // Drop isolate settle-proof so requirePayment cannot remint either.
+          forgetSettledProof(
+            settleCacheKey({
+              digest: replayKeys.idempotencyKey,
+              kind: row.kind,
+              slug: row.slug,
+              price: row.price,
+              network: row.network,
+            }),
+          );
           return challenge402(row, requestId);
         }
         if (prior) {
@@ -473,6 +484,14 @@ export async function handlePaidSessionRequest(
     return paymentOrChallenge;
   }
 
+  const proofCacheKey = settleCacheKey({
+    digest: paymentOrChallenge.idempotencyKey,
+    kind: row.kind,
+    slug: row.slug,
+    price: row.price,
+    network: row.network,
+  });
+
   let grant = await deps.store.getByIdempotency(
     paymentOrChallenge.idempotencyKey,
     paymentOrChallenge.payer,
@@ -485,6 +504,7 @@ export async function handlePaidSessionRequest(
   if (grant?.revoked) {
     // Isolate settle-proof cache can outlive a revoke. Refuse remint on the
     // same paydigest; buyer needs a new PAYMENT-SIGNATURE (Copilot #76).
+    forgetSettledProof(proofCacheKey);
     return challenge402(row, requestId);
   }
 
@@ -495,6 +515,8 @@ export async function handlePaidSessionRequest(
       buildLayerBClaimsFromGrant(grant, nowSec),
       deps.sessionSigningKey,
     );
+    // Durable grant owns replay; drop settle→put bridge entry.
+    forgetSettledProof(proofCacheKey);
   } else {
     const claims = buildLayerBClaims({
       payerCaip10: paymentOrChallenge.payer,
@@ -532,6 +554,8 @@ export async function handlePaidSessionRequest(
       buildLayerBClaimsFromGrant(grant, nowSec),
       deps.sessionSigningKey,
     );
+    // Settle-proof cache is settle→persist only (Copilot #76).
+    forgetSettledProof(proofCacheKey);
   }
 
   // Report after grant is durable. Intake is settle_id-idempotent; retries

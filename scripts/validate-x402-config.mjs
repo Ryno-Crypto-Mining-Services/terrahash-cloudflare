@@ -223,7 +223,7 @@ if (staging.vars?.X402_PAID_MCP_BTC_INSIGHTS_ENABLED !== "true") {
 }
 if (staging.vars?.X402_PAID_MCP_SESSION_SETTLE_ENABLED !== "false") {
   throw new Error(
-    "x402 staging must keep X402_PAID_MCP_SESSION_SETTLE_ENABLED=false until Elvis arms Gate 2 settle.",
+    "x402 staging must keep X402_PAID_MCP_SESSION_SETTLE_ENABLED=false until Elvis arms Gate 2 settle. Exact price collision: product is open at $0.01 (same as btc-insights session) — disable product dual flags or diverge prices before arming session settle (docs/x402-gateway.md).",
   );
 }
 
