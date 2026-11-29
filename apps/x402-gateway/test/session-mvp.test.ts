@@ -18,7 +18,11 @@ import {
   assertMethodHeaderMatch,
   rejectsStreamingAccept,
 } from "../src/mcp-method";
-import { validatePaidRoutes, findPaidRoute } from "../src/paid-routes";
+import {
+  validatePaidRoutes,
+  findPaidRoute,
+  withPaidRouteEnvOverrides,
+} from "../src/paid-routes";
 import {
   createHeaderMockPaymentGate,
   handlePaidSessionRequest,
@@ -128,6 +132,33 @@ describe("paid-routes schema", () => {
       "dummy-fixture",
     );
     expect(findPaidRoute(rows, "agent", "dummy-fixture")).toBeNull();
+  });
+
+  it("env override enables mcp:btc-insights without mutating other rows", () => {
+    const result = validatePaidRoutes(paidRoutesJson);
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    const unchanged = withPaidRouteEnvOverrides(result.rows, {});
+    expect(unchanged).toBe(result.rows);
+    expect(findPaidRoute(unchanged, "mcp", "btc-insights")?.enabled).toBe(
+      false,
+    );
+
+    const overlay = withPaidRouteEnvOverrides(result.rows, {
+      enableBtcInsights: true,
+    });
+    expect(overlay).not.toBe(result.rows);
+    expect(findPaidRoute(overlay, "mcp", "btc-insights")?.enabled).toBe(true);
+    expect(
+      findPaidRoute(overlay, "mcp", "profitability-advisor")?.enabled,
+    ).toBe(false);
+    expect(findPaidRoute(overlay, "mcp", "dummy-fixture")?.enabled).toBe(false);
+    // Checked-in table stays fail-closed.
+    expect(findPaidRoute(result.rows, "mcp", "btc-insights")?.enabled).toBe(
+      false,
+    );
   });
 });
 
@@ -426,6 +457,67 @@ describe("session handler acceptance", () => {
       deps,
     );
     expect(unknown?.status).toBe(404);
+  });
+
+  it("staging env overlay opens disabled btc-insights (402 unpaid, not 404)", async () => {
+    const table = validatePaidRoutes(paidRoutesJson);
+    expect(table.ok).toBe(true);
+    if (!table.ok) {
+      return;
+    }
+    const rows = withPaidRouteEnvOverrides(table.rows, {
+      enableBtcInsights: true,
+    });
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-btc-overlay",
+      {
+        rows,
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(402);
+  });
+
+  it("GET on enabled btc-insights is 405 (POST-only session path)", async () => {
+    const rows = withPaidRouteEnvOverrides(
+      [
+        enabledRow({
+          slug: "btc-insights",
+          enabled: false,
+          gatewayPath: "/registry/btc-insights/",
+          requiredScope: "mcp-servers-restricted/btc-insights",
+        }),
+      ],
+      { enableBtcInsights: true },
+    );
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "GET",
+      }),
+      "rid-btc-get",
+      {
+        rows,
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(405);
+    expect(res?.headers.get("Allow")).toBe("POST");
   });
 
   it("returns 402 when unpaid session-opening", async () => {

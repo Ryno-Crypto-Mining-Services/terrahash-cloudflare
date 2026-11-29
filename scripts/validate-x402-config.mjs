@@ -53,6 +53,11 @@ if (config.vars?.X402_PRODUCT_DELIVERY_READY !== "false") {
     "x402 X402_PRODUCT_DELIVERY_READY must default to false until origin contract exists.",
   );
 }
+if (config.vars?.X402_PAID_MCP_BTC_INSIGHTS_ENABLED !== "false") {
+  throw new Error(
+    "x402 X402_PAID_MCP_BTC_INSIGHTS_ENABLED must default to false (paid MCP fail-closed).",
+  );
+}
 if (config.vars?.X402_ENTITLEMENT_REPORT_ENABLED !== "false") {
   throw new Error(
     "x402 X402_ENTITLEMENT_REPORT_ENABLED must default to false (TA-218 fail closed).",
@@ -206,6 +211,11 @@ if (staging.vars?.X402_PRODUCT_DELIVERY_READY !== "true") {
     "x402 staging must pin X402_PRODUCT_DELIVERY_READY=true (align with live TA-239 arm).",
   );
 }
+if (staging.vars?.X402_PAID_MCP_BTC_INSIGHTS_ENABLED !== "true") {
+  throw new Error(
+    "x402 staging must pin X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true (TA-303 mint smoke path).",
+  );
+}
 
 const production = config.env?.production;
 assertSharedEnvShape("production", production);
@@ -225,6 +235,11 @@ if (production.vars?.X402_PRODUCT_ENABLED !== "false") {
 if (production.vars?.X402_PRODUCT_DELIVERY_READY !== "false") {
   throw new Error(
     "x402 production must keep X402_PRODUCT_DELIVERY_READY=false.",
+  );
+}
+if (production.vars?.X402_PAID_MCP_BTC_INSIGHTS_ENABLED !== "false") {
+  throw new Error(
+    "x402 production must keep X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false.",
   );
 }
 

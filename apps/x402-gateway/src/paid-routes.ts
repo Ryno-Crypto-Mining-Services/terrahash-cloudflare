@@ -208,6 +208,34 @@ export function findPaidRoute(
   );
 }
 
+export type PaidRouteEnvOverrides = {
+  /** When true, force `mcp:btc-insights` enabled regardless of table row. */
+  enableBtcInsights?: boolean;
+};
+
+/**
+ * Apply environment opt-ins onto the checked-in price table.
+ * Table rows stay `enabled=false` by default; staging can open specific
+ * slugs without enabling production via the baked-in JSON.
+ */
+export function withPaidRouteEnvOverrides(
+  rows: readonly PaidRouteRow[],
+  overrides: PaidRouteEnvOverrides,
+): readonly PaidRouteRow[] {
+  if (!overrides.enableBtcInsights) {
+    return rows;
+  }
+  let changed = false;
+  const next = rows.map((row) => {
+    if (row.kind !== "mcp" || row.slug !== "btc-insights" || row.enabled) {
+      return row;
+    }
+    changed = true;
+    return { ...row, enabled: true };
+  });
+  return changed ? next : rows;
+}
+
 export function paidRoutePath(kind: PaidRouteKind, slug: string): string {
   return `/v1/paid/${kind}/${slug}`;
 }

@@ -24,6 +24,7 @@ import {
   idpPrivateKeyForKind,
   keycloakIssuer,
   keycloakTokenUrl,
+  paidMcpBtcInsightsEnabled,
   paymentContextAud,
   paymentContextSigningKey,
   registryGatewayBaseUrl,
@@ -37,6 +38,7 @@ import {
   KeycloakClientCredentials,
   type KeycloakWorkerKind,
 } from "./idp/keycloak";
+import { withPaidRouteEnvOverrides } from "./paid-routes";
 import { PAID_ROUTE_ROWS } from "./paid-routes-data";
 import { jsonResponse, textResponse } from "./response";
 import { SessionLedgerDO } from "./session-ledger-do";
@@ -147,8 +149,11 @@ export default {
         // Durable store is fail-closed when configured but unreachable.
         // Free MCP methods never touch the store, so they stay unaffected.
         const { store } = resolveWorkerSessionStore(env);
+        const rows = withPaidRouteEnvOverrides(PAID_ROUTE_ROWS, {
+          enableBtcInsights: paidMcpBtcInsightsEnabled(env),
+        });
         const response = await handlePaidSessionRequest(request, requestId, {
-          rows: PAID_ROUTE_ROWS,
+          rows,
           store,
           forwarder,
           idpFor: (kind, scope) => keycloakClientFor(env, kind, scope),

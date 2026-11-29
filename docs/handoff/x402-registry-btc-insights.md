@@ -20,4 +20,8 @@ in-origin. If `apps/x402-gateway` also sells per-session access to the
 ## Fixture row
 
 Cloudflare ships a disabled `btc-insights` price row + registry mirror entry
-for CI only — not a live enablement.
+in `paid-routes.json` (`enabled=false`). Staging may open the session path via
+Wrangler var `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true` (runtime overlay; table
+stays fail-closed). Production keeps that var `false`. Live settle / registry
+forward still require armed CDP + Keycloak + session secrets — the flag alone
+is not a sale authorization.

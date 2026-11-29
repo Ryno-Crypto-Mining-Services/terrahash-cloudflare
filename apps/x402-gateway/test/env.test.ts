@@ -5,6 +5,7 @@ import {
   isAllowedFacilitatorEndpoint,
   isAllowedPrice,
   isValidPayToAddress,
+  paidMcpBtcInsightsEnabled,
   PAID_PING_PATH,
   PAID_PING_ROUTE,
   PAID_PRODUCT_PATH,
@@ -176,6 +177,20 @@ describe("x402 env resolution", () => {
     ).toBe(false);
     expect(
       entitlementReportEnabled({ X402_ENTITLEMENT_REPORT_ENABLED: "true" }),
+    ).toBe(true);
+  });
+
+  it("keeps paid MCP btc-insights env opt-in default-off", () => {
+    expect(paidMcpBtcInsightsEnabled({})).toBe(false);
+    expect(
+      paidMcpBtcInsightsEnabled({
+        X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "false",
+      }),
+    ).toBe(false);
+    expect(
+      paidMcpBtcInsightsEnabled({
+        X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+      }),
     ).toBe(true);
   });
 

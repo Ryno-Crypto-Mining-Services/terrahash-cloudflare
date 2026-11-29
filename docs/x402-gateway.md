@@ -44,11 +44,11 @@ explorer and builds the Option B envelope; stale/unavailable → ≥400 so
 
 **Checked-in Wrangler defaults (F-06 / TA-242):**
 
-| Env             | Settle / network / ping               | Product flags   | Notes                                                                                                           |
-| --------------- | ------------------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------- |
-| local (default) | `stub` / `eip155:8453` / `$0.01`      | both `false`    | Offline / dry-run safe                                                                                          |
-| **staging**     | **`cdp` / `eip155:84532` / `$0.001`** | **both `true`** | Aligns with live Sepolia CDP arm (TA-239) so a future `--keep-vars` deploy does not clobber runtime config keys |
-| production      | `stub` / `eip155:8453` / `$0.01`      | both `false`    | **Fail-closed**; mainnet/product stay gated                                                                     |
+| Env             | Settle / network / ping               | Product flags   | Paid MCP `btc-insights`                       | Notes                                                                                                          |
+| --------------- | ------------------------------------- | --------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| local (default) | `stub` / `eip155:8453` / `$0.01`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | Offline / dry-run safe                                                                                         |
+| **staging**     | **`cdp` / `eip155:84532` / `$0.001`** | **both `true`** | **`X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`** | Aligns with live Sepolia CDP arm (TA-239); opens session path for IdP mint smoke (TA-303) without baking table |
+| production      | `stub` / `eip155:8453` / `$0.01`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | **Fail-closed**; mainnet/product/paid-MCP stay gated                                                           |
 
 Merging checked-in staging defaults does **not** authorize apply/deploy.
 **Elvis yes is still required** before any `wrangler deploy` / settings
@@ -103,11 +103,15 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 
 See [`docs/adr/ADR-x402-registry-gateway-mvp.md`](./adr/ADR-x402-registry-gateway-mvp.md).
 
-When CDP Path B is armed and a price-table row is explicitly `enabled`,
-`POST /v1/paid/{mcp|agent}/:slug` can sell a **per-session** entitlement
-(time window + call cap + rate limit) and forward to the private
-mcp-gateway-registry gateway via allowlisted **`REGISTRY_GATEWAY_BASE_URL`**
-(never caller-supplied; **`ORIGIN_BASE_URL` stays forbidden**).
+When CDP Path B is armed and a price-table row is explicitly `enabled`
+(or staging opt-in `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true` overlays the
+checked-in `btc-insights` row), `POST /v1/paid/{mcp|agent}/:slug` can sell a
+**per-session** entitlement (time window + call cap + rate limit) and forward
+to the private mcp-gateway-registry gateway via allowlisted
+**`REGISTRY_GATEWAY_BASE_URL`** (never caller-supplied; **`ORIGIN_BASE_URL`
+stays forbidden**). The checked-in `paid-routes.json` keeps every row
+`enabled=false`; production must not set the btc-insights env flag without
+separate founder approval.
 
 **Layer A:** Keycloak `client_credentials` as `x402-worker-mcp` /
 `x402-worker-agent` (path-scoped `mcp-servers-restricted/*` only; realm/host
