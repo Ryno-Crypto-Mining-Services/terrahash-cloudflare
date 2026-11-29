@@ -355,11 +355,18 @@ export async function reportSessionSettleEvidence(
 
 /**
  * `onGrantCreated` hook for paid session routes → Autopilot intake.
- * Disabled reporter → `{ ok: true }` (advisory skip). Enabled + failure →
- * `{ ok: false }` so the session handler fail-closes before returning a grant.
+ * Flag off (`reportEnabled=false`) → `{ ok: true }` (advisory skip).
+ * Flag on + client misconfigured/disabled → `{ ok: false }` (PR #76 L2).
+ * Flag on + transport/reject failure → `{ ok: false }` so the session
+ * handler fail-closes before returning a grant.
  */
 export function createSessionGrantEntitlementReporter(options: {
   client: EntitlementClient;
+  /**
+   * `X402_ENTITLEMENT_REPORT_ENABLED`. When true, a disabled client is treated
+   * as misconfiguration (fail closed), not an advisory skip.
+   */
+  reportEnabled?: boolean;
   network: string;
   payTo: string;
   resourceUrlFor: (input: { kind: PaidRouteKind; slug: string }) => string;
@@ -372,8 +379,13 @@ export function createSessionGrantEntitlementReporter(options: {
   jti: string;
 }) => Promise<{ ok: boolean; reason?: string }> {
   return async (input) => {
-    if (!options.client.isEnabled) {
+    const reportEnabled = options.reportEnabled === true;
+    if (!reportEnabled) {
       return { ok: true };
+    }
+    if (!options.client.isEnabled) {
+      // PR #76 L2: ENABLED=true but secret/URL/Access missing → fail closed.
+      return { ok: false, reason: "entitlement_misconfigured" };
     }
     const requestId = deriveSettleRequestId({
       transaction: input.settleRef.startsWith("tx:")

@@ -32,6 +32,7 @@ import {
   idpPrivateKeyForKind,
   keycloakIssuer,
   keycloakTokenUrl,
+  entitlementReportEnabled,
   paidMcpBtcInsightsEnabled,
   paidMcpSessionSettleEnabled,
   paymentContextAud,
@@ -183,6 +184,8 @@ export default {
           const entitlementClient = createEntitlementClientFromEnv(env, fetch);
           onGrantCreated = createSessionGrantEntitlementReporter({
             client: entitlementClient,
+            // PR #76 L2: pass env flag so ENABLED+misconfigured fail-closes.
+            reportEnabled: entitlementReportEnabled(env),
             network: resolved.config.network,
             payTo: resolved.config.payToAddress,
             resourceUrlFor: ({ kind, slug }) => {

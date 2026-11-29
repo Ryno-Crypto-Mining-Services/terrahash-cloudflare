@@ -780,6 +780,7 @@ describe("Gate 2 MCP session entitlement report", () => {
   it("onGrantCreated skips when reporter disabled; fail-closes on transport error", async () => {
     const disabledHook = createSessionGrantEntitlementReporter({
       client: createDisabledEntitlementClient(),
+      reportEnabled: false,
       network: NETWORK_BASE_SEPOLIA,
       payTo: PAY_TO,
       resourceUrlFor: () => MCP_URL,
@@ -804,6 +805,7 @@ describe("Gate 2 MCP session entitlement report", () => {
           },
         },
       }),
+      reportEnabled: true,
       network: NETWORK_BASE_SEPOLIA,
       payTo: PAY_TO,
       resourceUrlFor: () => MCP_URL,
@@ -827,6 +829,7 @@ describe("Gate 2 MCP session entitlement report", () => {
           },
         },
       }),
+      reportEnabled: true,
       network: NETWORK_BASE_SEPOLIA,
       payTo: PAY_TO,
       resourceUrlFor: () => MCP_URL,

@@ -39,6 +39,28 @@ type SessionServerCache = {
 
 let sessionServerCache: SessionServerCache | null = null;
 
+/**
+ * Isolate-memoized settle proofs keyed by PAYMENT-SIGNATURE material.
+ * AppSec PR #76 L1: after a successful on-chain settle, grant/entitlement/store
+ * can still 503. Retries must not re-settle the same payload — return the
+ * cached proof so entitlement/store can be retried without a second settle.
+ */
+const SETTLED_PROOF_CACHE_CAP = 256;
+const settledProofBySignature = new Map<string, SessionPaymentProof>();
+
+function rememberSettledProof(
+  signatureHeader: string,
+  proof: SessionPaymentProof,
+): void {
+  if (settledProofBySignature.size >= SETTLED_PROOF_CACHE_CAP) {
+    const oldest = settledProofBySignature.keys().next().value;
+    if (oldest !== undefined) {
+      settledProofBySignature.delete(oldest);
+    }
+  }
+  settledProofBySignature.set(signatureHeader, proof);
+}
+
 function configFingerprint(config: CdpRuntimeConfig): string {
   return [
     config.apiKeyId,
@@ -87,9 +109,10 @@ export async function getOrCreateSessionCdpServer(
   return server;
 }
 
-/** Test-only: clear isolate memo. */
+/** Test-only: clear isolate memo (resource server + settle-proof cache). */
 export function resetSessionCdpServerCacheForTests(): void {
   sessionServerCache = null;
+  settledProofBySignature.clear();
 }
 
 export function paidSessionResourcePath(input: {
@@ -274,6 +297,16 @@ export function createCdpSessionPaymentGate(
         return paymentUnavailable(requestId);
       }
 
+      const signatureHeader = extractPaymentSignature(request);
+      // PR #76 L1: prior successful settle for this signature → reuse proof
+      // (no second facilitator settle / server init) so grant can retry.
+      if (signatureHeader) {
+        const cachedProof = settledProofBySignature.get(signatureHeader);
+        if (cachedProof) {
+          return cachedProof;
+        }
+      }
+
       let server: x402ResourceServer;
       try {
         server = await getServer(options.config);
@@ -292,7 +325,6 @@ export function createCdpSessionPaymentGate(
         maxTimeoutSeconds: 300,
       });
 
-      const signatureHeader = extractPaymentSignature(request);
       if (!signatureHeader) {
         const paymentRequired = await server.createPaymentRequiredResponse(
           requirements,
@@ -374,6 +406,7 @@ export function createCdpSessionPaymentGate(
         // tx:{hash} settle_ref (AppSec: do not invent settle_id).
         return paymentUnavailable(requestId);
       }
+      rememberSettledProof(signatureHeader, proof);
       return proof;
     },
   };
