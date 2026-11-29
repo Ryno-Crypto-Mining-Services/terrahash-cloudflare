@@ -8,9 +8,11 @@ import { encodePaymentSignatureHeader } from "@x402/core/http";
 import type { x402ResourceServer } from "@x402/core/server";
 import type { PaymentPayload } from "@x402/core/types";
 import {
+  agreePayerCaip10,
   createCdpSessionPaymentGate,
   normalizePayerCaip10,
   paidSessionResourcePath,
+  paymentAcceptedMatchesRow,
   paymentPayloadIdempotencyKey,
   paymentResourceBoundToSession,
   resetSessionCdpServerCacheForTests,
@@ -82,6 +84,8 @@ function mockServer(opts: {
   throwOnInit?: boolean;
   throwOnVerify?: boolean;
   throwOnSettle?: boolean;
+  settleDelayMs?: number;
+  onSettle?: () => void;
 }): x402ResourceServer {
   const requirements = (opts.requirements ?? [
     {
@@ -124,6 +128,10 @@ function mockServer(opts: {
       };
     },
     async settlePayment() {
+      opts.onSettle?.();
+      if (opts.settleDelayMs) {
+        await new Promise((resolve) => setTimeout(resolve, opts.settleDelayMs));
+      }
       if (opts.throwOnSettle) {
         throw new Error("settle boom");
       }
@@ -472,5 +480,138 @@ describe("createCdpSessionPaymentGate", () => {
     });
     expect(response).toBeInstanceOf(Response);
     expect((response as Response).status).toBe(503);
+  });
+
+  it("scopes settle-proof cache to kind/slug (no cross-route reuse)", async () => {
+    const accepted = {
+      scheme: "exact",
+      network: "eip155:84532",
+      amount: "10000",
+      payTo: PAY_TO,
+      maxTimeoutSeconds: 300,
+      extra: {},
+    };
+    let settleCalls = 0;
+    const gate = createCdpSessionPaymentGate({
+      config,
+      getServer: async () =>
+        mockServer({
+          onSettle: () => {
+            settleCalls += 1;
+          },
+        }),
+    });
+    const payload = paymentPayload(accepted);
+    const first = await gate.requirePayment({
+      request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(payload),
+        },
+      }),
+      row: btcRow(),
+      requestId: "rid-route-a",
+    });
+    expect(first).not.toBeInstanceOf(Response);
+    expect(settleCalls).toBe(1);
+
+    // Rewrite unsigned resource.url to another route (digest still covers auth).
+    const rewritten = {
+      ...payload,
+      resource: { url: "https://worker.test/v1/paid/mcp/other-slug" },
+    } as PaymentPayload;
+    const cross = await gate.requirePayment({
+      request: new Request("https://worker.test/v1/paid/mcp/other-slug", {
+        method: "POST",
+        headers: {
+          "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(rewritten),
+        },
+      }),
+      row: btcRow({ slug: "other-slug" }),
+      requestId: "rid-route-b",
+    });
+    // Must not return route-a's cached proof object for a different slug.
+    expect(cross).not.toBe(first);
+    expect(settleCalls).toBe(2);
+  });
+
+  it("builds fresh failure Responses per concurrent waiter requestId", async () => {
+    const accepted = {
+      scheme: "exact",
+      network: "eip155:84532",
+      amount: "10000",
+      payTo: PAY_TO,
+      maxTimeoutSeconds: 300,
+      extra: {},
+    };
+    let settleCalls = 0;
+    const gate = createCdpSessionPaymentGate({
+      config,
+      getServer: async () =>
+        mockServer({
+          settleSuccess: false,
+          settleDelayMs: 40,
+          onSettle: () => {
+            settleCalls += 1;
+          },
+        }),
+    });
+    const headers = {
+      "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(
+        paymentPayload(accepted),
+      ),
+    };
+    const [a, b] = await Promise.all([
+      gate.requirePayment({
+        request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+          method: "POST",
+          headers,
+        }),
+        row: btcRow(),
+        requestId: "rid-concurrent-a",
+      }),
+      gate.requirePayment({
+        request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+          method: "POST",
+          headers,
+        }),
+        row: btcRow(),
+        requestId: "rid-concurrent-b",
+      }),
+    ]);
+    expect(settleCalls).toBe(1);
+    expect(a).toBeInstanceOf(Response);
+    expect(b).toBeInstanceOf(Response);
+    expect((a as Response).status).toBe(503);
+    expect((b as Response).status).toBe(503);
+    expect((a as Response).headers.get("X-Request-ID")).toBe("rid-concurrent-a");
+    expect((b as Response).headers.get("X-Request-ID")).toBe("rid-concurrent-b");
+    // Bodies must each be readable (not a shared one-shot stream).
+    const bodyA = (await (a as Response).json()) as { error?: string };
+    const bodyB = (await (b as Response).json()) as { error?: string };
+    expect(bodyA.error).toBe("payment_unavailable");
+    expect(bodyB.error).toBe("payment_unavailable");
+  });
+
+  it("rejects accepted amount that does not match row price", () => {
+    const payload = paymentPayload({
+      scheme: "exact",
+      network: "eip155:84532",
+      amount: "1",
+      payTo: PAY_TO,
+    });
+    expect(paymentAcceptedMatchesRow(payload, btcRow())).toBe(false);
+  });
+
+  it("agreePayerCaip10 fails closed on disagreeing sources", () => {
+    expect(
+      agreePayerCaip10("eip155:84532", [
+        PAYER,
+        "0x0000000000000000000000000000000000000002",
+      ]),
+    ).toBeNull();
+    expect(agreePayerCaip10("eip155:84532", [PAYER, PAYER])).toBe(
+      `eip155:84532:${PAYER.toLowerCase()}`,
+    );
   });
 });

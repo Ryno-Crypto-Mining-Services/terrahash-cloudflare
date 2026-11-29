@@ -122,6 +122,16 @@ via `onGrantCreated` when `X402_ENTITLEMENT_REPORT_ENABLED=true`. **Free** MCP
 methods (`initialize`, `tools/list`, …) stay **404** under the overlay (no
 unpaid registry proxy). Mainnet session settle stays fail-closed.
 
+**Gate 2 arming — Exact price collision:** Exact EVM authorizations bind
+amount+payTo, not resource URL. Staging ships product settle open
+(`X402_PRODUCT_ENABLED` + `X402_PRODUCT_DELIVERY_READY`) at
+`X402_PRODUCT_PRICE=$0.01`, and `paid-routes.json` prices `btc-insights` at
+`$0.01`. Arming session settle while those match **fail-closes** session
+opens with **503** (`sessionPriceCollidesWithProduct`). Before enabling
+`X402_PAID_MCP_SESSION_SETTLE_ENABLED` on staging, either (a) temporarily
+set both product flags to `false`, or (b) make session vs product USD prices
+non-colliding. Do not dual-arm identical Exact prices.
+
 **Layer A:** Keycloak `client_credentials` as `x402-worker-mcp` /
 `x402-worker-agent` (path-scoped `mcp-servers-restricted/*` only; realm/host
 bindings — never hardcoded). Auth is **`private_key_jwt`**: the Worker signs a

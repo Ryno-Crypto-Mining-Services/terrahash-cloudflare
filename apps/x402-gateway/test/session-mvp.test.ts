@@ -1040,6 +1040,58 @@ describe("session handler acceptance", () => {
     expect(wrongSlug?.status).toBe(402);
   });
 
+  it("refuses remint after revoke for the same payment proof", async () => {
+    const store = new InMemorySessionStore();
+    const deps = {
+      rows: [enabledRow()],
+      store,
+      forwarder: mockForwarder(() => new Response("{}", { status: 200 })),
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const open = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|idem-revoke",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-revoke-open",
+      deps,
+    );
+    expect(open?.status).toBe(200);
+    const grant = await store.getByIdempotency(
+      "idem-revoke",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(grant).not.toBeNull();
+    await store.revoke(grant!.jti);
+
+    const remint = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|idem-revoke",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-revoke-remint",
+      deps,
+    );
+    expect(remint?.status).toBe(402);
+  });
+
   it("scopes idempotency to kind+slug (no cross-product reuse)", async () => {
     const store = new InMemorySessionStore();
     const mcpRow = enabledRow({ slug: "dummy-fixture", kind: "mcp" });

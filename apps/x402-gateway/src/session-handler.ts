@@ -451,7 +451,12 @@ export async function handlePaidSessionRequest(
           row.slug,
           row.price,
         );
-        if (prior && !prior.revoked) {
+        if (prior?.revoked) {
+          // Same paydigest after revoke must not remint (Copilot #76).
+          // Challenge for a fresh authorization; do not reuse settle cache.
+          return challenge402(row, requestId);
+        }
+        if (prior) {
           paymentOrChallenge = proofFromGrant(prior);
         }
       }
@@ -477,7 +482,13 @@ export async function handlePaidSessionRequest(
   );
   let sessionJwt: string;
 
-  if (grant && !grant.revoked) {
+  if (grant?.revoked) {
+    // Isolate settle-proof cache can outlive a revoke. Refuse remint on the
+    // same paydigest; buyer needs a new PAYMENT-SIGNATURE (Copilot #76).
+    return challenge402(row, requestId);
+  }
+
+  if (grant) {
     // AppSec PR #53 L1: stores do not keep the bearer JWT. Re-sign from
     // grant metadata (same jti/exp) for idempotent payment replay.
     sessionJwt = await signLayerBJwt(

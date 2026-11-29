@@ -91,40 +91,85 @@ export async function getOrCreateSessionCdpServer(
 }
 
 /**
- * Isolate-local in-flight settle promises keyed by paydigest.
- * Serializes concurrent identical PAYMENT-SIGNATURE opens so only one CDP
- * settle runs before the grant is persisted (Copilot #76).
+ * Settle outcome shared across concurrent waiters — never a Response (body /
+ * X-Request-ID are per-request; Copilot #76).
  */
-const inflightSettlesByDigest = new Map<
-  string,
-  Promise<Response | SessionPaymentProof>
->();
+type SharedSettleOutcome =
+  | { kind: "proof"; proof: SessionPaymentProof }
+  | { kind: "unavailable" }
+  | { kind: "challenge" };
 
 /**
- * Successful settle proofs keyed by paydigest (cap 256). Bridges the window
- * between settle return and `store.put` so a twin request cannot re-settle.
+ * Isolate-local in-flight settles keyed by paydigest + canonical route.
+ * Serializes concurrent identical opens so only one CDP settle runs.
+ */
+const inflightSettlesByKey = new Map<string, Promise<SharedSettleOutcome>>();
+
+/**
+ * Successful settle proofs keyed by paydigest + route (cap 256). Bridges the
+ * settle→`store.put` window without cross-route reuse.
  */
 const SETTLED_PROOF_CACHE_CAP = 256;
-const settledProofByDigest = new Map<string, SessionPaymentProof>();
+const settledProofByKey = new Map<string, SessionPaymentProof>();
+
+export function settleCacheKey(input: {
+  digest: string;
+  kind: string;
+  slug: string;
+  price: string;
+  network: string;
+}): string {
+  return [
+    input.digest,
+    input.kind.trim().toLowerCase(),
+    input.slug.trim().toLowerCase(),
+    input.price.trim(),
+    input.network.trim().toLowerCase(),
+  ].join("|");
+}
 
 function rememberSettledProof(
-  digest: string,
+  key: string,
   proof: SessionPaymentProof,
 ): void {
-  if (settledProofByDigest.size >= SETTLED_PROOF_CACHE_CAP) {
-    const oldest = settledProofByDigest.keys().next().value;
+  if (settledProofByKey.size >= SETTLED_PROOF_CACHE_CAP) {
+    const oldest = settledProofByKey.keys().next().value;
     if (oldest !== undefined) {
-      settledProofByDigest.delete(oldest);
+      settledProofByKey.delete(oldest);
     }
   }
-  settledProofByDigest.set(digest, proof);
+  settledProofByKey.set(key, proof);
+}
+
+/** Drop a settle-proof cache entry (e.g. after revoke). */
+export function forgetSettledProof(key: string): void {
+  settledProofByKey.delete(key);
+}
+
+function responseFromSharedOutcome(
+  outcome: SharedSettleOutcome,
+  row: PaidRouteRow,
+  requestId: string,
+): Response | SessionPaymentProof {
+  switch (outcome.kind) {
+    case "proof":
+      return outcome.proof;
+    case "unavailable":
+      return paymentUnavailable(requestId);
+    case "challenge":
+      return challenge402(row, requestId);
+    default: {
+      const _exhaustive: never = outcome;
+      return _exhaustive;
+    }
+  }
 }
 
 /** Test-only: clear isolate memo (server + in-flight + settle-proof cache). */
 export function resetSessionCdpServerCacheForTests(): void {
   sessionServerCache = null;
-  inflightSettlesByDigest.clear();
-  settledProofByDigest.clear();
+  inflightSettlesByKey.clear();
+  settledProofByKey.clear();
 }
 
 export function paidSessionResourcePath(input: {
@@ -341,13 +386,14 @@ export function sessionPriceCollidesWithProduct(
 }
 
 /**
- * Replay-time check that `accepted` still targets this route's network/scheme.
+ * Replay-time check that `accepted` matches this route's Exact terms.
  * paydigest covers only authorization material, so resource/accepted must be
  * revalidated before reusing a stored grant (Copilot #76).
  */
 export function paymentAcceptedMatchesRow(
   paymentPayload: PaymentPayload,
   row: PaidRouteRow,
+  options?: { payTo?: string },
 ): boolean {
   const accepted = paymentPayload.accepted;
   if (!accepted || typeof accepted !== "object") {
@@ -362,7 +408,55 @@ export function paymentAcceptedMatchesRow(
   if (typeof network !== "string" || !network.trim()) {
     return false;
   }
-  return network.trim().toLowerCase() === row.network.trim().toLowerCase();
+  if (network.trim().toLowerCase() !== row.network.trim().toLowerCase()) {
+    return false;
+  }
+  const amount = record.amount;
+  if (typeof amount === "string" && amount.trim()) {
+    try {
+      if (amount.trim() !== usdMoneyToAtomicUsdc(row.price)) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  const payTo = options?.payTo?.trim();
+  const acceptedPayTo = record.payTo;
+  if (
+    payTo &&
+    typeof acceptedPayTo === "string" &&
+    acceptedPayTo.trim() &&
+    acceptedPayTo.trim().toLowerCase() !== payTo.toLowerCase()
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Require agreement among present payer sources (settle / verify / auth).
+ * Mismatch → null (fail closed). Absent fields are skipped.
+ */
+export function agreePayerCaip10(
+  network: string,
+  sources: ReadonlyArray<string | null | undefined>,
+): string | null {
+  let agreed: string | null = null;
+  for (const raw of sources) {
+    const next = normalizePayerCaip10(network, raw);
+    if (!next) {
+      continue;
+    }
+    if (!agreed) {
+      agreed = next;
+      continue;
+    }
+    if (agreed !== next) {
+      return null;
+    }
+  }
+  return agreed;
 }
 
 /**
@@ -400,10 +494,11 @@ export async function sessionProofFromSettle(input: {
     return { error: "invalid_tx" };
   }
   const settleRef = `tx:${tx}`;
-  const payer =
-    normalizePayerCaip10(input.network, input.settle.payer) ||
-    normalizePayerCaip10(input.network, input.verifyPayer) ||
-    payerFromPaymentPayload(input.network, input.paymentPayload);
+  const payer = agreePayerCaip10(input.network, [
+    input.settle.payer,
+    input.verifyPayer,
+    payerFromPaymentPayload(input.network, input.paymentPayload),
+  ]);
   if (!payer) {
     return { error: "invalid_payer" };
   }
@@ -505,7 +600,11 @@ export function createCdpSessionPaymentGate(
         return challenge402(row, requestId);
       }
 
-      if (!paymentAcceptedMatchesRow(paymentPayload, row)) {
+      if (
+        !paymentAcceptedMatchesRow(paymentPayload, row, {
+          payTo: options.config.payToAddress,
+        })
+      ) {
         return challenge402(row, requestId);
       }
 
@@ -518,16 +617,23 @@ export function createCdpSessionPaymentGate(
       }
 
       const digest = await paymentPayloadIdempotencyKey(paymentPayload);
-      const cachedProof = settledProofByDigest.get(digest);
+      const cacheKey = settleCacheKey({
+        digest,
+        kind: row.kind,
+        slug: row.slug,
+        price: row.price,
+        network: row.network,
+      });
+      const cachedProof = settledProofByKey.get(cacheKey);
       if (cachedProof) {
         return cachedProof;
       }
-      const inflight = inflightSettlesByDigest.get(digest);
+      const inflight = inflightSettlesByKey.get(cacheKey);
       if (inflight) {
-        return inflight;
+        return responseFromSharedOutcome(await inflight, row, requestId);
       }
 
-      const settleWork = (async (): Promise<Response | SessionPaymentProof> => {
+      const settleWork = (async (): Promise<SharedSettleOutcome> => {
         const transportContext = {
           request: {
             path: resourcePath,
@@ -544,10 +650,10 @@ export function createCdpSessionPaymentGate(
             transportContext,
           );
         } catch {
-          return paymentUnavailable(requestId);
+          return { kind: "unavailable" };
         }
         if (!verifyResult.isValid) {
-          return challenge402(row, requestId);
+          return { kind: "challenge" };
         }
 
         let settle: SettleResponse;
@@ -559,14 +665,14 @@ export function createCdpSessionPaymentGate(
             transportContext,
           );
         } catch {
-          return paymentUnavailable(requestId);
+          return { kind: "unavailable" };
         }
 
         // After verify, do not return unpaid 402 — that prompts a new auth and
         // a second charge. Fail closed so the client retries the same payload
         // (handler can recover via paydigest grant replay when settle did land).
         if (!settle.success) {
-          return paymentUnavailable(requestId);
+          return { kind: "unavailable" };
         }
 
         const proof = await sessionProofFromSettle({
@@ -578,18 +684,18 @@ export function createCdpSessionPaymentGate(
         if ("error" in proof) {
           // Buyer may have paid on-chain but we refuse grants without a valid
           // tx:{hash} settle_ref (AppSec: do not invent settle_id).
-          return paymentUnavailable(requestId);
+          return { kind: "unavailable" };
         }
-        rememberSettledProof(digest, proof);
-        return proof;
+        rememberSettledProof(cacheKey, proof);
+        return { kind: "proof", proof };
       })();
 
-      inflightSettlesByDigest.set(digest, settleWork);
+      inflightSettlesByKey.set(cacheKey, settleWork);
       try {
-        return await settleWork;
+        return responseFromSharedOutcome(await settleWork, row, requestId);
       } finally {
-        if (inflightSettlesByDigest.get(digest) === settleWork) {
-          inflightSettlesByDigest.delete(digest);
+        if (inflightSettlesByKey.get(cacheKey) === settleWork) {
+          inflightSettlesByKey.delete(cacheKey);
         }
       }
     },
