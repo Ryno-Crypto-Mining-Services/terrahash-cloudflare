@@ -37,9 +37,17 @@ import {
 
 export const PRODUCT_RESOURCE_ID = "btc.network_overview";
 
-/** Autopilot resource_id for paid MCP session grants. */
+/**
+ * Autopilot resource_id for paid session grants (kind-scoped).
+ * MCP → `mcp.session.{slug}`; agent → `agent.session.{slug}`.
+ */
+export function sessionResourceId(kind: PaidRouteKind, slug: string): string {
+  return `${kind}.session.${slug.trim().toLowerCase()}`;
+}
+
+/** MCP convenience alias for {@link sessionResourceId}. */
 export function mcpSessionResourceId(slug: string): string {
-  return `mcp.session.${slug.trim().toLowerCase()}`;
+  return sessionResourceId("mcp", slug);
 }
 
 /** Fallback host when transport adapter URL is unavailable (offline fixtures). */
@@ -76,19 +84,28 @@ export type SessionSettleReportInput = {
 };
 
 /**
- * Minimal MCP session deliverable for Gate 2 grant→replay (TA-250 shape).
+ * Minimal session deliverable for Gate 2 grant→replay (TA-250 shape).
+ * Kind-scoped so agent payments are not recorded as MCP entitlements.
  */
-export function mcpSessionDeliverable(input: {
+export function sessionDeliverable(input: {
   slug: string;
   kind: PaidRouteKind;
 }): Record<string, unknown> {
   return {
-    resource: mcpSessionResourceId(input.slug),
+    resource: sessionResourceId(input.kind, input.slug),
     kind: input.kind,
     slug: input.slug,
     status: "ok",
     session: true,
   };
+}
+
+/** MCP convenience alias for {@link sessionDeliverable}. */
+export function mcpSessionDeliverable(input: {
+  slug: string;
+  kind: PaidRouteKind;
+}): Record<string, unknown> {
+  return sessionDeliverable(input);
 }
 
 /**
@@ -338,7 +355,7 @@ export async function reportSessionSettleEvidence(
     price: input.price,
     payTo: input.payTo,
     resourceUrl: input.resourceUrl,
-    resourceId: mcpSessionResourceId(input.slug),
+    resourceId: sessionResourceId(input.kind, input.slug),
     requestId: input.requestId,
     paymentPayloadDigest: input.paymentPayloadDigest ?? null,
     idempotencyKey: input.settleRef,
@@ -346,7 +363,7 @@ export async function reportSessionSettleEvidence(
   const deliverable =
     input.deliverable !== undefined
       ? input.deliverable
-      : mcpSessionDeliverable({ slug: input.slug, kind: input.kind });
+      : sessionDeliverable({ slug: input.slug, kind: input.kind });
   return input.client.reportSettle({
     evidence,
     deliverable,
@@ -355,11 +372,18 @@ export async function reportSessionSettleEvidence(
 
 /**
  * `onGrantCreated` hook for paid session routes → Autopilot intake.
- * Disabled reporter → `{ ok: true }` (advisory skip). Enabled + failure →
- * `{ ok: false }` so the session handler fail-closes before returning a grant.
+ *
+ * - Report flag intentionally off (`reportExpected=false`) → `{ ok: true }`.
+ * - Report expected but client disabled (misconfigured intake) → `{ ok: false }`.
+ * - Report enabled + transport/intake failure → `{ ok: false }`.
  */
 export function createSessionGrantEntitlementReporter(options: {
   client: EntitlementClient;
+  /**
+   * True when `X402_ENTITLEMENT_REPORT_ENABLED` is on. Distinguishes
+   * intentional disable from enabled-but-misconfigured (Copilot #76).
+   */
+  reportExpected: boolean;
   network: string;
   payTo: string;
   resourceUrlFor: (input: { kind: PaidRouteKind; slug: string }) => string;
@@ -373,6 +397,12 @@ export function createSessionGrantEntitlementReporter(options: {
 }) => Promise<{ ok: boolean; reason?: string }> {
   return async (input) => {
     if (!options.client.isEnabled) {
+      if (options.reportExpected) {
+        return {
+          ok: false,
+          reason: "entitlement_reporter_misconfigured",
+        };
+      }
       return { ok: true };
     }
     const requestId = deriveSettleRequestId({
@@ -419,33 +449,49 @@ export type EntitlementFetchImpl = (
   init?: RequestInit,
 ) => Promise<Response>;
 
+export type EntitlementClientResolution =
+  | { kind: "disabled"; client: EntitlementClient }
+  | { kind: "ready"; client: EntitlementClient }
+  | { kind: "misconfigured"; client: EntitlementClient; reason: string };
+
 /**
- * Build EntitlementClient from Worker env. Default-off; requires intake URL
- * **and** shared secret when enabled (PR #44 Lead 4 / Autopilot #60). Inject
- * fetchImpl — never call the global network API here.
- * Misconfigured intake URL fails soft to a disabled client (never throws).
+ * Resolve entitlement client + arming state from Worker env.
+ * Distinguishes intentional disable from enabled-but-misconfigured so session
+ * grants can fail closed when reporting is expected but intake is incomplete.
  */
-export function createEntitlementClientFromEnv(
+export function resolveEntitlementClientFromEnv(
   env: WorkerEnv,
   fetchImpl: EntitlementFetchImpl,
-): EntitlementClient {
+): EntitlementClientResolution {
   if (!entitlementReportEnabled(env)) {
-    return createDisabledEntitlementClient();
+    return {
+      kind: "disabled",
+      client: createDisabledEntitlementClient(),
+    };
   }
   const intakeUrl = entitlementIntakeUrl(env);
   if (!intakeUrl) {
-    // Enabled without URL → fail closed (disabled client), not open outbound.
-    return createDisabledEntitlementClient();
+    return {
+      kind: "misconfigured",
+      client: createDisabledEntitlementClient(),
+      reason: "entitlement_intake_url_missing",
+    };
   }
   const secret = entitlementSharedSecret(env);
   if (!secret) {
-    // PR #44 Lead 4: enabled without secret → fail closed (no unsigned posts).
-    return createDisabledEntitlementClient();
+    return {
+      kind: "misconfigured",
+      client: createDisabledEntitlementClient(),
+      reason: "entitlement_shared_secret_missing",
+    };
   }
   const access = entitlementAccessServiceToken(env);
   if (access.kind === "incomplete") {
-    // Both-or-neither for Access service token (edge-gateway pattern).
-    return createDisabledEntitlementClient();
+    return {
+      kind: "misconfigured",
+      client: createDisabledEntitlementClient(),
+      reason: "entitlement_access_token_incomplete",
+    };
   }
   try {
     const transport = createHttpEntitlementTransport({
@@ -461,11 +507,32 @@ export function createEntitlementClientFromEnv(
           }
         : {}),
     });
-    return new EntitlementClient({ enabled: true, transport });
+    return {
+      kind: "ready",
+      client: new EntitlementClient({ enabled: true, transport }),
+    };
   } catch {
-    // Disallowed URL / transport construction must not 503 paid routes.
-    return createDisabledEntitlementClient();
+    return {
+      kind: "misconfigured",
+      client: createDisabledEntitlementClient(),
+      reason: "entitlement_transport_invalid",
+    };
   }
+}
+
+/**
+ * Build EntitlementClient from Worker env. Default-off; requires intake URL
+ * **and** shared secret when enabled (PR #44 Lead 4 / Autopilot #60). Inject
+ * fetchImpl — never call the global network API here.
+ * Misconfigured intake URL fails soft to a disabled client (never throws).
+ * Prefer {@link resolveEntitlementClientFromEnv} when callers must distinguish
+ * intentional disable from misconfiguration (session grant fail-closed).
+ */
+export function createEntitlementClientFromEnv(
+  env: WorkerEnv,
+  fetchImpl: EntitlementFetchImpl,
+): EntitlementClient {
+  return resolveEntitlementClientFromEnv(env, fetchImpl).client;
 }
 
 /**

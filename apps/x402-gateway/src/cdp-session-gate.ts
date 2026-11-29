@@ -24,12 +24,14 @@ import type {
   SessionPaymentProof,
 } from "./session-handler";
 import {
+  digestPaymentPayloadMaterial,
   normalizeTxHash,
   type FacilitatorSettleReceipt,
 } from "./settle-evidence-mapper";
 
 const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const PAYMENT_SIGNATURE_HEADER = "PAYMENT-SIGNATURE";
+const PAYDIGEST_PREFIX = "paydigest:";
 
 type SessionServerCache = {
   fingerprint: string;
@@ -202,7 +204,7 @@ function paymentUnavailable(requestId: string): Response {
   );
 }
 
-function extractPaymentSignature(request: Request): string | null {
+export function extractPaymentSignature(request: Request): string | null {
   return (
     request.headers.get(PAYMENT_SIGNATURE_HEADER)?.trim() ||
     request.headers.get("payment-signature")?.trim() ||
@@ -211,15 +213,82 @@ function extractPaymentSignature(request: Request): string | null {
 }
 
 /**
- * Build SessionPaymentProof from a successful CDP settle.
- * Requires a valid EVM tx → `tx:{hash}` (never invent settle_id).
+ * Stable session idempotency key from PAYMENT-SIGNATURE payload material.
+ * Prefixed `paydigest:` so retries can look up a grant **before** re-settle
+ * (EIP-3009 authorizations are single-use; settleRef `tx:{hash}` alone cannot
+ * recover a lost response).
  */
-export function sessionProofFromSettle(input: {
+export async function paymentPayloadIdempotencyKey(
+  paymentPayload: PaymentPayload,
+): Promise<string> {
+  const digest = await digestPaymentPayloadMaterial(
+    JSON.stringify(paymentPayload.payload ?? {}),
+  );
+  return `${PAYDIGEST_PREFIX}${digest}`;
+}
+
+/**
+ * Decode PAYMENT-SIGNATURE and derive replay lookup keys without settling.
+ * Returns null when the header is absent or malformed.
+ */
+export async function paymentSignatureReplayKeys(
+  signatureHeader: string,
+  network: string,
+): Promise<{ idempotencyKey: string; payer: string } | null> {
+  let paymentPayload: PaymentPayload;
+  try {
+    paymentPayload = decodePaymentSignatureHeader(signatureHeader);
+  } catch {
+    return null;
+  }
+  const payer = payerFromPaymentPayload(network, paymentPayload);
+  if (!payer) {
+    return null;
+  }
+  const idempotencyKey = await paymentPayloadIdempotencyKey(paymentPayload);
+  return { idempotencyKey, payer };
+}
+
+/**
+ * Bind client PAYMENT-SIGNATURE resource to the server-authored session URL.
+ * Path-only or absolute URL match; rejects foreign product/session resources.
+ */
+export function paymentResourceBoundToSession(
+  paymentPayload: PaymentPayload,
+  resourceUrl: string,
+  resourcePath: string,
+): boolean {
+  const resource = paymentPayload.resource;
+  if (!resource || typeof resource !== "object") {
+    return false;
+  }
+  const url = (resource as { url?: unknown }).url;
+  if (typeof url !== "string" || !url.trim()) {
+    return false;
+  }
+  const trimmed = url.trim();
+  if (trimmed === resourceUrl || trimmed === resourcePath) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.pathname === resourcePath;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Build SessionPaymentProof from a successful CDP settle.
+ * Requires a valid EVM tx → `tx:{hash}` settleRef (never invent settle_id).
+ * Idempotency uses payment-payload digest so handler can replay without settle.
+ */
+export async function sessionProofFromSettle(input: {
   settle: SettleResponse;
   network: string;
   paymentPayload: PaymentPayload;
   verifyPayer?: string | null;
-}): SessionPaymentProof | { error: "invalid_tx" | "invalid_payer" } {
+}): Promise<SessionPaymentProof | { error: "invalid_tx" | "invalid_payer" }> {
   const receipt: FacilitatorSettleReceipt = {
     success: input.settle.success,
     transaction: input.settle.transaction,
@@ -238,11 +307,13 @@ export function sessionProofFromSettle(input: {
   if (!payer) {
     return { error: "invalid_payer" };
   }
+  const idempotencyKey = await paymentPayloadIdempotencyKey(
+    input.paymentPayload,
+  );
   return {
     payer,
     settleRef,
-    // Same on-chain settle → same session (idempotent replay).
-    idempotencyKey: settleRef,
+    idempotencyKey,
     grantId: settleRef,
   };
 }
@@ -317,6 +388,16 @@ export function createCdpSessionPaymentGate(
         return challenge402(row, requestId);
       }
 
+      if (
+        !paymentResourceBoundToSession(
+          paymentPayload,
+          resourceUrl,
+          resourcePath,
+        )
+      ) {
+        return challenge402(row, requestId);
+      }
+
       const matched = server.findMatchingRequirements(
         requirements,
         paymentPayload,
@@ -359,11 +440,14 @@ export function createCdpSessionPaymentGate(
         return paymentUnavailable(requestId);
       }
 
+      // After verify, do not return unpaid 402 — that prompts a new auth and
+      // a second charge. Fail closed so the client retries the same payload
+      // (handler can recover via paydigest grant replay when settle did land).
       if (!settle.success) {
-        return challenge402(row, requestId);
+        return paymentUnavailable(requestId);
       }
 
-      const proof = sessionProofFromSettle({
+      const proof = await sessionProofFromSettle({
         settle,
         network: row.network,
         paymentPayload,

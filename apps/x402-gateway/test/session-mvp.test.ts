@@ -934,6 +934,7 @@ describe("session handler acceptance", () => {
   });
 
   it("fail-closes when entitlement ledger report fails", async () => {
+    const store = new InMemorySessionStore();
     const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
@@ -948,7 +949,7 @@ describe("session handler acceptance", () => {
       "rid-13",
       {
         rows: [enabledRow()],
-        store: new InMemorySessionStore(),
+        store,
         forwarder: mockForwarder(() => new Response("ok")),
         idpFor: () => mockIdp(),
         paymentGate: createHeaderMockPaymentGate(),
@@ -957,6 +958,16 @@ describe("session handler acceptance", () => {
       },
     );
     expect(res?.status).toBe(503);
+    // Grant is durable before report so a retry can avoid a second settle.
+    const prior = await store.getByIdempotency(
+      "idem-3",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(prior).not.toBeNull();
+    expect(prior?.settleRef.startsWith("tx:")).toBe(true);
   });
 
   it("revokes / caps / wrong-slug force fresh 402", async () => {

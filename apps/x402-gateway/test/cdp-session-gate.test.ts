@@ -11,6 +11,8 @@ import {
   createCdpSessionPaymentGate,
   normalizePayerCaip10,
   paidSessionResourcePath,
+  paymentPayloadIdempotencyKey,
+  paymentResourceBoundToSession,
   resetSessionCdpServerCacheForTests,
   sessionProofFromSettle,
 } from "../src/cdp-session-gate";
@@ -159,12 +161,14 @@ describe("cdp-session-gate helpers", () => {
     expect(normalizePayerCaip10("eip155:84532", "not-an-address")).toBe(null);
   });
 
-  it("maps settle proof to tx:{hash} and refuses malformed tx", () => {
+  it("maps settle proof to tx:{hash} settleRef + paydigest idempotency", async () => {
     const payload = paymentPayload({
       scheme: "exact",
       network: "eip155:84532",
     });
-    const ok = sessionProofFromSettle({
+    const digestKey = await paymentPayloadIdempotencyKey(payload);
+    expect(digestKey.startsWith("paydigest:")).toBe(true);
+    const ok = await sessionProofFromSettle({
       settle: {
         success: true,
         transaction: TX,
@@ -177,11 +181,11 @@ describe("cdp-session-gate helpers", () => {
     expect(ok).toEqual({
       payer: `eip155:84532:${PAYER.toLowerCase()}`,
       settleRef: `tx:${TX}`,
-      idempotencyKey: `tx:${TX}`,
+      idempotencyKey: digestKey,
       grantId: `tx:${TX}`,
     });
 
-    const bad = sessionProofFromSettle({
+    const bad = await sessionProofFromSettle({
       settle: {
         success: true,
         transaction: "0xdead",
@@ -192,6 +196,32 @@ describe("cdp-session-gate helpers", () => {
       paymentPayload: payload,
     });
     expect(bad).toEqual({ error: "invalid_tx" });
+  });
+
+  it("binds PAYMENT-SIGNATURE resource to the session path", () => {
+    const payload = paymentPayload({
+      scheme: "exact",
+      network: "eip155:84532",
+    });
+    expect(
+      paymentResourceBoundToSession(
+        payload,
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        "/v1/paid/mcp/btc-insights",
+      ),
+    ).toBe(true);
+    expect(
+      paymentResourceBoundToSession(
+        {
+          ...payload,
+          resource: {
+            url: "https://worker.test/v1/paid/insights/network-overview",
+          },
+        } as PaymentPayload,
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        "/v1/paid/mcp/btc-insights",
+      ),
+    ).toBe(false);
   });
 });
 
@@ -230,11 +260,77 @@ describe("createCdpSessionPaymentGate", () => {
       maxTimeoutSeconds: 300,
       extra: {},
     };
+    const payload = paymentPayload(accepted);
+    const digestKey = await paymentPayloadIdempotencyKey(payload);
     const gate = createCdpSessionPaymentGate({
       config,
       getServer: async () => mockServer({}),
     });
     const proof = await gate.requirePayment({
+      request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(payload),
+        },
+      }),
+      row: btcRow(),
+      requestId: "rid-paid",
+    });
+    expect(proof).not.toBeInstanceOf(Response);
+    expect(proof).toMatchObject({
+      settleRef: `tx:${TX}`,
+      idempotencyKey: digestKey,
+      payer: `eip155:84532:${PAYER.toLowerCase()}`,
+    });
+  });
+
+  it("rejects PAYMENT-SIGNATURE bound to a different resource", async () => {
+    const accepted = {
+      scheme: "exact",
+      network: "eip155:84532",
+      amount: "10000",
+      payTo: PAY_TO,
+      maxTimeoutSeconds: 300,
+      extra: {},
+    };
+    const foreign = {
+      ...paymentPayload(accepted),
+      resource: {
+        url: "https://worker.test/v1/paid/insights/network-overview",
+      },
+    } as PaymentPayload;
+    const gate = createCdpSessionPaymentGate({
+      config,
+      getServer: async () => mockServer({}),
+    });
+    const response = await gate.requirePayment({
+      request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(foreign),
+        },
+      }),
+      row: btcRow(),
+      requestId: "rid-foreign-resource",
+    });
+    expect(response).toBeInstanceOf(Response);
+    expect((response as Response).status).toBe(402);
+  });
+
+  it("returns 503 (not unpaid 402) when settle fails after verify", async () => {
+    const accepted = {
+      scheme: "exact",
+      network: "eip155:84532",
+      amount: "10000",
+      payTo: PAY_TO,
+      maxTimeoutSeconds: 300,
+      extra: {},
+    };
+    const gate = createCdpSessionPaymentGate({
+      config,
+      getServer: async () => mockServer({ settleSuccess: false }),
+    });
+    const response = await gate.requirePayment({
       request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
         method: "POST",
         headers: {
@@ -244,14 +340,12 @@ describe("createCdpSessionPaymentGate", () => {
         },
       }),
       row: btcRow(),
-      requestId: "rid-paid",
+      requestId: "rid-settle-fail",
     });
-    expect(proof).not.toBeInstanceOf(Response);
-    expect(proof).toMatchObject({
-      settleRef: `tx:${TX}`,
-      idempotencyKey: `tx:${TX}`,
-      payer: `eip155:84532:${PAYER.toLowerCase()}`,
-    });
+    expect(response).toBeInstanceOf(Response);
+    expect((response as Response).status).toBe(503);
+    const body = (await (response as Response).json()) as { error?: string };
+    expect(body.error).toBe("payment_unavailable");
   });
 
   it("returns 402 when verify fails (no free forward)", async () => {

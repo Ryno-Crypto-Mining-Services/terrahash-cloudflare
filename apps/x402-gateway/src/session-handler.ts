@@ -23,12 +23,20 @@ import {
   rejectsStreamingAccept,
 } from "./mcp-method";
 import {
+  extractPaymentSignature,
+  paymentSignatureReplayKeys,
+} from "./cdp-session-gate";
+import {
   findPaidRoute,
   type PaidRouteKind,
   type PaidRouteRow,
 } from "./paid-routes";
 import { jsonResponse, textResponse } from "./response";
-import { InMemorySessionStore, type SessionStore } from "./session-store";
+import {
+  InMemorySessionStore,
+  type SessionGrant,
+  type SessionStore,
+} from "./session-store";
 import {
   sanitizeUpstreamResponseHeaders,
   SESSION_TOKEN_HEADER,
@@ -43,6 +51,15 @@ export type SessionPaymentProof = {
   idempotencyKey: string;
   grantId?: string;
 };
+
+function proofFromGrant(grant: SessionGrant): SessionPaymentProof {
+  return {
+    payer: grant.payer,
+    settleRef: grant.settleRef,
+    idempotencyKey: grant.idempotencyKey,
+    grantId: grant.grantId,
+  };
+}
 
 export type SessionPaymentGate = {
   requirePayment(input: {
@@ -403,11 +420,35 @@ export async function handlePaidSessionRequest(
     );
   }
 
-  const paymentOrChallenge = await deps.paymentGate.requirePayment({
-    request,
-    row,
-    requestId,
-  });
+  // Pre-settle grant replay: PAYMENT-SIGNATURE digests to paydigest:* before
+  // CDP settle so lost responses / entitlement 503s do not re-charge EIP-3009.
+  let paymentOrChallenge: Response | SessionPaymentProof | null = null;
+  const signatureHeader = extractPaymentSignature(request);
+  if (signatureHeader) {
+    const replayKeys = await paymentSignatureReplayKeys(
+      signatureHeader,
+      row.network,
+    );
+    if (replayKeys) {
+      const prior = await deps.store.getByIdempotency(
+        replayKeys.idempotencyKey,
+        replayKeys.payer,
+        row.kind,
+        row.slug,
+        row.price,
+      );
+      if (prior && !prior.revoked) {
+        paymentOrChallenge = proofFromGrant(prior);
+      }
+    }
+  }
+  if (!paymentOrChallenge) {
+    paymentOrChallenge = await deps.paymentGate.requirePayment({
+      request,
+      row,
+      requestId,
+    });
+  }
   if (paymentOrChallenge instanceof Response) {
     return paymentOrChallenge;
   }
@@ -442,27 +483,8 @@ export async function handlePaidSessionRequest(
     });
     sessionJwt = await signLayerBJwt(claims, deps.sessionSigningKey);
 
-    if (deps.onGrantCreated) {
-      const reported = await deps.onGrantCreated({
-        settleRef: paymentOrChallenge.settleRef,
-        payer: paymentOrChallenge.payer,
-        slug: row.slug,
-        kind: row.kind,
-        price: row.price,
-        jti: claims.jti,
-      });
-      if (!reported.ok) {
-        return jsonResponse(
-          {
-            error: "entitlement_ledger_unavailable",
-            message: "Fail closed: entitlement ledger unreachable.",
-          },
-          503,
-          requestId,
-        );
-      }
-    }
-
+    // Persist grant before entitlement report so a report 503 can replay
+    // without a second CDP settle (Bugbot: settle-before-replay).
     grant = await deps.store.put({
       jti: claims.jti,
       // Intentionally not persisted by createGrantFromPut / durable write.
@@ -484,6 +506,29 @@ export async function handlePaidSessionRequest(
       buildLayerBClaimsFromGrant(grant, nowSec),
       deps.sessionSigningKey,
     );
+  }
+
+  // Report after grant is durable. Intake is settle_id-idempotent; retries
+  // after a fail-closed 503 re-post without re-settling.
+  if (deps.onGrantCreated) {
+    const reported = await deps.onGrantCreated({
+      settleRef: paymentOrChallenge.settleRef,
+      payer: paymentOrChallenge.payer,
+      slug: row.slug,
+      kind: row.kind,
+      price: row.price,
+      jti: grant.jti,
+    });
+    if (!reported.ok) {
+      return jsonResponse(
+        {
+          error: "entitlement_ledger_unavailable",
+          message: "Fail closed: entitlement ledger unreachable.",
+        },
+        503,
+        requestId,
+      );
+    }
   }
 
   const bumped = await deps.store.increment(grant.jti, nowMs);

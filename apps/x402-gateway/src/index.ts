@@ -22,8 +22,8 @@ import {
 } from "./cdp-session-gate";
 import { SessionStoreUnavailableError } from "./durable-session-store";
 import {
-  createEntitlementClientFromEnv,
   createSessionGrantEntitlementReporter,
+  resolveEntitlementClientFromEnv,
 } from "./entitlement-report";
 import {
   idpClientIdForKind,
@@ -180,9 +180,11 @@ export default {
           paymentGate = createCdpSessionPaymentGate({
             config: resolved.config,
           });
-          const entitlementClient = createEntitlementClientFromEnv(env, fetch);
+          const entitlement = resolveEntitlementClientFromEnv(env, fetch);
           onGrantCreated = createSessionGrantEntitlementReporter({
-            client: entitlementClient,
+            client: entitlement.client,
+            // Flag on + incomplete intake → fail closed (not soft-skip).
+            reportExpected: entitlement.kind !== "disabled",
             network: resolved.config.network,
             payTo: resolved.config.payToAddress,
             resourceUrlFor: ({ kind, slug }) => {
