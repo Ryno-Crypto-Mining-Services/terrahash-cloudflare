@@ -1,6 +1,11 @@
 /**
  * AppSec VERIFY — PR #73 leads (HEAD 57cefbe).
  * Local vitest / mocked IdP+forwarder only. No staging, settle, or live Keycloak.
+ *
+ * Worker entrypoint (index.ts flag→overlay, allowFreeForward, challenge-only gate)
+ * is covered by Cloudflare SELF.fetch in `paid-mcp-btc-insights.test.ts` (merged
+ * with #73): tools/call → 402 after IdP; initialize → 404 zero IdP/registry.
+ * This file locks session-handler / env unit behavior; do not duplicate SELF here.
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import type { PaidRouteRow } from "../src/paid-routes";
@@ -67,7 +72,11 @@ function mockIdp(onCall?: () => void): KeycloakClientCredentials {
 type SessionHandlerDeps = Parameters<typeof handlePaidSessionRequest>[2];
 type SessionHandlerIdp = SessionHandlerDeps["idpFor"];
 
-/** Staging overlay deps: challenge-only + free forward closed (index.ts wire). */
+/**
+ * Staging overlay deps: challenge-only + free forward closed.
+ * index.ts wiring (`allowFreeForward: !enableBtcInsights`) is asserted via
+ * SELF.fetch in paid-mcp-btc-insights.test.ts — keep this helper unit-level.
+ */
 function overlayMintSmokeDeps(
   extras: Partial<{
     idpFor: SessionHandlerIdp;
@@ -334,17 +343,27 @@ describe("#73 L2 — flag needs Sepolia + CDP; validator is wrangler-only", () =
     expect(findPaidRoute(rows, "mcp", "btc-insights")?.enabled).toBe(true);
   });
 
-  it("residual: flag+cdp+sepolia is not a Worker-name identity (documented)", () => {
-    // A production Worker whose dashboard vars were forced to staging shape
-    // would still open. No X402_DEPLOYMENT_TIER / worker-name binding exists.
+  it("BLOCKING RESIDUAL: SERVICE_NAME does not bind staging identity", () => {
+    // Not a regression lock of "safe". Documents an open AppSec L2 residual:
+    // enablement is flag∧Sepolia∧CDP only — SERVICE_NAME / Worker name is ignored.
+    // Binding to X402_DEPLOYMENT_TIER or worker identity needs a runtime change
+    // (out of this tests-only PR). Production-shaped pins stay closed above.
     // validate-x402-config.mjs only reads wrangler.json — not live bindings.
+    const stagingShape = {
+      X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+      X402_SETTLE_MODE: "cdp",
+      X402_NETWORK: "eip155:84532",
+    } as const;
+    const withoutName = paidMcpBtcInsightsEnabled(stagingShape);
+    const withProdWorkerName = paidMcpBtcInsightsEnabled({
+      ...stagingShape,
+      SERVICE_NAME: "x402-gateway",
+    });
+    // Residual proof: SERVICE_NAME is unused — identical to unset.
+    expect(withProdWorkerName).toBe(withoutName);
     expect(
-      paidMcpBtcInsightsEnabled({
-        X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
-        X402_SETTLE_MODE: "cdp",
-        X402_NETWORK: "eip155:84532",
-        SERVICE_NAME: "x402-gateway",
-      }),
+      withProdWorkerName,
+      "RESIDUAL (not expected-safe): staging-shaped vars still enable under SERVICE_NAME=x402-gateway",
     ).toBe(true);
   });
 });
