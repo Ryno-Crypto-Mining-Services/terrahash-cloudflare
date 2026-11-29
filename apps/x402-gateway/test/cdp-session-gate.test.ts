@@ -14,6 +14,7 @@ import {
   paymentPayloadIdempotencyKey,
   paymentResourceBoundToSession,
   resetSessionCdpServerCacheForTests,
+  sessionPriceCollidesWithProduct,
   sessionProofFromSettle,
 } from "../src/cdp-session-gate";
 import { NETWORK_BASE_SEPOLIA, type CdpRuntimeConfig } from "../src/env";
@@ -234,6 +235,27 @@ describe("cdp-session-gate helpers", () => {
         "/v1/paid/mcp/btc-insights",
       ),
     ).toBe(false);
+  });
+
+  it("detects session/product Exact price collision", () => {
+    expect(sessionPriceCollidesWithProduct("$0.01", "$0.01")).toBe(true);
+    expect(sessionPriceCollidesWithProduct("$0.001", "$0.01")).toBe(false);
+  });
+
+  it("fail-closes session settle when product is open at the same price", async () => {
+    const gate = createCdpSessionPaymentGate({
+      config: { ...config, productEnabled: true, productPrice: "$0.01" },
+      getServer: async () => mockServer({}),
+    });
+    const response = await gate.requirePayment({
+      request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+      }),
+      row: btcRow({ price: "$0.01" }),
+      requestId: "rid-price-collision",
+    });
+    expect(response).toBeInstanceOf(Response);
+    expect((response as Response).status).toBe(503);
   });
 
   it("rejects settle proof when facilitator network mismatches row", async () => {

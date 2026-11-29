@@ -23,6 +23,7 @@ import type {
   SessionPaymentGate,
   SessionPaymentProof,
 } from "./session-handler";
+import { usdMoneyToAtomicUsdc } from "./settle-evidence";
 import {
   digestPaymentPayloadMaterial,
   normalizeTxHash,
@@ -321,6 +322,25 @@ export function paymentResourceBoundToSession(
 }
 
 /**
+ * Exact EVM authorizations bind amount+payTo, not resource URL. When the
+ * HTTP product is settle-open at the same USD price, a buyer could reuse that
+ * authorization on the session gate (AppSec #76). Fail closed until prices
+ * (or payTo) diverge.
+ */
+export function sessionPriceCollidesWithProduct(
+  sessionPrice: string,
+  productPrice: string,
+): boolean {
+  try {
+    return (
+      usdMoneyToAtomicUsdc(sessionPrice) === usdMoneyToAtomicUsdc(productPrice)
+    );
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Replay-time check that `accepted` still targets this route's network/scheme.
  * paydigest covers only authorization material, so resource/accepted must be
  * revalidated before reusing a stored grant (Copilot #76).
@@ -422,6 +442,13 @@ export function createCdpSessionPaymentGate(
         return paymentUnavailable(requestId);
       }
       if (row.network !== options.config.network) {
+        return paymentUnavailable(requestId);
+      }
+      // Exact EVM cannot bind resource.url; refuse dual-arm at identical price.
+      if (
+        options.config.productEnabled &&
+        sessionPriceCollidesWithProduct(row.price, options.config.productPrice)
+      ) {
         return paymentUnavailable(requestId);
       }
 
