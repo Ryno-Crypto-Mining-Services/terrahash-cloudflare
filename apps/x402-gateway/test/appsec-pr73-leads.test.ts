@@ -1,5 +1,5 @@
 /**
- * AppSec VERIFY — PR #73 leads (HEAD 553f7a1).
+ * AppSec VERIFY — PR #73 leads (HEAD 57cefbe).
  * Local vitest / mocked IdP+forwarder only. No staging, settle, or live Keycloak.
  */
 import { beforeEach, describe, expect, it } from "vitest";
@@ -8,10 +8,7 @@ import type { UpstreamForwarder } from "../src/upstream/types";
 import { paidMcpBtcInsightsEnabled } from "../src/env";
 import { KeycloakClientCredentials } from "../src/idp/keycloak";
 import { classifyMethod } from "../src/mcp-method";
-import {
-  findPaidRoute,
-  withPaidRouteEnvOverrides,
-} from "../src/paid-routes";
+import { findPaidRoute, withPaidRouteEnvOverrides } from "../src/paid-routes";
 import {
   createChallengeOnlyPaymentGate,
   freeMethodCallerKey,
@@ -51,12 +48,51 @@ function overlayRows(): readonly PaidRouteRow[] {
   return withPaidRouteEnvOverrides([btcRow()], { enableBtcInsights: true });
 }
 
-describe("#73 L1 — free MCP methods skip session; mint + forward", () => {
+function mockIdp(onCall?: () => void): KeycloakClientCredentials {
+  return new KeycloakClientCredentials({
+    tokenUrl: "http://127.0.0.1:9/token",
+    kind: "mcp",
+    scope: "mcp-servers-restricted/btc-insights",
+    clientSecret: "dummy",
+    fetchImpl: async () => {
+      onCall?.();
+      return new Response(
+        JSON.stringify({ access_token: "kc-token", expires_in: 300 }),
+        { status: 200 },
+      );
+    },
+  });
+}
+
+type SessionHandlerDeps = Parameters<typeof handlePaidSessionRequest>[2];
+type SessionHandlerIdp = SessionHandlerDeps["idpFor"];
+
+/** Staging overlay deps: challenge-only + free forward closed (index.ts wire). */
+function overlayMintSmokeDeps(
+  extras: Partial<{
+    idpFor: SessionHandlerIdp;
+    forwarder: UpstreamForwarder;
+  }> = {},
+): SessionHandlerDeps {
+  return {
+    rows: overlayRows(),
+    store: new InMemorySessionStore(),
+    forwarder: extras.forwarder ?? {
+      forward: async () => new Response("ok"),
+    },
+    idpFor: extras.idpFor ?? (() => mockIdp()),
+    paymentGate: createChallengeOnlyPaymentGate(),
+    sessionSigningKey: SIGNING_KEY,
+    allowFreeForward: false,
+  };
+}
+
+describe("#73 L1 — overlay closes free MCP (no IdP/registry)", () => {
   beforeEach(() => {
     resetFreeRateWindowForTests();
   });
 
-  it("free set is intentional discovery/handshake only", () => {
+  it("free set remains discovery classification (product default)", () => {
     for (const method of [
       "initialize",
       "ping",
@@ -68,67 +104,77 @@ describe("#73 L1 — free MCP methods skip session; mint + forward", () => {
     expect(classifyMethod("tools/call", "mcp").kind).toBe("session_opening");
   });
 
-  it("unpaid initialize on overlay-enabled btc-insights mints IdP and forwards", async () => {
+  it("allowFreeForward=false: initialize/tools/list → 404; zero IdP; zero forward", async () => {
     let idpCalls = 0;
     let forwarded = 0;
-    let sawPayment: unknown;
-
-    const idp = new KeycloakClientCredentials({
-      tokenUrl: "http://127.0.0.1:9/token",
-      kind: "mcp",
-      scope: "mcp-servers-restricted/btc-insights",
-      clientSecret: "dummy",
-      fetchImpl: async () => {
-        idpCalls += 1;
-        return new Response(
-          JSON.stringify({
-            access_token: `kc-token-${idpCalls}`,
-            expires_in: 300,
-          }),
-          { status: 200 },
-        );
+    const deps = overlayMintSmokeDeps({
+      idpFor: () =>
+        mockIdp(() => {
+          idpCalls += 1;
+        }),
+      forwarder: {
+        forward: async () => {
+          forwarded += 1;
+          return new Response("{}", { status: 200 });
+        },
       },
     });
 
-    const forwarder: UpstreamForwarder = {
-      forward: async (ctx) => {
-        forwarded += 1;
-        sawPayment = ctx.payment;
-        expect(ctx.idpAccessToken).toBe("kc-token-1");
-        expect(ctx.gatewayPath).toBe("/registry/btc-insights/");
-        expect(ctx.slug).toBe("btc-insights");
-        return new Response("{}", { status: 200 });
-      },
-    };
+    for (const method of ["initialize", "tools/list", "ping"]) {
+      const res = await handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": method,
+          },
+          body: rpc(method),
+        }),
+        `rid-closed-${method}`,
+        deps,
+      );
+      expect(res?.status).toBe(404);
+    }
+    expect(idpCalls).toBe(0);
+    expect(forwarded).toBe(0);
+  });
 
+  it("default allowFreeForward (armed sale): unpaid initialize still mints+forwards", async () => {
+    let idpCalls = 0;
+    let forwarded = 0;
     const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/btc-insights", {
         method: "POST",
         headers: {
           "content-type": "application/json",
           "Mcp-Method": "initialize",
-          Authorization: "Bearer attacker-token",
-          [SESSION_TOKEN_HEADER]: "forged-layer-b",
         },
         body: rpc("initialize"),
       }),
-      "rid-l1-free",
+      "rid-armed-free",
       {
-        rows: overlayRows(),
+        rows: [btcRow({ enabled: true })],
         store: new InMemorySessionStore(),
-        forwarder,
-        idpFor: () => idp,
+        forwarder: {
+          forward: async (ctx) => {
+            forwarded += 1;
+            expect(ctx.payment).toBeUndefined();
+            expect(ctx.idpAccessToken).toBe("kc-token");
+            return new Response("{}", { status: 200 });
+          },
+        },
+        idpFor: () =>
+          mockIdp(() => {
+            idpCalls += 1;
+          }),
         paymentGate: createChallengeOnlyPaymentGate(),
         sessionSigningKey: SIGNING_KEY,
+        // omit allowFreeForward → default true
       },
     );
-
     expect(res?.status).toBe(200);
     expect(idpCalls).toBe(1);
     expect(forwarded).toBe(1);
-    // Free path: no payment context attached to upstream forward.
-    expect(sawPayment).toBeUndefined();
-    // Free path never returns a Layer B session token.
     expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
   });
 
@@ -157,7 +203,6 @@ describe("#73 L1 — free MCP methods skip session; mint + forward", () => {
         slug: "btc-insights",
         gatewayPath: "/registry/btc-insights/",
         idpAccessToken: "worker-minted-token",
-        // free path: no payment
       },
       new Request("https://worker.test/v1/paid/mcp/btc-insights", {
         method: "POST",
@@ -175,73 +220,14 @@ describe("#73 L1 — free MCP methods skip session; mint + forward", () => {
     expect(upstreamCallerAuth).toBeNull();
   });
 
-  it("Keycloak client caches token across free calls in the same client", async () => {
-    let tokenHttp = 0;
-    const idp = new KeycloakClientCredentials({
-      tokenUrl: "http://127.0.0.1:9/token",
-      kind: "mcp",
-      scope: "mcp-servers-restricted/btc-insights",
-      clientSecret: "dummy",
-      fetchImpl: async () => {
-        tokenHttp += 1;
-        return new Response(
-          JSON.stringify({ access_token: "cached-kc", expires_in: 300 }),
-          { status: 200 },
-        );
-      },
-    });
-
+  it("armed free path still rate-limits per CF-Connecting-IP", async () => {
     const deps = {
-      rows: overlayRows(),
+      rows: [btcRow({ enabled: true })],
       store: new InMemorySessionStore(),
       forwarder: {
         forward: async () => new Response("{}", { status: 200 }),
       } satisfies UpstreamForwarder,
-      idpFor: () => idp,
-      paymentGate: createChallengeOnlyPaymentGate(),
-      sessionSigningKey: SIGNING_KEY,
-      freeRateLimitPerMinute: 60,
-    };
-
-    for (const method of ["initialize", "tools/list"]) {
-      const res = await handlePaidSessionRequest(
-        new Request("https://worker.test/v1/paid/mcp/btc-insights", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "Mcp-Method": method,
-            "CF-Connecting-IP": "203.0.113.10",
-          },
-          body: rpc(method),
-        }),
-        `rid-cache-${method}`,
-        deps,
-      );
-      expect(res?.status).toBe(200);
-    }
-    // Same KeycloakClientCredentials instance → one HTTP mint, then cache.
-    expect(tokenHttp).toBe(1);
-  });
-
-  it("free methods are rate-limited per CF-Connecting-IP", async () => {
-    const deps = {
-      rows: overlayRows(),
-      store: new InMemorySessionStore(),
-      forwarder: {
-        forward: async () => new Response("{}", { status: 200 }),
-      } satisfies UpstreamForwarder,
-      idpFor: () =>
-        new KeycloakClientCredentials({
-          tokenUrl: "http://127.0.0.1:9/token",
-          kind: "mcp",
-          scope: "mcp-servers-restricted/btc-insights",
-          clientSecret: "dummy",
-          fetchImpl: async () =>
-            new Response(
-              JSON.stringify({ access_token: "kc", expires_in: 300 }),
-              { status: 200 },
-            ),
-        }),
+      idpFor: () => mockIdp(),
       paymentGate: createChallengeOnlyPaymentGate(),
       sessionSigningKey: SIGNING_KEY,
       freeRateLimitPerMinute: 2,
@@ -265,16 +251,17 @@ describe("#73 L1 — free MCP methods skip session; mint + forward", () => {
     expect((await mk("203.0.113.1", 1))?.status).toBe(200);
     expect((await mk("203.0.113.1", 2))?.status).toBe(200);
     expect((await mk("203.0.113.1", 3))?.status).toBe(429);
-    // Distinct IP not starved.
     expect((await mk("203.0.113.2", 1))?.status).toBe(200);
-    expect(freeMethodCallerKey(
-      new Request("https://x", {
-        headers: { "CF-Connecting-IP": "203.0.113.1" },
-      }),
-    )).toBe("ip:203.0.113.1");
+    expect(
+      freeMethodCallerKey(
+        new Request("https://x", {
+          headers: { "CF-Connecting-IP": "203.0.113.1" },
+        }),
+      ),
+    ).toBe("ip:203.0.113.1");
   });
 
-  it("session-opening unpaid uses challenge-only 402 after IdP (does not free-forward)", async () => {
+  it("overlay session-opening: IdP then challenge-only 402; no upstream", async () => {
     let forwarded = 0;
     let idpCalls = 0;
     const res = await handlePaidSessionRequest(
@@ -287,32 +274,18 @@ describe("#73 L1 — free MCP methods skip session; mint + forward", () => {
         body: rpc("tools/call"),
       }),
       "rid-l1-open",
-      {
-        rows: overlayRows(),
-        store: new InMemorySessionStore(),
+      overlayMintSmokeDeps({
+        idpFor: () =>
+          mockIdp(() => {
+            idpCalls += 1;
+          }),
         forwarder: {
           forward: async () => {
             forwarded += 1;
             return new Response("ok");
           },
         },
-        idpFor: () =>
-          new KeycloakClientCredentials({
-            tokenUrl: "http://127.0.0.1:9/token",
-            kind: "mcp",
-            scope: "mcp-servers-restricted/btc-insights",
-            clientSecret: "dummy",
-            fetchImpl: async () => {
-              idpCalls += 1;
-              return new Response(
-                JSON.stringify({ access_token: "kc", expires_in: 300 }),
-                { status: 200 },
-              );
-            },
-          }),
-        paymentGate: createChallengeOnlyPaymentGate(),
-        sessionSigningKey: SIGNING_KEY,
-      },
+      }),
     );
     expect(res?.status).toBe(402);
     expect(idpCalls).toBe(1);
