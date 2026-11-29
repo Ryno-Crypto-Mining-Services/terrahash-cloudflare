@@ -97,6 +97,42 @@ export default defineConfig({
           include: ["test/cdp-armed.test.ts"],
         },
       },
+      {
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.json",
+            },
+            miniflare: {
+              bindings: {
+                X402_SETTLE_MODE: "cdp",
+                MONETIZATION_GATEWAY_MODE: "stub",
+                SERVICE_NAME: "x402-gateway",
+                X402_NETWORK: "eip155:84532",
+                X402_PRICE: "$0.01",
+                X402_PRODUCT_PRICE: "$0.01",
+                X402_MAINNET_OPT_IN: "false",
+                X402_PRODUCT_ENABLED: "false",
+                X402_PRODUCT_DELIVERY_READY: "false",
+                X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+                // Session-path arm (no live settle): loopback allowlisted bases.
+                REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",
+                KEYCLOAK_TOKEN_URL:
+                  "http://127.0.0.1:9/realms/mcp-gateway/protocol/openid-connect/token",
+                X402_SESSION_SIGNING_KEY: "test-session-signing-key-not-secret",
+                X402_PAYMENT_CONTEXT_SIGNING_KEY:
+                  "test-payment-context-key-not-secret",
+                // Local/test secret hatch — Worker tests mock the token URL.
+                X402_IDP_CLIENT_SECRET_MCP: "dummy-local-test-secret",
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "paid-mcp-btc-insights",
+          include: ["test/paid-mcp-btc-insights.test.ts"],
+        },
+      },
     ],
   },
 });
