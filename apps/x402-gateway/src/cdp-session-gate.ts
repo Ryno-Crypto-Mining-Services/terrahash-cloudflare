@@ -330,8 +330,8 @@ export async function paymentSignatureReplayKeys(
 
 /**
  * Bind client PAYMENT-SIGNATURE resource to the server-authored session URL.
- * Path-only match is allowed; absolute URLs must match path **and** origin
- * (Copilot #76 — pathname-only would accept a foreign host).
+ * Requires an absolute URL matching path **and** origin (path-only rejected —
+ * Security Reviewer #76: path rewrite enabled Exact SKU confusion).
  */
 export function paymentResourceBoundToSession(
   paymentPayload: PaymentPayload,
@@ -347,7 +347,7 @@ export function paymentResourceBoundToSession(
     return false;
   }
   const trimmed = url.trim();
-  if (trimmed === resourceUrl || trimmed === resourcePath) {
+  if (trimmed === resourceUrl) {
     return true;
   }
   try {
@@ -355,31 +355,57 @@ export function paymentResourceBoundToSession(
     if (parsed.pathname !== resourcePath) {
       return false;
     }
-    // Absolute client URL → require same origin as server-authored resource.
     const authored = new URL(resourceUrl);
     return parsed.origin === authored.origin;
   } catch {
+    // Relative / path-only resource.url is not bindable under Exact EVM.
     return false;
   }
 }
 
 /**
- * Exact EVM authorizations bind amount+payTo, not resource URL. When the
- * HTTP product is settle-open at the same USD price, a buyer could reuse that
- * authorization on the session gate (AppSec #76). Fail closed until prices
- * (or payTo) diverge.
+ * Exact EVM authorizations bind amount+payTo, not resource URL. Identical USD
+ * prices across settle-registered SKUs (ping / product / session) allow
+ * authorization reuse after rewriting unsigned `resource.url` (Security
+ * Reviewer #76). Fail closed when atomic amounts match.
  */
+export function exactUsdPricesCollide(
+  leftPrice: string,
+  rightPrice: string,
+): boolean {
+  try {
+    return usdMoneyToAtomicUsdc(leftPrice) === usdMoneyToAtomicUsdc(rightPrice);
+  } catch {
+    return true;
+  }
+}
+
+/** @deprecated Prefer {@link exactUsdPricesCollide}. */
 export function sessionPriceCollidesWithProduct(
   sessionPrice: string,
   productPrice: string,
 ): boolean {
-  try {
-    return (
-      usdMoneyToAtomicUsdc(sessionPrice) === usdMoneyToAtomicUsdc(productPrice)
-    );
-  } catch {
+  return exactUsdPricesCollide(sessionPrice, productPrice);
+}
+
+/**
+ * Session settle must not share Exact amount with diagnostic ping (always
+ * settle-registered on Path B) or with product when product settle is open.
+ */
+export function sessionExactCollidesWithOpenSkus(
+  sessionPrice: string,
+  config: Pick<CdpRuntimeConfig, "price" | "productPrice" | "productEnabled">,
+): boolean {
+  if (exactUsdPricesCollide(sessionPrice, config.price)) {
     return true;
   }
+  if (
+    config.productEnabled &&
+    exactUsdPricesCollide(sessionPrice, config.productPrice)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -536,11 +562,9 @@ export function createCdpSessionPaymentGate(
       if (row.network !== options.config.network) {
         return paymentUnavailable(requestId);
       }
-      // Exact EVM cannot bind resource.url; refuse dual-arm at identical price.
-      if (
-        options.config.productEnabled &&
-        sessionPriceCollidesWithProduct(row.price, options.config.productPrice)
-      ) {
+      // Exact EVM cannot bind resource.url; refuse session amount that collides
+      // with ping (always on Path B) or product (when settle-open).
+      if (sessionExactCollidesWithOpenSkus(row.price, options.config)) {
         return paymentUnavailable(requestId);
       }
 

@@ -10,12 +10,14 @@ import type { PaymentPayload } from "@x402/core/types";
 import {
   agreePayerCaip10,
   createCdpSessionPaymentGate,
+  exactUsdPricesCollide,
   normalizePayerCaip10,
   paidSessionResourcePath,
   paymentAcceptedMatchesRow,
   paymentPayloadIdempotencyKey,
   paymentResourceBoundToSession,
   resetSessionCdpServerCacheForTests,
+  sessionExactCollidesWithOpenSkus,
   sessionPriceCollidesWithProduct,
   sessionProofFromSettle,
 } from "../src/cdp-session-gate";
@@ -32,7 +34,8 @@ const config: CdpRuntimeConfig = {
   facilitatorEndpoint: "https://api.cdp.coinbase.com/platform/v2/x402",
   payToAddress: PAY_TO,
   network: NETWORK_BASE_SEPOLIA,
-  price: "$0.01",
+  // Staging-like: ping $0.001 distinct from session/product $0.01.
+  price: "$0.001",
   productPrice: "$0.01",
   productEnabled: false,
   productDeliveryReady: false,
@@ -243,11 +246,43 @@ describe("cdp-session-gate helpers", () => {
         "/v1/paid/mcp/btc-insights",
       ),
     ).toBe(false);
+    expect(
+      paymentResourceBoundToSession(
+        {
+          ...payload,
+          resource: { url: "/v1/paid/mcp/btc-insights" },
+        } as PaymentPayload,
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        "/v1/paid/mcp/btc-insights",
+      ),
+    ).toBe(false);
   });
 
-  it("detects session/product Exact price collision", () => {
+  it("detects Exact USD collisions across open Path B SKUs", () => {
+    expect(exactUsdPricesCollide("$0.01", "$0.01")).toBe(true);
+    expect(exactUsdPricesCollide("$0.001", "$0.01")).toBe(false);
     expect(sessionPriceCollidesWithProduct("$0.01", "$0.01")).toBe(true);
-    expect(sessionPriceCollidesWithProduct("$0.001", "$0.01")).toBe(false);
+    expect(
+      sessionExactCollidesWithOpenSkus("$0.01", {
+        price: "$0.001",
+        productPrice: "$0.01",
+        productEnabled: false,
+      }),
+    ).toBe(false);
+    expect(
+      sessionExactCollidesWithOpenSkus("$0.001", {
+        price: "$0.001",
+        productPrice: "$0.01",
+        productEnabled: false,
+      }),
+    ).toBe(true);
+    expect(
+      sessionExactCollidesWithOpenSkus("$0.01", {
+        price: "$0.001",
+        productPrice: "$0.01",
+        productEnabled: true,
+      }),
+    ).toBe(true);
   });
 
   it("fail-closes session settle when product is open at the same price", async () => {
@@ -261,6 +296,22 @@ describe("cdp-session-gate helpers", () => {
       }),
       row: btcRow({ price: "$0.01" }),
       requestId: "rid-price-collision",
+    });
+    expect(response).toBeInstanceOf(Response);
+    expect((response as Response).status).toBe(503);
+  });
+
+  it("fail-closes session settle when price matches diagnostic ping", async () => {
+    const gate = createCdpSessionPaymentGate({
+      config: { ...config, price: "$0.001", productEnabled: false },
+      getServer: async () => mockServer({}),
+    });
+    const response = await gate.requirePayment({
+      request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+      }),
+      row: btcRow({ price: "$0.001" }),
+      requestId: "rid-ping-collision",
     });
     expect(response).toBeInstanceOf(Response);
     expect((response as Response).status).toBe(503);

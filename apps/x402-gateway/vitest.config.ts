@@ -147,7 +147,8 @@ export default defineConfig({
                 MONETIZATION_GATEWAY_MODE: "stub",
                 SERVICE_NAME: "x402-gateway",
                 X402_NETWORK: "eip155:84532",
-                X402_PRICE: "$0.01",
+                // Ping must stay Exact-distinct from session $0.01 (Security Reviewer).
+                X402_PRICE: "$0.001",
                 X402_PRODUCT_PRICE: "$0.01",
                 X402_MAINNET_OPT_IN: "false",
                 X402_PRODUCT_ENABLED: "false",
@@ -189,7 +190,8 @@ export default defineConfig({
                 MONETIZATION_GATEWAY_MODE: "stub",
                 SERVICE_NAME: "x402-gateway",
                 X402_NETWORK: "eip155:84532",
-                X402_PRICE: "$0.01",
+                // Ping must stay Exact-distinct from session $0.01 (Security Reviewer).
+                X402_PRICE: "$0.001",
                 X402_PRODUCT_PRICE: "$0.01",
                 X402_MAINNET_OPT_IN: "false",
                 X402_PRODUCT_ENABLED: "false",
