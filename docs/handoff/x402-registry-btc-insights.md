@@ -20,4 +20,11 @@ in-origin. If `apps/x402-gateway` also sells per-session access to the
 ## Fixture row
 
 Cloudflare ships a disabled `btc-insights` price row + registry mirror entry
-for CI only — not a live enablement.
+in `paid-routes.json` (`enabled=false`). Staging may open the session path via
+Wrangler var `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true` **plus** the staging
+Sepolia/CDP pin (runtime overlay; table stays fail-closed). Production keeps
+that var `false` and is stub+mainnet, so a stray flag still fails closed.
+While the overlay is on, unpaid session-opening returns **402** via a
+challenge-only gate (no settle). Live settle / registry forward still require
+armed CDP session settle + Keycloak + session secrets — the flag alone is not
+a sale authorization.

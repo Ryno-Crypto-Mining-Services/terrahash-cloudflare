@@ -9,6 +9,7 @@ import {
 } from "./durable-session-store";
 import { sessionStoreBackend, type WorkerEnv } from "./env";
 import {
+  createChallengeOnlyPaymentGate,
   createStubPaymentGate,
   handlePaidSessionRequest,
   matchPaidSessionPath,
@@ -16,6 +17,7 @@ import {
 import { InMemorySessionStore } from "./session-store";
 
 export {
+  createChallengeOnlyPaymentGate,
   createStubPaymentGate,
   handlePaidSessionRequest,
   matchPaidSessionPath,

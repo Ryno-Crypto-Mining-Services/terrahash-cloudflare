@@ -56,6 +56,12 @@ export type WorkerEnv = {
   X402_PRODUCT_ENABLED?: string;
   X402_PRODUCT_DELIVERY_READY?: string;
   /**
+   * Runtime opt-in for `POST /v1/paid/mcp/btc-insights` when the checked-in
+   * price-table row stays `enabled=false` (production fail-closed). Staging
+   * pins true; local/production stay false until explicit founder opt-in.
+   */
+  X402_PAID_MCP_BTC_INSIGHTS_ENABLED?: string;
+  /**
    * Default-off Autopilot settle-evidence reporter (TA-218).
    * When false/unset, Worker never posts evidence (fail closed).
    */
@@ -221,6 +227,26 @@ export function productEnabled(env: WorkerEnv): boolean {
 
 export function productDeliveryReady(env: WorkerEnv): boolean {
   return isTruthyFlag(env.X402_PRODUCT_DELIVERY_READY);
+}
+
+/**
+ * Staging opt-in for paid MCP `btc-insights` session path (TA-303).
+ * Checked-in `paid-routes.json` keeps `enabled=false`; this flag overlays
+ * enablement at request time without baking production-open into the table.
+ *
+ * Runtime allowlist (defense in depth beyond Wrangler defaults): flag must be
+ * truthy **and** the Worker must already be on the staging Sepolia + CDP pin.
+ * Production checked-in vars are stub + `eip155:8453`, so a stray
+ * `…_ENABLED=true` on production still fails closed.
+ */
+export function paidMcpBtcInsightsEnabled(env: WorkerEnv): boolean {
+  if (!isTruthyFlag(env.X402_PAID_MCP_BTC_INSIGHTS_ENABLED)) {
+    return false;
+  }
+  if (settleMode(env) !== "cdp") {
+    return false;
+  }
+  return trim(env.X402_NETWORK).toLowerCase() === NETWORK_BASE_SEPOLIA;
 }
 
 /** TA-218: settle-evidence → Autopilot reporter (default off). */

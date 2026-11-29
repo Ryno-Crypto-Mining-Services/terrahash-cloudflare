@@ -1,0 +1,164 @@
+/**
+ * Worker-level SELF.fetch coverage for staging btc-insights opt-in wiring.
+ * Unit tests already cover overlay helpers; this proves index.ts applies the
+ * flag + Sepolia/CDP allowlist and challenge-only gate end-to-end.
+ */
+
+import { SELF } from "cloudflare:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { MCP_GATEWAY_WEB_OBO_SUBJECT_SCOPE } from "../src/idp/keycloak";
+import { resetKeycloakClientCacheForTests } from "../src/index";
+
+const TOKEN_URL =
+  "http://127.0.0.1:9/realms/mcp-gateway/protocol/openid-connect/token";
+
+type TokenProbe = {
+  grantType: string | null;
+  clientId: string | null;
+  scope: string | null;
+};
+
+describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
+  const originalFetch = globalThis.fetch;
+  let tokenProbes: TokenProbe[] = [];
+
+  beforeAll(() => {
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url === TOKEN_URL || url.startsWith("http://127.0.0.1:9/")) {
+        if (url.includes("/token") || url === TOKEN_URL) {
+          const rawBody =
+            typeof init?.body === "string"
+              ? init.body
+              : init?.body instanceof URLSearchParams
+                ? init.body.toString()
+                : "";
+          const params = new URLSearchParams(rawBody);
+          tokenProbes.push({
+            grantType: params.get("grant_type"),
+            clientId: params.get("client_id"),
+            scope: params.get("scope"),
+          });
+          return Response.json({
+            access_token: "test-kc-access-token",
+            expires_in: 300,
+            token_type: "Bearer",
+          });
+        }
+        return new Response("unexpected upstream", { status: 500 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+  });
+
+  beforeEach(() => {
+    tokenProbes = [];
+    resetKeycloakClientCacheForTests();
+  });
+
+  afterAll(() => {
+    globalThis.fetch = originalFetch;
+    resetKeycloakClientCacheForTests();
+  });
+
+  it("POST /v1/paid/mcp/btc-insights returns 402 after IdP mint (challenge-only)", async () => {
+    expect(tokenProbes).toHaveLength(0);
+
+    const response = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      },
+    );
+
+    // Mint-before-payment: Keycloak token probe must happen before 402.
+    expect(tokenProbes).toHaveLength(1);
+    expect(tokenProbes[0]?.grantType).toBe("client_credentials");
+    expect(tokenProbes[0]?.clientId).toBe("x402-worker-mcp");
+    expect(tokenProbes[0]?.scope).toBe(
+      `mcp-servers-restricted/btc-insights ${MCP_GATEWAY_WEB_OBO_SUBJECT_SCOPE}`,
+    );
+
+    expect(response.status).toBe(402);
+    const body = (await response.json()) as {
+      error?: string;
+      accepts?: { price?: string; network?: string; resource?: string };
+    };
+    expect(body.error).toBe("payment_required");
+    expect(body.accepts?.resource).toBe("/v1/paid/mcp/btc-insights");
+    expect(body.accepts?.network).toBe("eip155:84532");
+    expect(body.accepts?.price).toBe("$0.01");
+    expect(response.headers.get("X-Request-ID")).toBeTruthy();
+  });
+
+  it("keeps other disabled paid MCP rows 404 under the same staging pin", async () => {
+    const response = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/dummy-fixture",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      },
+    );
+    expect(response.status).toBe(404);
+    expect(tokenProbes).toHaveLength(0);
+  });
+
+  it("keeps free MCP methods closed (no registry proxy) under overlay", async () => {
+    let registryHits = 0;
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/registry/btc-insights")) {
+        registryHits += 1;
+        return new Response("should-not-forward", { status: 200 });
+      }
+      return previousFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const response = await SELF.fetch(
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "initialize",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+          }),
+        },
+      );
+      expect(response.status).toBe(404);
+      expect(registryHits).toBe(0);
+      expect(tokenProbes).toHaveLength(0);
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+  });
+});

@@ -48,6 +48,7 @@ describe("x402 gateway Worker (stub default)", () => {
     "/v1/paid/ping",
     "/v1/paid/insights/network-overview",
     "/v1/paid/mcp/dummy-fixture",
+    "/v1/paid/mcp/btc-insights",
     "/v1/paid/agent/dummy-fixture",
     "/.well-known/agent-card.json",
     "/unknown",

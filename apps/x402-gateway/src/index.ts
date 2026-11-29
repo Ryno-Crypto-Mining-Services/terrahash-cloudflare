@@ -24,6 +24,7 @@ import {
   idpPrivateKeyForKind,
   keycloakIssuer,
   keycloakTokenUrl,
+  paidMcpBtcInsightsEnabled,
   paymentContextAud,
   paymentContextSigningKey,
   registryGatewayBaseUrl,
@@ -37,10 +38,12 @@ import {
   KeycloakClientCredentials,
   type KeycloakWorkerKind,
 } from "./idp/keycloak";
+import { withPaidRouteEnvOverrides } from "./paid-routes";
 import { PAID_ROUTE_ROWS } from "./paid-routes-data";
 import { jsonResponse, textResponse } from "./response";
 import { SessionLedgerDO } from "./session-ledger-do";
 import {
+  createChallengeOnlyPaymentGate,
   createStubPaymentGate,
   handlePaidSessionRequest,
   matchPaidSessionPath,
@@ -147,13 +150,25 @@ export default {
         // Durable store is fail-closed when configured but unreachable.
         // Free MCP methods never touch the store, so they stay unaffected.
         const { store } = resolveWorkerSessionStore(env);
+        const enableBtcInsights = paidMcpBtcInsightsEnabled(env);
+        const rows = withPaidRouteEnvOverrides(PAID_ROUTE_ROWS, {
+          enableBtcInsights,
+        });
+        // Staging overlay: challenge-only gate so mint smoke sees 402 after
+        // IdP success (not stub 404). No CDP verify/settle here.
+        const paymentGate = enableBtcInsights
+          ? createChallengeOnlyPaymentGate()
+          : createStubPaymentGate();
         const response = await handlePaidSessionRequest(request, requestId, {
-          rows: PAID_ROUTE_ROWS,
+          rows,
           store,
           forwarder,
           idpFor: (kind, scope) => keycloakClientFor(env, kind, scope),
-          paymentGate: createStubPaymentGate(),
+          paymentGate,
           sessionSigningKey: signingKey,
+          // Overlay enablement is mint-smoke only — do not open unpaid
+          // initialize/tools/list registry proxy (AppSec medium on TA-303).
+          allowFreeForward: !enableBtcInsights,
         });
         if (response) {
           return response;

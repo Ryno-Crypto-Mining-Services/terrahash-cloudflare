@@ -63,6 +63,13 @@ export type SessionHandlerDeps = {
   sessionSigningKey: string;
   freeRateLimitPerMinute?: number;
   nowMs?: () => number;
+  /**
+   * When false, free MCP methods (`initialize`, `tools/list`, …) stay closed
+   * (404) — no Keycloak mint and no registry forward. Default true for a
+   * fully armed paid session sale. Staging mint-smoke overlay sets false so
+   * enabling the price row does not open an unauthenticated discovery proxy.
+   */
+  allowFreeForward?: boolean;
   /** Optional Autopilot entitlement report hook after grant create. */
   onGrantCreated?: (input: {
     settleRef: string;
@@ -314,6 +321,11 @@ export async function handlePaidSessionRequest(
   };
 
   if (classification.kind === "free") {
+    // Staging overlay / mint-smoke: keep free methods closed so enabling the
+    // price row cannot proxy discovery to the private registry unpaid.
+    if (deps.allowFreeForward === false) {
+      return textResponse("Not Found", 404, requestId);
+    }
     if (!allowFreeRate(freeMethodCallerKey(request), freeLimit, nowMs)) {
       return jsonResponse({ error: "rate_limited" }, 429, requestId);
     }
@@ -532,6 +544,20 @@ export function createStubPaymentGate(): SessionPaymentGate {
   return {
     async requirePayment({ requestId }) {
       return textResponse("Not Found", 404, requestId);
+    },
+  };
+}
+
+/**
+ * Unpaid challenge only — no verify/settle. Used when a staging opt-in opens
+ * a price-table row so IdP mint smoke can observe 402 after a successful
+ * Keycloak probe (stub gate would collapse that into an ambiguous 404).
+ * Full CDP session settle remains founder-gated separately.
+ */
+export function createChallengeOnlyPaymentGate(): SessionPaymentGate {
+  return {
+    async requirePayment({ row, requestId }) {
+      return challenge402(row, requestId);
     },
   };
 }
