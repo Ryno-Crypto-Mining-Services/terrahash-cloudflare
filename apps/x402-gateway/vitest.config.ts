@@ -21,6 +21,7 @@ export default defineConfig({
             "test/public-chain.test.ts",
             "test/settle-evidence.test.ts",
             "test/entitlement-report.test.ts",
+            "test/cdp-session-gate.test.ts",
             "test/session-mvp.test.ts",
             "test/prearm-appsec-residuals.test.ts",
             "test/appsec-pr51-leads.test.ts",
@@ -132,6 +133,90 @@ export default defineConfig({
         test: {
           name: "paid-mcp-btc-insights",
           include: ["test/paid-mcp-btc-insights.test.ts"],
+        },
+      },
+      {
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.json",
+            },
+            miniflare: {
+              bindings: {
+                X402_SETTLE_MODE: "cdp",
+                MONETIZATION_GATEWAY_MODE: "stub",
+                SERVICE_NAME: "x402-gateway",
+                X402_NETWORK: "eip155:84532",
+                // Ping must stay Exact-distinct from session $0.01 (Security Reviewer).
+                X402_PRICE: "$0.001",
+                X402_PRODUCT_PRICE: "$0.01",
+                X402_MAINNET_OPT_IN: "false",
+                X402_PRODUCT_ENABLED: "false",
+                X402_PRODUCT_DELIVERY_READY: "false",
+                X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+                X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
+                X402_ENTITLEMENT_REPORT_ENABLED: "true",
+                X402_ENTITLEMENT_INTAKE_URL:
+                  "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
+                X402_ENTITLEMENT_SHARED_SECRET: "test-hmac-secret-not-live",
+                REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",
+                KEYCLOAK_TOKEN_URL:
+                  "http://127.0.0.1:9/realms/mcp-gateway/protocol/openid-connect/token",
+                X402_SESSION_SIGNING_KEY: "test-session-signing-key-not-secret",
+                X402_PAYMENT_CONTEXT_SIGNING_KEY:
+                  "test-payment-context-key-not-secret",
+                X402_IDP_CLIENT_SECRET_MCP: "dummy-local-test-secret",
+                CDP_API_KEY: "organizations/test/apiKeys/test-key-id",
+                CDP_API_SECRET: dummyCdpSecret,
+                PAY_TO_ADDRESS: dummyPayTo,
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "paid-mcp-session-settle",
+          include: ["test/paid-mcp-session-settle.test.ts"],
+        },
+      },
+      {
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.json",
+            },
+            miniflare: {
+              bindings: {
+                X402_SETTLE_MODE: "cdp",
+                MONETIZATION_GATEWAY_MODE: "stub",
+                SERVICE_NAME: "x402-gateway",
+                X402_NETWORK: "eip155:84532",
+                // Ping must stay Exact-distinct from session $0.01 (Security Reviewer).
+                X402_PRICE: "$0.001",
+                X402_PRODUCT_PRICE: "$0.01",
+                X402_MAINNET_OPT_IN: "false",
+                X402_PRODUCT_ENABLED: "false",
+                X402_PRODUCT_DELIVERY_READY: "false",
+                X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+                X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
+                // Report armed without intake → misconfigured → grant fail-closed.
+                X402_ENTITLEMENT_REPORT_ENABLED: "true",
+                REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",
+                KEYCLOAK_TOKEN_URL:
+                  "http://127.0.0.1:9/realms/mcp-gateway/protocol/openid-connect/token",
+                X402_SESSION_SIGNING_KEY: "test-session-signing-key-not-secret",
+                X402_PAYMENT_CONTEXT_SIGNING_KEY:
+                  "test-payment-context-key-not-secret",
+                X402_IDP_CLIENT_SECRET_MCP: "dummy-local-test-secret",
+                CDP_API_KEY: "organizations/test/apiKeys/test-key-id",
+                CDP_API_SECRET: dummyCdpSecret,
+                PAY_TO_ADDRESS: dummyPayTo,
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "paid-mcp-session-settle-misconfig",
+          include: ["test/paid-mcp-session-settle-misconfig.test.ts"],
         },
       },
     ],

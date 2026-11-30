@@ -44,11 +44,11 @@ explorer and builds the Option B envelope; stale/unavailable → ≥400 so
 
 **Checked-in Wrangler defaults (F-06 / TA-242):**
 
-| Env             | Settle / network / ping               | Product flags   | Paid MCP `btc-insights`                       | Notes                                                                                                          |
-| --------------- | ------------------------------------- | --------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| local (default) | `stub` / `eip155:8453` / `$0.01`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | Offline / dry-run safe                                                                                         |
-| **staging**     | **`cdp` / `eip155:84532` / `$0.001`** | **both `true`** | **`X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`** | Aligns with live Sepolia CDP arm (TA-239); opens session path for IdP mint smoke (TA-303) without baking table |
-| production      | `stub` / `eip155:8453` / `$0.01`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | **Fail-closed**; mainnet/product/paid-MCP stay gated                                                           |
+| Env             | Settle / network / ping               | Product flags   | Paid MCP `btc-insights`                       | Session settle arm                               | Notes                                                                                  |
+| --------------- | ------------------------------------- | --------------- | --------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| local (default) | `stub` / `eip155:8453` / `$0.01`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | `X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`     | Offline / dry-run safe                                                                 |
+| **staging**     | **`cdp` / `eip155:84532` / `$0.001`** | **both `true`** | **`X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`** | **`X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`** | Mint-smoke overlay (402 unpaid); CDP session settle is a separate founder arm (Gate 2) |
+| production      | `stub` / `eip155:8453` / `$0.01`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | `false`                                          | **Fail-closed**; mainnet/product/paid-MCP stay gated                                   |
 
 Merging checked-in staging defaults does **not** authorize apply/deploy.
 **Elvis yes is still required** before any `wrangler deploy` / settings
@@ -112,12 +112,31 @@ to the private mcp-gateway-registry gateway via allowlisted
 stays forbidden**). The checked-in `paid-routes.json` keeps every row
 `enabled=false`. Runtime enablement also requires the staging Sepolia + CDP
 pin (`X402_NETWORK=eip155:84532` and `X402_SETTLE_MODE=cdp`); a stray flag on
-production (stub + mainnet) stays fail-closed. While the overlay is active the
-Worker uses a **challenge-only** payment gate (unpaid session-opening →
-**402**, no verify/settle) so IdP mint smoke is distinguishable from the old
-disabled-row 404, and **free** MCP methods (`initialize`, `tools/list`, …)
-stay **404** (no unpaid registry proxy). Full CDP session settle remains
-separately founder-gated.
+production (stub + mainnet) stays fail-closed. While the overlay is active and
+`X402_PAID_MCP_SESSION_SETTLE_ENABLED` is off, the Worker uses a
+**challenge-only** payment gate (unpaid session-opening → **402**, no
+verify/settle) so IdP mint smoke is distinguishable from the old disabled-row 404. When Elvis arms `X402_PAID_MCP_SESSION_SETTLE_ENABLED=true` with CDP
+secrets on Sepolia, session-opening `tools/call` uses CDP Path B
+verify+settle (`tx:{hash}` settle_ref) and can report Autopilot entitlement
+via `onGrantCreated` when `X402_ENTITLEMENT_REPORT_ENABLED=true`. **Free** MCP
+methods (`initialize`, `tools/list`, …) stay **404** under the overlay (no
+unpaid registry proxy). Mainnet session settle stays fail-closed.
+
+**Gate 2 arming — Exact price collision:** Exact EVM authorizations bind
+amount+payTo, not resource URL. Session settle fail-closes (**503**) when the
+session row shares an Exact USD amount with any other Path B settle SKU:
+
+- **Diagnostic ping** (`X402_PRICE`, always settle-registered when Path B is
+  armed) — staging ping is `$0.001`.
+- **HTTP product** (`X402_PRODUCT_PRICE`) when product dual flags are on —
+  staging product is `$0.01`; `paid-routes.json` `btc-insights` is also
+  `$0.01`.
+
+Before enabling `X402_PAID_MCP_SESSION_SETTLE_ENABLED`, choose a session USD
+price distinct from **both** ping and (if product stays armed) product. Do not
+treat “move session to `$0.001` to avoid product” as safe — that collides with
+ping. Path-only `resource.url` is rejected; clients must echo the absolute
+server-authored session resource URL.
 
 **Layer A:** Keycloak `client_credentials` as `x402-worker-mcp` /
 `x402-worker-agent` (path-scoped `mcp-servers-restricted/*` only; realm/host

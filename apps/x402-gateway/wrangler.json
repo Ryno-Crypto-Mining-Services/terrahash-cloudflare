@@ -15,6 +15,7 @@
     "X402_PRODUCT_ENABLED": "false",
     "X402_PRODUCT_DELIVERY_READY": "false",
     "X402_PAID_MCP_BTC_INSIGHTS_ENABLED": "false",
+    "X402_PAID_MCP_SESSION_SETTLE_ENABLED": "false",
     "X402_ENTITLEMENT_REPORT_ENABLED": "false"
   },
   "observability": {
@@ -40,6 +41,7 @@
         "X402_PRODUCT_ENABLED": "true",
         "X402_PRODUCT_DELIVERY_READY": "true",
         "X402_PAID_MCP_BTC_INSIGHTS_ENABLED": "true",
+        "X402_PAID_MCP_SESSION_SETTLE_ENABLED": "false",
         "X402_ENTITLEMENT_REPORT_ENABLED": "false"
       }
     },
@@ -58,6 +60,7 @@
         "X402_PRODUCT_ENABLED": "false",
         "X402_PRODUCT_DELIVERY_READY": "false",
         "X402_PAID_MCP_BTC_INSIGHTS_ENABLED": "false",
+        "X402_PAID_MCP_SESSION_SETTLE_ENABLED": "false",
         "X402_ENTITLEMENT_REPORT_ENABLED": "false"
       }
     }

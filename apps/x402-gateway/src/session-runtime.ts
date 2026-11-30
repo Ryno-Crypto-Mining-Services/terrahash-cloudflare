@@ -9,6 +9,10 @@ import {
 } from "./durable-session-store";
 import { sessionStoreBackend, type WorkerEnv } from "./env";
 import {
+  createCdpSessionPaymentGate,
+  resetSessionCdpServerCacheForTests,
+} from "./cdp-session-gate";
+import {
   createChallengeOnlyPaymentGate,
   createStubPaymentGate,
   handlePaidSessionRequest,
@@ -17,10 +21,12 @@ import {
 import { InMemorySessionStore } from "./session-store";
 
 export {
+  createCdpSessionPaymentGate,
   createChallengeOnlyPaymentGate,
   createStubPaymentGate,
   handlePaidSessionRequest,
   matchPaidSessionPath,
+  resetSessionCdpServerCacheForTests,
 };
 
 /** One in-memory store per isolate — advisory only; not durable. */

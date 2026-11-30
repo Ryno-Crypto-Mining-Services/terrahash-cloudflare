@@ -23,14 +23,22 @@ import {
 import {
   attachProductEntitlementReporter,
   createEntitlementClientFromEnv,
+  createSessionGrantEntitlementReporter,
   deriveSettleRequestId,
   extractSettleIdFromSettleResult,
   isProductSettleRequestPath,
+  mcpSessionDeliverable,
+  mcpSessionResourceId,
   PRODUCT_RESOURCE_ID,
   PRODUCT_RESOURCE_URL_FALLBACK,
+  receiptFromSessionSettleRef,
   reportProductSettleEvidence,
+  reportSessionSettleEvidence,
+  resolveEntitlementClientFromEnv,
   resolveSettledRequestPath,
   serverAuthoredProductResourceUrl,
+  sessionDeliverable,
+  sessionResourceId,
 } from "../src/entitlement-report";
 import { usdMoneyToAtomicUsdc } from "../src/settle-evidence";
 import {
@@ -709,5 +717,220 @@ describe("PR #44 AppSec leads 2–5 (entitlement-report)", () => {
 
     expect(posts).toHaveLength(1);
     expect(posts[0]?.pay_to).toBe(PAY_TO);
+  });
+});
+
+describe("Gate 2 MCP session entitlement report", () => {
+  const MCP_URL = "https://terrahash-x402.example/v1/paid/mcp/btc-insights";
+  const TX = `0x${"22".repeat(32)}`;
+
+  it("maps kind-scoped session resource id + deliverable", () => {
+    expect(sessionResourceId("mcp", "btc-insights")).toBe(
+      "mcp.session.btc-insights",
+    );
+    expect(sessionResourceId("agent", "dummy-fixture")).toBe(
+      "agent.session.dummy-fixture",
+    );
+    expect(mcpSessionResourceId("btc-insights")).toBe(
+      "mcp.session.btc-insights",
+    );
+    expect(sessionDeliverable({ slug: "btc-insights", kind: "mcp" })).toEqual({
+      resource: "mcp.session.btc-insights",
+      kind: "mcp",
+      slug: "btc-insights",
+      status: "ok",
+      session: true,
+    });
+    expect(
+      mcpSessionDeliverable({ slug: "btc-insights", kind: "mcp" }),
+    ).toEqual(sessionDeliverable({ slug: "btc-insights", kind: "mcp" }));
+    expect(
+      sessionDeliverable({ slug: "dummy-fixture", kind: "agent" }),
+    ).toEqual({
+      resource: "agent.session.dummy-fixture",
+      kind: "agent",
+      slug: "dummy-fixture",
+      status: "ok",
+      session: true,
+    });
+  });
+
+  it("parses tx:{hash} settle_ref and rejects malformed", () => {
+    expect(receiptFromSessionSettleRef(`tx:${TX}`)?.transaction).toBe(TX);
+    expect(receiptFromSessionSettleRef("tx:0xdead")).toBeNull();
+    expect(receiptFromSessionSettleRef("settle-xyz")).toBeNull();
+  });
+
+  it("reports confirmed MCP session settle with TA-250 tx:{hash}", async () => {
+    const transport: EntitlementTransport = {
+      async postSettleEvidence(body, options) {
+        expect(body.settle_status).toBe("confirmed");
+        expect(body.settle_id).toBe(`tx:${TX}`);
+        expect(body.resource_id).toBe("mcp.session.btc-insights");
+        expect(body.resource_url).toBe(MCP_URL);
+        expect(options?.deliverable).toMatchObject({
+          resource: "mcp.session.btc-insights",
+          kind: "mcp",
+          session: true,
+        });
+        return {
+          kind: "granted",
+          payment_id: `cdp:${body.network}:settle:${body.settle_id}`,
+          entitlement_id: "ent-mcp-1",
+          reused: false,
+        };
+      },
+    };
+    const client = new EntitlementClient({ enabled: true, transport });
+    const outcome = await reportSessionSettleEvidence({
+      client,
+      settleRef: `tx:${TX}`,
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: MCP_URL,
+      slug: "btc-insights",
+      kind: "mcp",
+      requestId: "req-mcp-1",
+    });
+    expect(outcome.kind).toBe("granted");
+    expect(outcome.reused).toBe(false);
+  });
+
+  it("onGrantCreated skips when reporter disabled; fail-closes on transport error", async () => {
+    const disabledHook = createSessionGrantEntitlementReporter({
+      client: createDisabledEntitlementClient(),
+      reportExpected: false,
+      network: NETWORK_BASE_SEPOLIA,
+      payTo: PAY_TO,
+      resourceUrlFor: () => MCP_URL,
+    });
+    expect(
+      await disabledHook({
+        settleRef: `tx:${TX}`,
+        payer: `eip155:84532:0xabc`,
+        slug: "btc-insights",
+        kind: "mcp",
+        price: DEFAULT_PRODUCT_PRICE,
+        jti: "jti-1",
+      }),
+    ).toEqual({ ok: true });
+
+    const misconfigured = createSessionGrantEntitlementReporter({
+      client: createDisabledEntitlementClient(),
+      reportExpected: true,
+      network: NETWORK_BASE_SEPOLIA,
+      payTo: PAY_TO,
+      resourceUrlFor: () => MCP_URL,
+    });
+    expect(
+      await misconfigured({
+        settleRef: `tx:${TX}`,
+        payer: `eip155:84532:0xabc`,
+        slug: "btc-insights",
+        kind: "mcp",
+        price: DEFAULT_PRODUCT_PRICE,
+        jti: "jti-misconfig",
+      }),
+    ).toEqual({
+      ok: false,
+      reason: "entitlement_reporter_misconfigured",
+    });
+
+    const failing = createSessionGrantEntitlementReporter({
+      client: new EntitlementClient({
+        enabled: true,
+        transport: {
+          async postSettleEvidence() {
+            return { kind: "transport_error", message: "down" };
+          },
+        },
+      }),
+      reportExpected: true,
+      network: NETWORK_BASE_SEPOLIA,
+      payTo: PAY_TO,
+      resourceUrlFor: () => MCP_URL,
+    });
+    const failed = await failing({
+      settleRef: `tx:${TX}`,
+      payer: `eip155:84532:0xabc`,
+      slug: "btc-insights",
+      kind: "mcp",
+      price: DEFAULT_PRODUCT_PRICE,
+      jti: "jti-2",
+    });
+    expect(failed.ok).toBe(false);
+
+    const badRef = createSessionGrantEntitlementReporter({
+      client: new EntitlementClient({
+        enabled: true,
+        transport: {
+          async postSettleEvidence() {
+            return { kind: "granted" };
+          },
+        },
+      }),
+      reportExpected: true,
+      network: NETWORK_BASE_SEPOLIA,
+      payTo: PAY_TO,
+      resourceUrlFor: () => MCP_URL,
+    });
+    const rejected = await badRef({
+      settleRef: "not-a-tx",
+      payer: `eip155:84532:0xabc`,
+      slug: "btc-insights",
+      kind: "mcp",
+      price: DEFAULT_PRODUCT_PRICE,
+      jti: "jti-3",
+    });
+    expect(rejected.ok).toBe(false);
+  });
+
+  it("resolveEntitlementClientFromEnv distinguishes disable vs misconfig", () => {
+    expect(resolveEntitlementClientFromEnv({}, vi.fn()).kind).toBe("disabled");
+    expect(
+      resolveEntitlementClientFromEnv(
+        { X402_ENTITLEMENT_REPORT_ENABLED: "true" },
+        vi.fn(),
+      ).kind,
+    ).toBe("misconfigured");
+    expect(
+      resolveEntitlementClientFromEnv(
+        {
+          X402_ENTITLEMENT_REPORT_ENABLED: "true",
+          X402_ENTITLEMENT_INTAKE_URL:
+            "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
+          X402_ENTITLEMENT_SHARED_SECRET: "test-hmac-secret",
+        },
+        vi.fn(),
+      ).kind,
+    ).toBe("ready");
+  });
+
+  it("reports agent session entitlements under agent.session.*", async () => {
+    const agentUrl =
+      "https://terrahash-x402.example/v1/paid/agent/dummy-fixture";
+    const transport: EntitlementTransport = {
+      async postSettleEvidence(body, options) {
+        expect(body.resource_id).toBe("agent.session.dummy-fixture");
+        expect(options?.deliverable).toMatchObject({
+          resource: "agent.session.dummy-fixture",
+          kind: "agent",
+        });
+        return { kind: "granted", reused: false };
+      },
+    };
+    const outcome = await reportSessionSettleEvidence({
+      client: new EntitlementClient({ enabled: true, transport }),
+      settleRef: `tx:${TX}`,
+      network: NETWORK_BASE_SEPOLIA,
+      price: DEFAULT_PRODUCT_PRICE,
+      payTo: PAY_TO,
+      resourceUrl: agentUrl,
+      slug: "dummy-fixture",
+      kind: "agent",
+      requestId: "req-agent-1",
+    });
+    expect(outcome.kind).toBe("granted");
   });
 });

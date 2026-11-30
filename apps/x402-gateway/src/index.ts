@@ -16,7 +16,15 @@
  */
 
 import { handleCdpRequest } from "./cdp";
+import {
+  createCdpSessionPaymentGate,
+  paidSessionResourcePath,
+} from "./cdp-session-gate";
 import { SessionStoreUnavailableError } from "./durable-session-store";
+import {
+  createSessionGrantEntitlementReporter,
+  resolveEntitlementClientFromEnv,
+} from "./entitlement-report";
 import {
   idpClientIdForKind,
   idpClientSecretForKind,
@@ -25,9 +33,11 @@ import {
   keycloakIssuer,
   keycloakTokenUrl,
   paidMcpBtcInsightsEnabled,
+  paidMcpSessionSettleEnabled,
   paymentContextAud,
   paymentContextSigningKey,
   registryGatewayBaseUrl,
+  resolveCdpConfig,
   sessionSigningKey,
   settleMode,
   type WorkerEnv,
@@ -151,14 +161,48 @@ export default {
         // Free MCP methods never touch the store, so they stay unaffected.
         const { store } = resolveWorkerSessionStore(env);
         const enableBtcInsights = paidMcpBtcInsightsEnabled(env);
+        const sessionSettle = paidMcpSessionSettleEnabled(env);
         const rows = withPaidRouteEnvOverrides(PAID_ROUTE_ROWS, {
           enableBtcInsights,
         });
-        // Staging overlay: challenge-only gate so mint smoke sees 402 after
-        // IdP success (not stub 404). No CDP verify/settle here.
-        const paymentGate = enableBtcInsights
-          ? createChallengeOnlyPaymentGate()
-          : createStubPaymentGate();
+        // Gate 2: founder-armed CDP session settle when overlay + settle flag
+        // + Path B secrets resolve (Sepolia only). Else challenge-only for
+        // mint smoke, or stub when overlay is off.
+        let paymentGate = createStubPaymentGate();
+        let onGrantCreated:
+          | Parameters<typeof handlePaidSessionRequest>[2]["onGrantCreated"]
+          | undefined;
+        if (sessionSettle) {
+          const resolved = resolveCdpConfig(env);
+          if (!resolved.ok) {
+            return textResponse("Not Found", 404, requestId);
+          }
+          paymentGate = createCdpSessionPaymentGate({
+            config: resolved.config,
+          });
+          const entitlement = resolveEntitlementClientFromEnv(env, fetch);
+          onGrantCreated = createSessionGrantEntitlementReporter({
+            client: entitlement.client,
+            // Flag on + incomplete intake → fail closed (not soft-skip).
+            reportExpected: entitlement.kind !== "disabled",
+            network: resolved.config.network,
+            payTo: resolved.config.payToAddress,
+            resourceUrlFor: ({ kind, slug }) => {
+              const path = paidSessionResourcePath({ kind, slug });
+              try {
+                const parsed = new URL(request.url);
+                parsed.pathname = path;
+                parsed.search = "";
+                parsed.hash = "";
+                return parsed.toString();
+              } catch {
+                return `https://terrahash-x402.local${path}`;
+              }
+            },
+          });
+        } else if (enableBtcInsights) {
+          paymentGate = createChallengeOnlyPaymentGate();
+        }
         const response = await handlePaidSessionRequest(request, requestId, {
           rows,
           store,
@@ -166,9 +210,10 @@ export default {
           idpFor: (kind, scope) => keycloakClientFor(env, kind, scope),
           paymentGate,
           sessionSigningKey: signingKey,
-          // Overlay enablement is mint-smoke only — do not open unpaid
-          // initialize/tools/list registry proxy (AppSec medium on TA-303).
+          // Overlay enablement must not open unpaid initialize/tools/list
+          // registry proxy (AppSec medium on TA-303).
           allowFreeForward: !enableBtcInsights,
+          ...(onGrantCreated ? { onGrantCreated } : {}),
         });
         if (response) {
           return response;

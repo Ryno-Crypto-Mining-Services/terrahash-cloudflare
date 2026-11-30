@@ -23,12 +23,26 @@ import {
   rejectsStreamingAccept,
 } from "./mcp-method";
 import {
+  extractPaymentSignature,
+  forgetSettledProof,
+  paidSessionResourcePath,
+  paymentAcceptedMatchesRow,
+  paymentResourceBoundToSession,
+  paymentSignatureReplayKeys,
+  serverAuthoredSessionResourceUrl,
+  settleCacheKey,
+} from "./cdp-session-gate";
+import {
   findPaidRoute,
   type PaidRouteKind,
   type PaidRouteRow,
 } from "./paid-routes";
 import { jsonResponse, textResponse } from "./response";
-import { InMemorySessionStore, type SessionStore } from "./session-store";
+import {
+  InMemorySessionStore,
+  type SessionGrant,
+  type SessionStore,
+} from "./session-store";
 import {
   sanitizeUpstreamResponseHeaders,
   SESSION_TOKEN_HEADER,
@@ -43,6 +57,15 @@ export type SessionPaymentProof = {
   idempotencyKey: string;
   grantId?: string;
 };
+
+function proofFromGrant(grant: SessionGrant): SessionPaymentProof {
+  return {
+    payer: grant.payer,
+    settleRef: grant.settleRef,
+    idempotencyKey: grant.idempotencyKey,
+    grantId: grant.grantId,
+  };
+}
 
 export type SessionPaymentGate = {
   requirePayment(input: {
@@ -403,14 +426,71 @@ export async function handlePaidSessionRequest(
     );
   }
 
-  const paymentOrChallenge = await deps.paymentGate.requirePayment({
-    request,
-    row,
-    requestId,
-  });
+  // Pre-settle grant replay: PAYMENT-SIGNATURE digests to paydigest:* before
+  // CDP settle so lost responses / entitlement 503s do not re-charge EIP-3009.
+  // Re-check resource origin + accepted network (digest covers auth only).
+  let paymentOrChallenge: Response | SessionPaymentProof | null = null;
+  const signatureHeader = extractPaymentSignature(request);
+  if (signatureHeader) {
+    const replayKeys = await paymentSignatureReplayKeys(
+      signatureHeader,
+      row.network,
+    );
+    if (replayKeys) {
+      const resourceUrl = serverAuthoredSessionResourceUrl(request, row);
+      const resourcePath = paidSessionResourcePath(row);
+      const replayBound =
+        paymentResourceBoundToSession(
+          replayKeys.paymentPayload,
+          resourceUrl,
+          resourcePath,
+        ) && paymentAcceptedMatchesRow(replayKeys.paymentPayload, row);
+      if (replayBound) {
+        const prior = await deps.store.getByIdempotency(
+          replayKeys.idempotencyKey,
+          replayKeys.payer,
+          row.kind,
+          row.slug,
+          row.price,
+        );
+        if (prior?.revoked) {
+          // Same paydigest after revoke must not remint (Copilot #76).
+          // Drop isolate settle-proof so requirePayment cannot remint either.
+          forgetSettledProof(
+            settleCacheKey({
+              digest: replayKeys.idempotencyKey,
+              kind: row.kind,
+              slug: row.slug,
+              price: row.price,
+              network: row.network,
+            }),
+          );
+          return challenge402(row, requestId);
+        }
+        if (prior) {
+          paymentOrChallenge = proofFromGrant(prior);
+        }
+      }
+    }
+  }
+  if (!paymentOrChallenge) {
+    paymentOrChallenge = await deps.paymentGate.requirePayment({
+      request,
+      row,
+      requestId,
+    });
+  }
   if (paymentOrChallenge instanceof Response) {
     return paymentOrChallenge;
   }
+
+  const proofCacheKey = settleCacheKey({
+    digest: paymentOrChallenge.idempotencyKey,
+    kind: row.kind,
+    slug: row.slug,
+    price: row.price,
+    network: row.network,
+  });
 
   let grant = await deps.store.getByIdempotency(
     paymentOrChallenge.idempotencyKey,
@@ -421,13 +501,22 @@ export async function handlePaidSessionRequest(
   );
   let sessionJwt: string;
 
-  if (grant && !grant.revoked) {
+  if (grant?.revoked) {
+    // Isolate settle-proof cache can outlive a revoke. Refuse remint on the
+    // same paydigest; buyer needs a new PAYMENT-SIGNATURE (Copilot #76).
+    forgetSettledProof(proofCacheKey);
+    return challenge402(row, requestId);
+  }
+
+  if (grant) {
     // AppSec PR #53 L1: stores do not keep the bearer JWT. Re-sign from
     // grant metadata (same jti/exp) for idempotent payment replay.
     sessionJwt = await signLayerBJwt(
       buildLayerBClaimsFromGrant(grant, nowSec),
       deps.sessionSigningKey,
     );
+    // Durable grant owns replay; drop settle→put bridge entry.
+    forgetSettledProof(proofCacheKey);
   } else {
     const claims = buildLayerBClaims({
       payerCaip10: paymentOrChallenge.payer,
@@ -442,27 +531,8 @@ export async function handlePaidSessionRequest(
     });
     sessionJwt = await signLayerBJwt(claims, deps.sessionSigningKey);
 
-    if (deps.onGrantCreated) {
-      const reported = await deps.onGrantCreated({
-        settleRef: paymentOrChallenge.settleRef,
-        payer: paymentOrChallenge.payer,
-        slug: row.slug,
-        kind: row.kind,
-        price: row.price,
-        jti: claims.jti,
-      });
-      if (!reported.ok) {
-        return jsonResponse(
-          {
-            error: "entitlement_ledger_unavailable",
-            message: "Fail closed: entitlement ledger unreachable.",
-          },
-          503,
-          requestId,
-        );
-      }
-    }
-
+    // Persist grant before entitlement report so a report 503 can replay
+    // without a second CDP settle (Bugbot: settle-before-replay).
     grant = await deps.store.put({
       jti: claims.jti,
       // Intentionally not persisted by createGrantFromPut / durable write.
@@ -484,6 +554,31 @@ export async function handlePaidSessionRequest(
       buildLayerBClaimsFromGrant(grant, nowSec),
       deps.sessionSigningKey,
     );
+    // Settle-proof cache is settle→persist only (Copilot #76).
+    forgetSettledProof(proofCacheKey);
+  }
+
+  // Report after grant is durable. Intake is settle_id-idempotent; retries
+  // after a fail-closed 503 re-post without re-settling.
+  if (deps.onGrantCreated) {
+    const reported = await deps.onGrantCreated({
+      settleRef: paymentOrChallenge.settleRef,
+      payer: paymentOrChallenge.payer,
+      slug: row.slug,
+      kind: row.kind,
+      price: row.price,
+      jti: grant.jti,
+    });
+    if (!reported.ok) {
+      return jsonResponse(
+        {
+          error: "entitlement_ledger_unavailable",
+          message: "Fail closed: entitlement ledger unreachable.",
+        },
+        503,
+        requestId,
+      );
+    }
   }
 
   const bumped = await deps.store.increment(grant.jti, nowMs);
