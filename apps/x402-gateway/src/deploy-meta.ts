@@ -31,22 +31,25 @@ export function workerVersionTag(env: DeployMetaEnv): string | undefined {
 }
 
 /**
- * Attach deploy identity headers. Safe on any Response; does not mutate the
- * original (WeakSet markers / body streams stay on the returned object).
+ * Attach deploy identity headers. Always strips reserved version headers first
+ * so upstream/caller values cannot spoof deploy identity when the binding is
+ * absent or has no tag. Safe on any Response (new object; markers already
+ * consumed upstream of this wrap).
  */
 export function attachWorkerDeployHeaders(
   response: Response,
   env: DeployMetaEnv,
 ): Response {
-  const versionId = workerVersionId(env);
-  if (!versionId) {
-    return response;
-  }
   const headers = new Headers(response.headers);
-  headers.set(WORKER_VERSION_HEADER, versionId);
-  const tag = workerVersionTag(env);
-  if (tag) {
-    headers.set(WORKER_VERSION_TAG_HEADER, tag);
+  headers.delete(WORKER_VERSION_HEADER);
+  headers.delete(WORKER_VERSION_TAG_HEADER);
+  const versionId = workerVersionId(env);
+  if (versionId) {
+    headers.set(WORKER_VERSION_HEADER, versionId);
+    const tag = workerVersionTag(env);
+    if (tag) {
+      headers.set(WORKER_VERSION_TAG_HEADER, tag);
+    }
   }
   return new Response(response.body, {
     status: response.status,

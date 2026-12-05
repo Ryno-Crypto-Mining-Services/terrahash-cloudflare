@@ -38,6 +38,35 @@ describe("deploy-meta visibility", () => {
     expect(await wrapped.json()).toEqual({ ok: true });
   });
 
+  it("strips spoofed deploy headers when binding is absent", async () => {
+    const base = new Response("ok", {
+      status: 200,
+      headers: {
+        [WORKER_VERSION_HEADER]: "spoofed-version",
+        [WORKER_VERSION_TAG_HEADER]: "spoofed-tag",
+      },
+    });
+    const wrapped = attachWorkerDeployHeaders(base, {});
+    expect(wrapped.headers.get(WORKER_VERSION_HEADER)).toBeNull();
+    expect(wrapped.headers.get(WORKER_VERSION_TAG_HEADER)).toBeNull();
+    expect(await wrapped.text()).toBe("ok");
+  });
+
+  it("replaces spoofed deploy headers with trusted metadata", async () => {
+    const base = new Response("ok", {
+      status: 502,
+      headers: {
+        [WORKER_VERSION_HEADER]: "spoofed-version",
+        [WORKER_VERSION_TAG_HEADER]: "spoofed-tag",
+      },
+    });
+    const wrapped = attachWorkerDeployHeaders(base, {
+      CF_VERSION_METADATA: { id: "trusted-version" },
+    });
+    expect(wrapped.headers.get(WORKER_VERSION_HEADER)).toBe("trusted-version");
+    expect(wrapped.headers.get(WORKER_VERSION_TAG_HEADER)).toBeNull();
+  });
+
   it("healthz includes worker_version and deploy header", async () => {
     const env = {
       SERVICE_NAME: "x402-gateway",

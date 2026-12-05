@@ -33,6 +33,7 @@ export default defineConfig({
             "test/mcp-session-prime.test.ts",
             "test/appsec-pr82-leads.test.ts",
             "test/appsec-pr82-postmerge-leads.test.ts",
+            "test/deploy-meta.test.ts",
             "test/idp-assertion.test.ts",
             "test/durable-session-store.test.ts",
             "test/obo-subject-scope.test.ts",
@@ -46,6 +47,15 @@ export default defineConfig({
           cloudflareTest({
             wrangler: {
               configPath: "./wrangler.json",
+            },
+            miniflare: {
+              bindings: {
+                // Deterministic local stand-in for CF version_metadata.
+                CF_VERSION_METADATA: {
+                  id: "vitest-default-worker-version",
+                  tag: "vitest-default",
+                },
+              },
             },
           }),
         ],
@@ -65,6 +75,10 @@ export default defineConfig({
                 X402_SETTLE_MODE: "cdp",
                 MONETIZATION_GATEWAY_MODE: "stub",
                 SERVICE_NAME: "x402-gateway",
+                CF_VERSION_METADATA: {
+                  id: "vitest-cdp-unconfigured-worker-version",
+                  tag: "vitest-cdp-unconfigured",
+                },
               },
             },
           }),

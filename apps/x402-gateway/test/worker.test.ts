@@ -14,12 +14,13 @@ describe("x402 gateway Worker (stub default)", () => {
       service: "x402-gateway",
       monetization_gateway_mode: "stub",
       x402_settle_mode: "stub",
-      worker_version: expect.any(String),
+      worker_version: "vitest-default-worker-version",
     });
-    expect(typeof body.worker_version).toBe("string");
-    expect((body.worker_version as string).length).toBeGreaterThan(0);
     expect(response.headers.get("X-TerraHash-Worker-Version")).toBe(
-      body.worker_version,
+      "vitest-default-worker-version",
+    );
+    expect(response.headers.get("X-TerraHash-Worker-Version-Tag")).toBe(
+      "vitest-default",
     );
     expect(response.headers.get("X-Request-ID")).not.toBe("caller-controlled");
     expect(response.headers.get("X-Request-ID")).toMatch(

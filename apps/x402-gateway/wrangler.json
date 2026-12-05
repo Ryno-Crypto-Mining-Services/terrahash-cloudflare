@@ -25,9 +25,6 @@
       "persist": true
     }
   },
-  "version_metadata": {
-    "binding": "CF_VERSION_METADATA"
-  },
   "env": {
     "staging": {
       "name": "terrahash-x402-gateway-staging",
