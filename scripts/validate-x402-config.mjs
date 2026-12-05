@@ -565,6 +565,33 @@ if (config.vars?.REGISTRY_GATEWAY_BASE_URL !== undefined) {
   );
 }
 
+/** TA-345 staging-only REGISTRY_GATEWAY service binding pin. */
+const stagingServices = staging.services;
+if (!Array.isArray(stagingServices) || stagingServices.length !== 1) {
+  throw new Error(
+    "x402 staging must declare exactly one services[] entry for REGISTRY_GATEWAY.",
+  );
+}
+const stagingRegistryService = stagingServices[0];
+if (
+  stagingRegistryService?.binding !== "REGISTRY_GATEWAY" ||
+  stagingRegistryService?.service !== "terrahash-registry-gateway-proxy-staging"
+) {
+  throw new Error(
+    "x402 staging REGISTRY_GATEWAY must pin service terrahash-registry-gateway-proxy-staging.",
+  );
+}
+if (production.services !== undefined) {
+  throw new Error(
+    "x402 production must not declare REGISTRY_GATEWAY services until Elvis yes.",
+  );
+}
+if (config.services !== undefined) {
+  throw new Error(
+    "x402 default config must not declare REGISTRY_GATEWAY services (staging-only pin).",
+  );
+}
+
 if (!sources.has("session-handler.ts") || !sources.has("paid-routes.ts")) {
   throw new Error(
     "x402 session MVP modules (session-handler, paid-routes) are required.",
