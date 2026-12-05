@@ -36,6 +36,10 @@ import {
   MCP_PROTOCOL_VERSION,
 } from "../src/upstream/mcp-session";
 import { RegistryGatewayForwarder } from "../src/upstream/registryGateway";
+import {
+  markPaidHopDispatchedError,
+  wasPaidHopDispatched,
+} from "../src/upstream/types";
 import type { PaidRouteRow } from "../src/paid-routes";
 
 const PAYMENT_KEY = "test-payment-context-signing-key-32b!!";
@@ -1077,5 +1081,89 @@ describe("AppSec PR #83 Bugbot — stamps diverge after recent compaction", () =
     };
     expect(spent.recentCallAtMs).toEqual([]);
     expect(spent.openReservations ?? {}).toEqual({});
+  });
+});
+
+describe("AppSec PR #83 Copilot — preserve dispatched state for unmarkable errors", () => {
+  it("wraps primitive throws so wasPaidHopDispatched stays true", () => {
+    const marked = markPaidHopDispatchedError("boom");
+    expect(wasPaidHopDispatched(marked)).toBe(true);
+    expect(marked).toBeInstanceOf(Error);
+    expect((marked as Error & { cause?: unknown }).cause).toBe("boom");
+  });
+
+  it("wraps frozen Error objects that reject Symbol assignment", () => {
+    const frozen = Object.freeze(new Error("frozen"));
+    const marked = markPaidHopDispatchedError(frozen);
+    expect(wasPaidHopDispatched(marked)).toBe(true);
+    expect(marked).not.toBe(frozen);
+    expect((marked as Error & { cause?: unknown }).cause).toBe(frozen);
+  });
+
+  it("post-dispatch primitive throw keeps callCount (handler path)", async () => {
+    resetFreeRateWindowForTests();
+    const store = new InMemorySessionStore();
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: AUD,
+      signingKey: PAYMENT_KEY,
+      timeoutMs: 5_000,
+      fetchImpl: primeThen(
+        async () =>
+          new Response(
+            JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    });
+    (
+      forwarder as unknown as {
+        runTeardown: (work: Promise<unknown>) => Promise<void>;
+      }
+    ).runTeardown = async () => {
+      throw "teardown-primitive";
+    };
+
+    await expect(
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment":
+              "eip155:84532:0xabc|tx:1111111111111111111111111111111111111111111111111111111111111111|idem-prim",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+          }),
+        }),
+        "rid-prim",
+        {
+          rows: [enabledRow({ sessionCallCap: 3 })],
+          store,
+          forwarder,
+          idpFor: () => mockIdp(),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+        },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        wasPaidHopDispatched(err) &&
+        err instanceof Error &&
+        (err as Error & { cause?: unknown }).cause === "teardown-primitive",
+    );
+
+    const grant = await store.getByIdempotency(
+      "idem-prim",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(grant!.callCount).toBe(1);
   });
 });

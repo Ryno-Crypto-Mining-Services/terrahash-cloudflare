@@ -45,28 +45,45 @@ export const PAID_HOP_DISPATCHED = Symbol.for(
   "terrahash.x402.paidHopDispatched",
 );
 
-export type ResponseWithPaidHop = Response & {
+export type WithPaidHop = {
   [PAID_HOP_DISPATCHED]?: boolean;
 };
+
+export type ResponseWithPaidHop = Response & WithPaidHop;
 
 export function markPaidHopDispatched(response: Response): Response {
   (response as ResponseWithPaidHop)[PAID_HOP_DISPATCHED] = true;
   return response;
 }
 
-/** Mark a thrown error so the session handler keeps the reserved unit (N2). */
+/**
+ * Mark a thrown value so the session handler keeps the reserved unit (N2 / L2).
+ * Primitives and non-extensible objects cannot carry the Symbol — wrap them so
+ * post-dispatch failures are never misclassified as pre-dispatch refunds.
+ */
 export function markPaidHopDispatchedError(err: unknown): unknown {
   if (err !== null && typeof err === "object") {
-    (err as ResponseWithPaidHop)[PAID_HOP_DISPATCHED] = true;
+    try {
+      (err as WithPaidHop)[PAID_HOP_DISPATCHED] = true;
+      if ((err as WithPaidHop)[PAID_HOP_DISPATCHED] === true) {
+        return err;
+      }
+    } catch {
+      // Frozen / non-extensible — wrap below.
+    }
   }
-  return err;
+  const wrapped = new Error("paid_hop_dispatched") as Error &
+    WithPaidHop & { cause?: unknown };
+  wrapped[PAID_HOP_DISPATCHED] = true;
+  wrapped.cause = err;
+  return wrapped;
 }
 
 export function wasPaidHopDispatched(value: unknown): boolean {
   return (
     value !== null &&
     typeof value === "object" &&
-    (value as ResponseWithPaidHop)[PAID_HOP_DISPATCHED] === true
+    (value as WithPaidHop)[PAID_HOP_DISPATCHED] === true
   );
 }
 
