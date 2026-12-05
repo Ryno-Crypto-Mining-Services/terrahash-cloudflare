@@ -684,6 +684,65 @@ describe("AppSec PR #83 N-1 — ledger stall orphan release via waitUntil", () =
     expect(after!.callCount).toBe(0);
     expect(after!.openReservations?.[seenIds[0]!] ?? undefined).toBeUndefined();
   });
+
+  it("awaits orphan release when scheduleBackground is absent", async () => {
+    const inner = new InMemorySessionStore();
+    const store: SessionStore = {
+      getByJti: (jti) => inner.getByJti(jti),
+      getByIdempotency: (...args) => inner.getByIdempotency(...args),
+      put: (input) => inner.put(input),
+      revoke: (jti) => inner.revoke(jti),
+      release: (jti, reservedAtMs, reservationId) =>
+        inner.release(jti, reservedAtMs, reservationId),
+      clearReservation: (jti, reservationId) =>
+        inner.clearReservation(jti, reservationId),
+      increment: async (jti, nowMs, reservationId) => {
+        await inner.increment(jti, nowMs, reservationId);
+        throw new SessionStoreUnavailableError("ledger stall no waitUntil");
+      },
+    };
+
+    await expect(
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment":
+              "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-n1b",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+          }),
+        }),
+        "rid-n1b",
+        {
+          rows: [enabledRow({ sessionCallCap: 3 })],
+          store,
+          forwarder: {
+            forward: async () => {
+              throw new Error("must not forward");
+            },
+          },
+          idpFor: () => mockIdp(),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+        },
+      ),
+    ).rejects.toBeInstanceOf(SessionStoreUnavailableError);
+
+    const after = await store.getByIdempotency(
+      "idem-n1b",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(after!.callCount).toBe(0);
+  });
 });
 
 describe("AppSec PR #83 N-2 — silent refund failures get one retry", () => {

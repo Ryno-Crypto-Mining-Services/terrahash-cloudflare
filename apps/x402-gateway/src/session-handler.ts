@@ -291,9 +291,9 @@ function newReservationId(): string {
   return crypto.randomUUID();
 }
 
-function warnSessionRefund(message: string, err: unknown): void {
-  const detail = err instanceof Error ? err.message : String(err);
-  console.warn(`[x402-session] ${message}: ${detail}`);
+/** Fixed-string refund telemetry only — never log err.message / remote detail. */
+function warnSessionRefund(event: string): void {
+  console.warn(`[x402-session] ${event}`);
 }
 
 /**
@@ -308,12 +308,12 @@ async function releaseReservedCall(
 ): Promise<void> {
   try {
     await store.release(jti, reservedAtMs, reservationId);
-  } catch (err) {
-    warnSessionRefund("release failed; retrying once", err);
+  } catch {
+    warnSessionRefund("release_failed_retrying");
     try {
       await store.release(jti, reservedAtMs, reservationId);
-    } catch (retryErr) {
-      warnSessionRefund("release retry failed; leaving over-count", retryErr);
+    } catch {
+      warnSessionRefund("release_retry_failed_overcount");
     }
   }
 }
@@ -334,24 +334,25 @@ async function clearKeptReservation(
 ): Promise<void> {
   try {
     await store.clearReservation(jti, reservationId);
-  } catch (err) {
-    warnSessionRefund("clearReservation failed; retrying once", err);
+  } catch {
+    warnSessionRefund("clear_reservation_failed_retrying");
     try {
       await store.clearReservation(jti, reservationId);
-    } catch (retryErr) {
-      warnSessionRefund(
-        "clearReservation retry failed; open id may linger until TTL",
-        retryErr,
-      );
+    } catch {
+      warnSessionRefund("clear_reservation_retry_failed");
     }
   }
 }
 
-function scheduleOrphanRelease(
+/**
+ * N-1: schedule orphan release via waitUntil when available; otherwise await
+ * so the Worker request cannot finish before the refund RPC completes.
+ */
+async function scheduleOrphanRelease(
   deps: SessionHandlerDeps,
   jti: string,
   reservationId: string,
-): void {
+): Promise<void> {
   const work = releaseReservedCallById(deps.store, jti, reservationId);
   if (deps.scheduleBackground) {
     try {
@@ -361,8 +362,7 @@ function scheduleOrphanRelease(
       // Fall through to awaited release when waitUntil wiring throws.
     }
   }
-  // No waitUntil available (unit harness): still attempt the refund.
-  void work;
+  await work;
 }
 
 /**
@@ -565,7 +565,7 @@ export async function handlePaidSessionRequest(
     } catch (err) {
       // N-1: ledger stall may have committed — waitUntil release by id.
       if (err instanceof SessionStoreUnavailableError) {
-        scheduleOrphanRelease(deps, verified.claims.jti, reservationId);
+        await scheduleOrphanRelease(deps, verified.claims.jti, reservationId);
       }
       throw err;
     }
@@ -800,7 +800,7 @@ export async function handlePaidSessionRequest(
   } catch (err) {
     // N-1: ledger stall may have committed — waitUntil release by id.
     if (err instanceof SessionStoreUnavailableError) {
-      scheduleOrphanRelease(deps, grant.jti, reservationId);
+      await scheduleOrphanRelease(deps, grant.jti, reservationId);
     }
     throw err;
   }
