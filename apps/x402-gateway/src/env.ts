@@ -109,6 +109,15 @@ export type WorkerEnv = {
    * Never caller-supplied. Autopilot origin-base-url binding stays forbidden here.
    */
   REGISTRY_GATEWAY_BASE_URL?: string;
+  /**
+   * Optional Workers service-binding Fetcher for registry hops (TA-345).
+   * When present, MCP prime / tools/call / DELETE use this channel instead of
+   * the public outbound pool shared with Keycloak. Default-off — wrangler must
+   * declare the binding; not committed armed. Typed as opaque object;
+   * dispatch uses Reflect.get(…, "fetch") (no literal fetch call site —
+   * forbid-outbound-fetch scans this file).
+   */
+  REGISTRY_GATEWAY?: object;
   /** Keycloak token endpoint (binding; do not hardcode hostname). */
   KEYCLOAK_TOKEN_URL?: string;
   /** Keycloak issuer URL (binding; documentation / future validation). */

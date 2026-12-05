@@ -89,6 +89,7 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 | `CF_ACCESS_CLIENT_ID`                    | Optional Access service-token Client ID for intake behind Cloudflare Access (`origin.api`). Pair with secret — both or neither               |
 | `CF_ACCESS_CLIENT_SECRET`                | Optional Access service-token Client Secret → `CF-Access-Client-Secret`. Required with Client ID for Access-gated intake                     |
 | `REGISTRY_GATEWAY_BASE_URL`              | Allowlisted registry gateway base (session forward). Not `ORIGIN_BASE_URL`.                                                                  |
+| `REGISTRY_GATEWAY` (service binding)     | Optional Fetcher for registry hops (TA-345). Default-off; not committed armed. Isolates MCP prime from Keycloak public fetch.                |
 | `KEYCLOAK_TOKEN_URL` / `KEYCLOAK_ISSUER` | Keycloak token/issuer URLs (bindings; do not hardcode host)                                                                                  |
 | `X402_IDP_PRIVATE_KEY_MCP`               | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-mcp` (required for live client-jwt)                                               |
 | `X402_IDP_PRIVATE_KEY_AGENT`             | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-agent`                                                                            |
@@ -226,11 +227,33 @@ rules apply on any paid `forwardWithKeycloak` hop (not only MCP `tools/call`
 forceRefresh). Agent registry hops use
 Worker-authored `A2A-Version: 0.3` (Autopilot protocol-lock A2A 0.3.0) —
 client `A2A-Version` / `a2a+json` Accept are stripped, not forwarded.
-Outbound `Connection` / `Keep-Alive` remain ignored by the Workers runtime;
-Gate 2 uses force-refresh mint as the same-host warm path (not re-proven
-live in this follow-up). `apps/edge-gateway` is **not** refreshed by this
-path — Phase 2 handoff still applies
+Outbound `Connection` / `Keep-Alive` remain ignored by the Workers runtime.
+**TA-345 (MCP prime transport isolation):** when
+`X402_PAID_MCP_SESSION_SETTLE_ENABLED` arms CDP session settle, the Worker
+**fail-closes** (paid path `404`) unless Keycloak token hostname ≠
+`REGISTRY_GATEWAY_BASE_URL` hostname **or** an optional `REGISTRY_GATEWAY`
+service-binding Fetcher is present. Registry hops (MCP prime / tools/call /
+DELETE) use the Fetcher when bound; Keycloak keeps the public token URL.
+There is **no** TypeError initialize retry (AppSec C1). Mint-smoke (settle
+flag off) is unchanged and may still share a hostname. Ops must set a
+distinct registry hostname and/or binding before re-arming settle — this
+doc does not authorize DNS/Tunnel/wrangler apply. `apps/edge-gateway` is
+**not** refreshed by this path — Phase 2 handoff still applies
 (`docs/handoff/x402-registry-phase2-edge-gateway.md`).
+
+**TA-345 wrangler sketch (default-off — Elvis yes required before apply):**
+
+```jsonc
+{
+  // Prefer a registry hostname distinct from KEYCLOAK_TOKEN_URL's host, and/or:
+  "services": [
+    {
+      "binding": "REGISTRY_GATEWAY",
+      "service": "/* Elvis-named Worker or external service target */",
+    },
+  ],
+}
+```
 
 **How to enable (Elvis yes only — this doc does not authorize deploy):**
 

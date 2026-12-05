@@ -65,6 +65,11 @@ import {
   resolveWorkerSessionStore,
 } from "./session-runtime";
 import { RegistryGatewayForwarder } from "./upstream/registryGateway";
+import {
+  hasRegistryGatewayFetcher,
+  registryTransportIsolated,
+  resolveRegistryFetchImpl,
+} from "./upstream/transport";
 
 /** Exported for wrangler when SESSION_LEDGER binding is enabled (default-off). */
 export { SessionLedgerDO };
@@ -192,10 +197,29 @@ async function handleFetch(
     }
 
     try {
+      // Durable store is fail-closed when configured but unreachable.
+      // Free MCP methods never touch the store, so they stay unaffected.
+      const { store } = resolveWorkerSessionStore(env);
+      const enableBtcInsights = paidMcpBtcInsightsEnabled(env);
+      const sessionSettle = paidMcpSessionSettleEnabled(env);
+      // TA-345: settle-armed path requires Keycloak≠registry hostnames or a
+      // REGISTRY_GATEWAY Fetcher binding. Mint-smoke (settle off) unchanged.
+      if (
+        sessionSettle &&
+        !registryTransportIsolated({
+          tokenUrl,
+          registryBaseUrl: baseUrl,
+          hasRegistryFetcher: hasRegistryGatewayFetcher(env),
+        })
+      ) {
+        return textResponse("Not Found", 404, requestId);
+      }
+      const registryFetch = resolveRegistryFetchImpl(env);
       const forwarder = new RegistryGatewayForwarder({
         baseUrl,
         paymentAud: paymentContextAud(env),
         signingKey: paymentSigningKey,
+        ...(registryFetch ? { fetchImpl: registryFetch } : {}),
         ...(ctx
           ? {
               scheduleBackground: (work: Promise<unknown>) => {
@@ -204,11 +228,6 @@ async function handleFetch(
             }
           : {}),
       });
-      // Durable store is fail-closed when configured but unreachable.
-      // Free MCP methods never touch the store, so they stay unaffected.
-      const { store } = resolveWorkerSessionStore(env);
-      const enableBtcInsights = paidMcpBtcInsightsEnabled(env);
-      const sessionSettle = paidMcpSessionSettleEnabled(env);
       const rows = withPaidRouteEnvOverrides(PAID_ROUTE_ROWS, {
         enableBtcInsights,
       });
