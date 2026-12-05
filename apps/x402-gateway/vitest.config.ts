@@ -3,7 +3,7 @@ import { defineConfig } from "vitest/config";
 import {
   handleTa345BindingHopsRequest,
   handleTa345RegistryGatewayRequest,
-} from "./test/ta345-binding-hops.ts";
+} from "./test/ta345-binding-hops.js";
 
 const dummyPayTo = "0x00000000000000000000000000000000000000aA";
 // Throwaway 64-byte Ed25519 key material (base64) for local JWT signing only.
