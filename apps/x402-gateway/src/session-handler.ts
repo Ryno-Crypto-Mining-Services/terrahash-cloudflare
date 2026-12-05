@@ -264,7 +264,12 @@ export function freeCallerWindowCountForTests(): number {
   return freeWindowsByCaller.size;
 }
 
-type IdpRemintSlot = { jti: string; atMs: number };
+type IdpRemintSlot = {
+  jti: string;
+  atMs: number;
+  /** Set only after attachIdpRemintGlobalSlot succeeds (B1). */
+  globalAttached: boolean;
+};
 
 function evictStaleIdpRemintWindows(cutoffMs: number): void {
   while (
@@ -305,9 +310,12 @@ function idpRemintWindowFor(jti: string): number[] {
 }
 
 /**
- * Synchronously reserve remint capacity for this jti before awaiting IdP
- * (Copilot #87: concurrent requests must not all pass a pre-check).
- * Slot stays on failure / forceRefresh-miss; release on clean success.
+ * Synchronously reserve **per-jti** remint capacity before buyer increment /
+ * IdP await (Copilot #87 concurrency). Does **not** take the isolate-wide
+ * global stamp — AppSec #87 B1: uncharged 402 waits must not starve other
+ * tenants via the shared 32/60s cap. Call `attachIdpRemintGlobalSlot` only
+ * after `store.increment` succeeds. Slot stays on IdP failure /
+ * forceRefresh-miss; release on clean success.
  */
 function tryReserveIdpRemintSlot(
   jti: string,
@@ -316,16 +324,30 @@ function tryReserveIdpRemintSlot(
 ): IdpRemintSlot | null {
   const start = nowMs - IDP_REMINT_WINDOW_MS;
   evictStaleIdpRemintWindows(start);
-  if (idpRemintGlobalStamps.length >= IDP_REMINT_GLOBAL_CAP) {
-    return null;
-  }
   const window = idpRemintWindowFor(jti);
   if (window.length >= limit) {
     return null;
   }
   window.push(nowMs);
-  idpRemintGlobalStamps.push(nowMs);
-  return { jti, atMs: nowMs };
+  return { jti, atMs: nowMs, globalAttached: false };
+}
+
+/**
+ * Attach isolate-wide remint capacity after a successful buyer increment.
+ * Returns false when the global window is full (caller refunds the unit).
+ */
+function attachIdpRemintGlobalSlot(
+  slot: IdpRemintSlot,
+  nowMs: number,
+): boolean {
+  const start = nowMs - IDP_REMINT_WINDOW_MS;
+  evictStaleIdpRemintWindows(start);
+  if (idpRemintGlobalStamps.length >= IDP_REMINT_GLOBAL_CAP) {
+    return false;
+  }
+  idpRemintGlobalStamps.push(slot.atMs);
+  slot.globalAttached = true;
+  return true;
 }
 
 /** Drop a reserved slot after a clean IdP success (no remint failure). */
@@ -340,9 +362,14 @@ function releaseIdpRemintSlot(slot: IdpRemintSlot): void {
       idpRemintFailWindowsByJti.delete(slot.jti);
     }
   }
-  const gIdx = idpRemintGlobalStamps.indexOf(slot.atMs);
-  if (gIdx >= 0) {
-    idpRemintGlobalStamps.splice(gIdx, 1);
+  // Only drop a global stamp we actually attached — never splice a peer's
+  // same-millisecond stamp after a failed attach (AppSec B1).
+  if (slot.globalAttached) {
+    const gIdx = idpRemintGlobalStamps.indexOf(slot.atMs);
+    if (gIdx >= 0) {
+      idpRemintGlobalStamps.splice(gIdx, 1);
+    }
+    slot.globalAttached = false;
   }
 }
 
@@ -809,10 +836,24 @@ export async function handlePaidSessionRequest(
       throw err;
     }
     if (!reserved.ok) {
+      // B1: release per-jti only — global was never attached on 402.
       releaseIdpRemintSlot(remintSlot);
       return challenge402(row, requestId);
     }
     const reservedAtMs = reserved.reservedAtMs;
+    if (!attachIdpRemintGlobalSlot(remintSlot, nowMs)) {
+      releaseIdpRemintSlot(remintSlot);
+      await releaseReservedCall(
+        deps.store,
+        verified.claims.jti,
+        reservedAtMs,
+        reservationId,
+      );
+      console.warn(
+        `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=true`,
+      );
+      return remintRateLimitedResponse(requestId, existingToken);
+    }
     let upstream: Response;
     try {
       upstream = await forwardWithKeycloak(
@@ -1078,11 +1119,28 @@ export async function handlePaidSessionRequest(
   }
   if (!reserved.ok) {
     if (openingRemintSlot) {
+      // B1: per-jti only; global never attached on uncharged 402.
       releaseIdpRemintSlot(openingRemintSlot);
     }
     return challenge402(row, requestId);
   }
   const reservedAtMs = reserved.reservedAtMs;
+  if (
+    openingRemintSlot &&
+    !attachIdpRemintGlobalSlot(openingRemintSlot, nowMs)
+  ) {
+    releaseIdpRemintSlot(openingRemintSlot);
+    await releaseReservedCall(
+      deps.store,
+      grant.jti,
+      reservedAtMs,
+      reservationId,
+    );
+    console.warn(
+      `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=true`,
+    );
+    return remintRateLimitedResponse(requestId, sessionJwt);
+  }
 
   // Pre-payment probe only proves IdP availability. After CDP settle +
   // entitlement intake idle, remint with forceRefresh immediately before

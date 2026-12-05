@@ -198,24 +198,32 @@ token (no extra Keycloak POST). Session reuse peeks the isolate cache only —
 never a second network mint on the fallback path — and fail-closes paid
 `502` + session JWT when the cache is empty. IdP mint failure is pre-send:
 the reserved buyer call/rate unit is **released** (AppSec #87 Lead 1). A
-separate remint limiter reserves capacity **synchronously** before buyer
-increment / IdP await on **every** paid session-reuse hop and on post-settle
-MCP remint: per-`jti` ceiling = `sessionRateLimit`, plus an isolate-wide
-ceiling (32 / 60s) so a high per-session rate cannot mint unboundedly across
-sessions. Failed forceRefresh counts even when cache/probe fallback still
-forwards (intentional backpressure; a following reuse may `429` briefly while
-cache remains usable). Clean IdP success releases the slot. Opening remint
-reserve runs **before** buyer increment so exhausted remint returns `429
-idp_remint_rate_limited` without charging a call unit. Probe fallback requires
-an unexpired probe token (same skew as cache peek); otherwise paid `502` +
-sessionJwt and the buyer unit is released. When buyer `increment` returns
-`402`, any remint slot taken for that attempt is released — a rate-limit burst
-may therefore shed as `402` rather than remint `429` (info). Registry/upstream
-`401` or `403` clears the isolate Keycloak cache so the next hop remints
-(Lead 2), including when MCP session prime normalizes a registry auth reject
-to Worker `502` (`onBearerRejected` before the status rewrite). These IdP
-release/remint rules apply on any paid `forwardWithKeycloak` hop (not only
-MCP `tools/call` forceRefresh). Agent registry hops use
+separate remint limiter reserves **per-`jti`** capacity synchronously before
+buyer increment / IdP await on **every** paid session-reuse hop and on
+post-settle MCP remint (`sessionRateLimit`). The isolate-wide ceiling
+(32 / 60s) attaches **only after** a successful buyer `increment` (AppSec #87
+B1 — uncharged `402` waits must not hold the shared global stamp and starve
+other tenants). When global attach fails after charge, the buyer unit is
+released and the client sees `429 idp_remint_rate_limited`. Failed
+forceRefresh counts even when cache/probe fallback still forwards
+(intentional backpressure; a following reuse may `429` briefly while cache
+remains usable). Clean IdP success releases the slot. Per-`jti` remint
+reserve still runs before buyer increment so an exhausted per-session remint
+window returns `429` without charging. Probe fallback requires an unexpired
+probe token (same skew as cache peek); otherwise paid `502` + sessionJwt and
+the buyer unit is released. When buyer `increment` returns `402`, the
+per-`jti` remint stamp is released (global was never attached) — a rate-limit
+burst may therefore shed as `402` rather than remint `429` (info). Lows/info
+notes: global stamps can remain full for up to 60s after a real remint
+outage; registry reject storms still remint until per-jti/global fire; `403`
+evicts the shared isolate bearer (other concurrent hops remint); a newly
+settled opener can see `429`+session when the global window is already full;
+expiry skew uses handler-start `nowMs`. Registry/upstream `401` or `403`
+clears the isolate Keycloak cache so the next hop remints (Lead 2), including
+when MCP session prime normalizes a registry auth reject to Worker `502`
+(`onBearerRejected` before the status rewrite). These IdP release/remint
+rules apply on any paid `forwardWithKeycloak` hop (not only MCP `tools/call`
+forceRefresh). Agent registry hops use
 Worker-authored `A2A-Version: 0.3` (Autopilot protocol-lock A2A 0.3.0) —
 client `A2A-Version` / `a2a+json` Accept are stripped, not forwarded.
 Outbound `Connection` / `Keep-Alive` remain ignored by the Workers runtime;

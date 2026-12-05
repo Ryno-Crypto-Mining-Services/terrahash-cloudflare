@@ -35,6 +35,7 @@ import {
   idpRemintGlobalCountForTests,
 } from "../src/session-handler";
 import { InMemorySessionStore } from "../src/session-store";
+import type { SessionStore } from "../src/session-store";
 import {
   sanitizeUpstreamResponseHeaders,
   stripCallerIdentityHeaders,
@@ -2103,6 +2104,147 @@ describe("session handler acceptance", () => {
     );
     expect(retry?.status).toBe(200);
     expect(tokenHits).toBeGreaterThan(hitsAfterOpen);
+  });
+
+  it("does not let exhausted-session 402 flood starve remint via global cap (AppSec B1)", async () => {
+    // B1: remint global slot taken before increment lets concurrent
+    // uncharged 402s hold the isolate cap while the ledger awaits.
+    const store = new InMemorySessionStore();
+    const delayed: SessionStore = {
+      getByJti: (jti) => store.getByJti(jti),
+      getByIdempotency: (k, p, kind, slug, price) =>
+        store.getByIdempotency(k, p, kind, slug, price),
+      put: (input) => store.put(input),
+      increment: async (jti, nowMs, reservationId) => {
+        await new Promise((r) => setTimeout(r, 15));
+        return store.increment(jti, nowMs, reservationId);
+      },
+      release: (jti, at, id) => store.release(jti, at, id),
+      clearReservation: (jti, id) => store.clearReservation(jti, id),
+      revoke: (jti) => store.revoke(jti),
+    };
+    const row = enabledRow({
+      sessionCallCap: 2,
+      sessionRateLimit: 100,
+    });
+    const openRes = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-b1-attacker",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-b1-attacker-open",
+      {
+        rows: [row],
+        store: delayed,
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp("kc-b1-a"),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(openRes?.status).toBe(200);
+    const attackerSession = openRes!.headers.get(SESSION_TOKEN_HEADER)!;
+
+    // Burn remaining call unit → session exhausted (cap=2: open + 1).
+    const burn = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          [SESSION_TOKEN_HEADER]: attackerSession,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-b1-attacker-burn",
+      {
+        rows: [row],
+        store: delayed,
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp("kc-b1-burn"),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(burn?.status).toBe(200);
+
+    const floodN = 48;
+    const flood = Array.from({ length: floodN }, (_, i) =>
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            [SESSION_TOKEN_HEADER]: attackerSession,
+          },
+          body: rpc("tools/call"),
+        }),
+        `rid-b1-flood-${i}`,
+        {
+          rows: [row],
+          store: delayed,
+          forwarder: mockForwarder(() => new Response("should-not")),
+          idpFor: () => mockIdp("kc-b1-flood"),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+        },
+      ),
+    );
+
+    // Launch victim openings while flood holds in-flight increments.
+    await new Promise((r) => setTimeout(r, 2));
+    const victimRow = enabledRow({
+      slug: "dummy-fixture",
+      sessionCallCap: 5,
+      sessionRateLimit: 10,
+    });
+    const victimPromises = Array.from({ length: 20 }, (_, i) => {
+      const hex = (i + 1).toString(16).padStart(64, "0");
+      return handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment": `eip155:84532:0xabc|tx:${hex}|idem-b1-victim-${i}`,
+          },
+          body: rpc("tools/call"),
+        }),
+        `rid-b1-victim-${i}`,
+        {
+          rows: [victimRow],
+          store: delayed,
+          forwarder: mockForwarder(() => new Response("ok")),
+          idpFor: () => mockIdp(`kc-b1-v-${i}`),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+        },
+      );
+    });
+
+    const [floodRes, victimRes] = await Promise.all([
+      Promise.all(flood),
+      Promise.all(victimPromises),
+    ]);
+    const flood402 = floodRes.filter((r) => r?.status === 402).length;
+    const flood429 = floodRes.filter((r) => r?.status === 429).length;
+    // Exhausted attacker: either uncharged 402 after increment, or remint 429
+    // once the isolate cap is full — never a paid upstream hop.
+    expect(flood402 + flood429).toBe(floodN);
+    expect(flood402).toBeGreaterThan(0);
+    const victim429 = victimRes.filter((r) => r?.status === 429).length;
+    const victim200 = victimRes.filter((r) => r?.status === 200).length;
+    // Pre-fix tip: global slots held during 15ms 402 waits starve victims
+    // (~16–18/20 → 429). After fix: no victim remint 429 from that flood.
+    expect(victim429).toBe(0);
+    expect(victim200).toBe(20);
   });
 
   it("enforces isolate-wide remint global cap (AppSec #87 residual 2)", async () => {
