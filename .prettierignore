@@ -1,3 +1,12 @@
 .agents/skills/**
 third-party/notices/**
 third-party/skills.upstream/**
+apps/rynocrypto-site/src/scrollcraft.css
+apps/rynocrypto-site/src/scrollcraft.js
+apps/rynocrypto-site/src/assets/**
+apps/rynocrypto-site/src/fonts/**
+apps/rynocrypto-site/src/_headers
+apps/rynocrypto-site/src/_redirects
+apps/rynocrypto-site/src/.assetsignore
+apps/rynocrypto-site/src/robots.txt
+apps/rynocrypto-site/src/sitemap.xml

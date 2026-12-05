@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Private beta · TerraHash Autopilot</title>
+    <meta
+      name="description"
+      content="Request private-beta access to TerraHash Autopilot operational control. Planning tools are available now."
+    />
+    <link rel="canonical" href="https://rynocrypto.com/beta" />
+    <link rel="stylesheet" href="/scrollcraft.css" />
+    <link rel="stylesheet" href="/site.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <nav class="folio" aria-label="Site">
+      <a class="folio__mark" href="/">Ryno Crypto</a>
+      <ol>
+        <li><a href="/">Autopilot</a></li>
+        <li><a href="/how-it-works">How it works</a></li>
+        <li><a href="/beta" aria-current="page">Private beta</a></li>
+        <li><a href="/source">Source</a></li>
+        <li><a href="/company">Company</a></li>
+        <li><a href="/contact">Contact</a></li>
+      </ol>
+      <a class="folio__cta" href="/beta">Request private-beta access</a>
+    </nav>
+    <main id="main" class="inner sc-section" data-sc-act="flow">
+      <p class="kicker">Private beta</p>
+      <h1 class="sc-display sc-display--lg">Request private-beta access</h1>
+      <ul class="availability" aria-label="Availability">
+        <li>
+          <span class="availability__tier">Available now</span> planning and
+          read-only tools
+        </li>
+        <li>
+          <span class="availability__tier">Private beta</span> operational
+          control
+        </li>
+      </ul>
+      <p class="sc-body">
+        Invitation or limited cohort. You set policies, limits, approvals, and
+        scope. Autopilot acts only inside them.
+      </p>
+      <figure>
+        <img
+          src="/assets/05-exterior.webp"
+          width="1920"
+          height="1080"
+          alt="Generated facility exterior artwork, not a photograph of a Ryno site"
+          loading="lazy"
+        />
+      </figure>
+      <form class="ask" data-beta-form action="/beta" method="get">
+        <label for="who">Who you are</label>
+        <input id="who" name="who" autocomplete="organization" required />
+        <label for="note">What you mine or host</label>
+        <textarea id="note" name="note" rows="4"></textarea>
+        <button type="submit">Request private-beta access</button>
+        <p class="ask-status" data-beta-status></p>
+      </form>
+    </main>
+    <script src="/scrollcraft.js"></script>
+    <script src="/refuse.js"></script>
+    <script>
+      ScrollCraft.mount(document.body);
+    </script>
+  </body>
+</html>

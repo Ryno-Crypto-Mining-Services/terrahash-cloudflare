@@ -1,0 +1,1 @@
+# www to apex is handled in src/worker.js (Workers _redirects rejects absolute URLs).

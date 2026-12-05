@@ -3,7 +3,8 @@
   "private": true,
   "workspaces": [
     "apps/edge-gateway",
-    "apps/x402-gateway"
+    "apps/x402-gateway",
+    "apps/rynocrypto-site"
   ],
   "scripts": {
     "dev": "npm run dev -w @terrahash/edge-gateway",
