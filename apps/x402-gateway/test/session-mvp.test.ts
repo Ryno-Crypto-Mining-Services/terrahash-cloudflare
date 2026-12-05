@@ -34,6 +34,7 @@ import { InMemorySessionStore } from "../src/session-store";
 import {
   sanitizeUpstreamResponseHeaders,
   stripCallerIdentityHeaders,
+  REGISTRY_UPSTREAM_ACCEPT,
   SIGNED_PAYMENT_HEADER,
   SESSION_TOKEN_HEADER,
   buildSignedPaymentHeader,
@@ -1221,18 +1222,29 @@ describe("session handler acceptance", () => {
     );
     expect(res?.status).toBe(502);
     expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    const body = (await res?.json()) as {
+      error?: string;
+      session_issued?: boolean;
+      upstream_status?: number;
+    };
+    expect(body.error).toBe("upstream_error");
+    expect(body.session_issued).toBe(true);
+    expect(body.upstream_status).toBeUndefined();
   });
 
   it("registry forwarder rejects open redirects and attaches Keycloak bearer", async () => {
     let upstreamUrl = "";
     let auth = "";
+    let accept = "";
     const forwarder = new RegistryGatewayForwarder({
       baseUrl: "http://127.0.0.1:9",
       paymentAud: "aud",
       signingKey: PAYMENT_KEY,
       fetchImpl: async (url, init) => {
         upstreamUrl = String(url);
-        auth = new Headers(init?.headers).get("authorization") ?? "";
+        const headers = new Headers(init?.headers);
+        auth = headers.get("authorization") ?? "";
+        accept = headers.get("accept") ?? "";
         return new Response("{}", { status: 200 });
       },
     });
@@ -1255,6 +1267,8 @@ describe("session handler acceptance", () => {
           authorization: "Bearer forged",
           "x-autopilot-x": "1",
           "content-type": "application/json",
+          // Client-only Accept (Gate 2 Hermes) must not reach FastMCP as-is.
+          Accept: "application/json",
         },
         body: "{}",
       }),
@@ -1262,5 +1276,6 @@ describe("session handler acceptance", () => {
     expect(res.status).toBe(200);
     expect(upstreamUrl.startsWith("http://127.0.0.1:9/")).toBe(true);
     expect(auth).toBe("Bearer kc");
+    expect(accept).toBe(REGISTRY_UPSTREAM_ACCEPT);
   });
 });

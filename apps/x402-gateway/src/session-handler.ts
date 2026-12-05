@@ -44,6 +44,8 @@ import {
   type SessionStore,
 } from "./session-store";
 import {
+  cancelUpstreamBody,
+  isStreamingUpstreamContentType,
   sanitizeUpstreamResponseHeaders,
   SESSION_TOKEN_HEADER,
   SIGNED_PAYMENT_HEADER,
@@ -245,6 +247,30 @@ function withHeaders(
   });
 }
 
+/**
+ * Pass JSON (and other non-streaming) upstream bodies through. Dual Accept on
+ * the registry hop can still yield SSE — fail closed instead of proxying it.
+ */
+function passUpstreamOrRejectStream(
+  upstream: Response,
+  requestId: string,
+  sessionToken?: string,
+): Response {
+  if (isStreamingUpstreamContentType(upstream.headers.get("content-type"))) {
+    cancelUpstreamBody(upstream);
+    const body: Record<string, unknown> = { error: "upstream_error" };
+    if (sessionToken) {
+      body.session_issued = true;
+    }
+    return withHeaders(
+      jsonResponse(body, 502, requestId),
+      requestId,
+      sessionToken,
+    );
+  }
+  return withHeaders(upstream, requestId, sessionToken);
+}
+
 export async function handlePaidSessionRequest(
   request: Request,
   requestId: string,
@@ -360,7 +386,7 @@ export async function handlePaidSessionRequest(
         requestId,
       );
     }
-    return withHeaders(upstream, requestId);
+    return passUpstreamOrRejectStream(upstream, requestId);
   }
 
   const existingToken = request.headers.get(SESSION_TOKEN_HEADER)?.trim() ?? "";
@@ -388,17 +414,22 @@ export async function handlePaidSessionRequest(
       sessionExp: verified.claims.exp,
     });
     if (upstream.status >= 400) {
+      // Normalize to 502 so registry/IdP 4xx codes are not echoed to clients
+      // (same contract as the paid open path after grant).
       return withHeaders(
         jsonResponse(
-          { error: "upstream_error" },
-          upstream.status >= 500 ? 502 : upstream.status,
+          {
+            error: "upstream_error",
+            session_issued: true,
+          },
+          502,
           requestId,
         ),
         requestId,
         existingToken,
       );
     }
-    return withHeaders(upstream, requestId, existingToken);
+    return passUpstreamOrRejectStream(upstream, requestId, existingToken);
   }
 
   // session_continuing (tasks/get|cancel, notifications/cancelled, …)
@@ -603,14 +634,23 @@ export async function handlePaidSessionRequest(
   );
   if (upstream.status >= 400) {
     // Buyer already paid and grant exists — still return the session token
-    // so the client can retry within the entitlement window.
+    // so the client can retry within the entitlement window. Body flag helps
+    // clients that only inspect JSON on non-2xx (Gate 2 Hermes connectors).
+    // Do not echo upstream_status (internal registry/IdP codes).
     return withHeaders(
-      jsonResponse({ error: "upstream_error" }, 502, requestId),
+      jsonResponse(
+        {
+          error: "upstream_error",
+          session_issued: true,
+        },
+        502,
+        requestId,
+      ),
       requestId,
       sessionJwt,
     );
   }
-  return withHeaders(upstream, requestId, sessionJwt);
+  return passUpstreamOrRejectStream(upstream, requestId, sessionJwt);
 }
 
 /** Test/mock payment gate: header X-Mock-Payment: payer|settleRef|idem */

@@ -10,6 +10,7 @@
 import {
   REQUEST_ID_HEADER,
   SIGNED_PAYMENT_HEADER,
+  applyRegistryUpstreamAccept,
   buildSignedPaymentHeader,
   stripCallerIdentityHeaders,
 } from "./headers";
@@ -102,6 +103,7 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
     }
 
     const headers = stripCallerIdentityHeaders(request.headers);
+    applyRegistryUpstreamAccept(headers);
     headers.set("Authorization", `Bearer ${ctx.idpAccessToken}`);
     headers.set(REQUEST_ID_HEADER, ctx.requestId);
     headers.delete("host");
