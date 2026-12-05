@@ -179,6 +179,15 @@ are keyed by Layer B `jti`. Revoke is supported. When
 fails, paid session paths **fail closed** (503). Free MCP methods never touch
 the store and stay unaffected.
 
+**Registry Accept rewrite:** the public Worker may reject client
+`Accept: text/event-stream` (`streaming_not_supported`), and Gate 2 clients
+often send `Accept: application/json` only. Before registry forward, the Worker
+sets `Accept: application/json, text/event-stream` so FastMCP Streamable HTTP
+(btc-insights) does not answer `406 Not Acceptable` after a successful CDP
+settle. Upstream non-2xx after grant still returns HTTP `502` with
+`X-TerraHash-Session-Token` and JSON `session_issued: true` (not
+`entitlement_ledger_unavailable`, which is `503` when intake fails).
+
 **How to enable (Elvis yes only — this doc does not authorize deploy):**
 
 1. Add to the target wrangler env (staging/production) — do **not** merge this

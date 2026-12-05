@@ -390,7 +390,11 @@ export async function handlePaidSessionRequest(
     if (upstream.status >= 400) {
       return withHeaders(
         jsonResponse(
-          { error: "upstream_error" },
+          {
+            error: "upstream_error",
+            session_issued: true,
+            upstream_status: upstream.status,
+          },
           upstream.status >= 500 ? 502 : upstream.status,
           requestId,
         ),
@@ -603,9 +607,18 @@ export async function handlePaidSessionRequest(
   );
   if (upstream.status >= 400) {
     // Buyer already paid and grant exists — still return the session token
-    // so the client can retry within the entitlement window.
+    // so the client can retry within the entitlement window. Body flag helps
+    // clients that only inspect JSON on non-2xx (Gate 2 Hermes connectors).
     return withHeaders(
-      jsonResponse({ error: "upstream_error" }, 502, requestId),
+      jsonResponse(
+        {
+          error: "upstream_error",
+          session_issued: true,
+          upstream_status: upstream.status,
+        },
+        502,
+        requestId,
+      ),
       requestId,
       sessionJwt,
     );

@@ -46,6 +46,15 @@ export const SIGNED_PAYMENT_HEADER = "X-TerraHash-Payment-Context";
 export const SESSION_TOKEN_HEADER = "X-TerraHash-Session-Token";
 export const REQUEST_ID_HEADER = "X-Request-ID";
 
+/**
+ * MCP Streamable HTTP (FastMCP / btc-insights) requires both JSON and SSE in
+ * Accept. Public x402 clients often send `application/json` only (Worker also
+ * rejects client-requested SSE). Rewrite on the registry hop so a paid
+ * tools/call is not fail-closed with upstream 406 after settle.
+ */
+export const REGISTRY_UPSTREAM_ACCEPT =
+  "application/json, text/event-stream";
+
 export function stripCallerIdentityHeaders(source: Headers): Headers {
   const headers = new Headers();
   source.forEach((value, name) => {
@@ -59,6 +68,11 @@ export function stripCallerIdentityHeaders(source: Headers): Headers {
     headers.append(name, value);
   });
   return headers;
+}
+
+/** Force registry Accept to the MCP Streamable HTTP dual media type. */
+export function applyRegistryUpstreamAccept(headers: Headers): void {
+  headers.set("Accept", REGISTRY_UPSTREAM_ACCEPT);
 }
 
 /**
