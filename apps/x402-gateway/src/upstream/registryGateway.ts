@@ -212,12 +212,20 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       init.duplex = "half";
     }
 
-    // Lead 2: once the post-prime (or sole) hop is dispatched, keep the unit.
+    // Lead 2 / N1: mark dispatched only after fetchImpl is successfully
+    // invoked. If the overall deadline was already aborted (prime burned the
+    // budget) or fetchImpl throws before returning a promise, do not charge.
+    // Once the hop promise exists, keep the unit on later rejection (timeout
+    // mid-flight, connection reset after send, etc.).
     let paidHopDispatched = false;
     let upstream: Response;
     try {
+      if (overallSignal.aborted) {
+        throw new DOMException("The operation was aborted.", "AbortError");
+      }
+      const pending = fetchImpl(target.toString(), init);
       paidHopDispatched = true;
-      upstream = await fetchImpl(target.toString(), init);
+      upstream = await pending;
     } catch {
       if (primedSessionId) {
         await this.runTeardown(

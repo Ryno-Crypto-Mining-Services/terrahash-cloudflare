@@ -71,9 +71,10 @@ export function applySessionIncrement(
 }
 
 /**
- * Undo one reserved call unit (AppSec PR #82 A/B + Lead 4): decrement
- * callCount and remove the matching reserve timestamp when provided; otherwise
- * drop the newest stamp (legacy / best-effort).
+ * Undo one reserved call unit (AppSec PR #82 A/B + Lead 4 / N4): decrement
+ * callCount and remove the matching reserve timestamp when provided.
+ * Unknown reservedAtMs is idempotent (no decrement / no newest-stamp fallback).
+ * Legacy callers that omit reservedAtMs still pop the newest stamp.
  */
 export function applySessionRelease(
   grant: SessionGrant | null | undefined,
@@ -88,14 +89,14 @@ export function applySessionRelease(
   let recent: number[];
   if (reservedAtMs !== undefined) {
     const idx = grant.recentCallAtMs.lastIndexOf(reservedAtMs);
-    if (idx >= 0) {
-      recent = [
-        ...grant.recentCallAtMs.slice(0, idx),
-        ...grant.recentCallAtMs.slice(idx + 1),
-      ];
-    } else {
-      recent = grant.recentCallAtMs.slice(0, -1);
+    if (idx < 0) {
+      // Idempotent: reservation already released or never recorded.
+      return { ok: false, reason: "empty" };
     }
+    recent = [
+      ...grant.recentCallAtMs.slice(0, idx),
+      ...grant.recentCallAtMs.slice(idx + 1),
+    ];
   } else {
     recent = grant.recentCallAtMs.slice(0, -1);
   }

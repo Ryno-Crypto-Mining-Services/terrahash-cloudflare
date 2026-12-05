@@ -56,6 +56,11 @@ import {
 } from "./upstream/headers";
 import { wasPaidHopDispatched, type UpstreamForwarder } from "./upstream/types";
 
+/** N2: release on throw only when the paid hop was never marked dispatched. */
+function shouldReleaseAfterForwardThrow(err: unknown): boolean {
+  return !wasPaidHopDispatched(err);
+}
+
 export type SessionPaymentProof = {
   /** CAIP-10 payer (e.g. eip155:84532:0x…). */
   payer: string;
@@ -483,9 +488,10 @@ export async function handlePaidSessionRequest(
         sessionExp: verified.claims.exp,
       });
     } catch (err) {
-      // Unexpected throw (e.g. scheduleBackground): hop may or may not have
-      // landed — prefer keep unit only when Response carried the marker.
-      await releaseReservedCall(deps.store, verified.claims.jti, nowMs);
+      // N2: release only when the paid hop was never marked dispatched.
+      if (shouldReleaseAfterForwardThrow(err)) {
+        await releaseReservedCall(deps.store, verified.claims.jti, nowMs);
+      }
       throw err;
     }
     return finishReservedPaidUpstream(
@@ -705,7 +711,9 @@ export async function handlePaidSessionRequest(
       request,
     );
   } catch (err) {
-    await releaseReservedCall(deps.store, grant.jti, nowMs);
+    if (shouldReleaseAfterForwardThrow(err)) {
+      await releaseReservedCall(deps.store, grant.jti, nowMs);
+    }
     throw err;
   }
   // Buyer already paid and grant exists — still return the session token on

@@ -54,8 +54,20 @@ export function markPaidHopDispatched(response: Response): Response {
   return response;
 }
 
-export function wasPaidHopDispatched(response: Response): boolean {
-  return (response as ResponseWithPaidHop)[PAID_HOP_DISPATCHED] === true;
+/** Mark a thrown error so the session handler keeps the reserved unit (N2). */
+export function markPaidHopDispatchedError(err: unknown): unknown {
+  if (err !== null && typeof err === "object") {
+    (err as ResponseWithPaidHop)[PAID_HOP_DISPATCHED] = true;
+  }
+  return err;
+}
+
+export function wasPaidHopDispatched(value: unknown): boolean {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    (value as ResponseWithPaidHop)[PAID_HOP_DISPATCHED] === true
+  );
 }
 
 export type UpstreamForwarder = {

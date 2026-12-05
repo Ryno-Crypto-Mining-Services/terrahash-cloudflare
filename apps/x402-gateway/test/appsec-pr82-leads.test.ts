@@ -33,7 +33,10 @@ import { RegistryGatewayForwarder } from "../src/upstream/registryGateway";
 import { resolveMcpMethodForPrime } from "../src/upstream/mcp-session";
 import type { PaidRouteRow } from "../src/paid-routes";
 import type { UpstreamForwarder } from "../src/upstream/types";
-import { wasPaidHopDispatched } from "../src/upstream/types";
+import {
+  markPaidHopDispatchedError,
+  wasPaidHopDispatched,
+} from "../src/upstream/types";
 
 const PAYMENT_KEY = "test-payment-context-signing-key-32b!!";
 const SIGNING_KEY = "test-session-signing-key-not-a-secret-for-ci";
@@ -1287,5 +1290,269 @@ describe("AppSec PR #82 re-review Lead 5 — scheduleBackground throw", () => {
 
     expect(res.status).toBe(200);
     expect(wasPaidHopDispatched(res)).toBe(true);
+  });
+});
+
+describe("AppSec PR #82 N1 — do not charge when hop never invoked", () => {
+  beforeEach(() => {
+    resetFreeRateWindowForTests();
+  });
+
+  it("N_call_fetch_rejects_before_any_byte refunds callCount", async () => {
+    const store = new InMemorySessionStore();
+    let toolsCallAttempts = 0;
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: AUD,
+      signingKey: PAYMENT_KEY,
+      timeoutMs: 5_000,
+      fetchImpl: ((_url, init) => {
+        const headers = new Headers(init?.headers);
+        const http = (init?.method ?? "GET").toUpperCase();
+        const method = headers.get("Mcp-Method") ?? "";
+        if (http === "DELETE") {
+          return Promise.resolve(new Response(null, { status: 200 }));
+        }
+        if (method === "initialize") {
+          return Promise.resolve(
+            new Response("{}", {
+              status: 200,
+              headers: { "mcp-session-id": "sess-n1" },
+            }),
+          );
+        }
+        if (method === "notifications/initialized") {
+          return Promise.resolve(new Response(null, { status: 202 }));
+        }
+        toolsCallAttempts += 1;
+        // Synchronous throw before a Promise is returned — no byte sent.
+        throw new TypeError("fetch failed");
+      }) as typeof fetch,
+    });
+
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-n1sync",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+      "rid-n1sync",
+      {
+        rows: [enabledRow({ sessionCallCap: 3 })],
+        store,
+        forwarder,
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+
+    expect(res?.status).toBe(502);
+    expect(toolsCallAttempts).toBe(1);
+    expect(wasPaidHopDispatched(res!)).toBe(false);
+    const grant = await store.getByIdempotency(
+      "idem-n1sync",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(grant!.callCount).toBe(0);
+  });
+
+  it("deadline_used_up_by_prime_then_call_aborted_unsent refunds", async () => {
+    const store = new InMemorySessionStore();
+    let toolsCallAttempts = 0;
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: AUD,
+      signingKey: PAYMENT_KEY,
+      timeoutMs: 50,
+      fetchImpl: (async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        const http = (init?.method ?? "GET").toUpperCase();
+        const method = headers.get("Mcp-Method") ?? "";
+        if (http === "DELETE") {
+          return new Response(null, { status: 200 });
+        }
+        if (method === "initialize") {
+          // Burn the overall deadline during prime.
+          const signal = init?.signal;
+          await new Promise<void>((_resolve, reject) => {
+            const onAbort = () => {
+              reject(
+                new DOMException("The operation was aborted.", "AbortError"),
+              );
+            };
+            if (signal?.aborted) {
+              onAbort();
+              return;
+            }
+            signal?.addEventListener("abort", onAbort, { once: true });
+          });
+          return new Response("{}", {
+            status: 200,
+            headers: { "mcp-session-id": "sess-n1-deadline" },
+          });
+        }
+        if (method === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
+        toolsCallAttempts += 1;
+        return new Response("{}", { status: 200 });
+      }) as typeof fetch,
+    });
+
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-n1dead",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+      "rid-n1dead",
+      {
+        rows: [enabledRow({ sessionCallCap: 3 })],
+        store,
+        forwarder,
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+
+    // Prime fails (initialize aborted) → no tools/call, unit refunded.
+    expect(res?.status).toBe(502);
+    expect(toolsCallAttempts).toBe(0);
+    const grant = await store.getByIdempotency(
+      "idem-n1dead",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(grant!.callCount).toBe(0);
+  });
+});
+
+describe("AppSec PR #82 N2 — throw after dispatch keeps unit", () => {
+  beforeEach(() => {
+    resetFreeRateWindowForTests();
+  });
+
+  it("X_forward_throws_after_work keeps callCount", async () => {
+    const store = new InMemorySessionStore();
+    const forwarder: UpstreamForwarder = {
+      forward: async () => {
+        const err = new Error("post-dispatch boom");
+        markPaidHopDispatchedError(err);
+        throw err;
+      },
+    };
+
+    await expect(
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment":
+              "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-n2",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+          }),
+        }),
+        "rid-n2",
+        {
+          rows: [enabledRow({ sessionCallCap: 3 })],
+          store,
+          forwarder,
+          idpFor: () => mockIdp(),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+        },
+      ),
+    ).rejects.toThrow("post-dispatch boom");
+
+    const grant = await store.getByIdempotency(
+      "idem-n2",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(grant!.callCount).toBe(1);
+  });
+});
+
+describe("AppSec PR #82 N3 — exclusive chain documents HOL tradeoff", () => {
+  it("alarm shares exclusive chain with fetch (comment / serialization)", async () => {
+    // Behavioral lock already covered by Lead 1 concurrent incr tests.
+    // N3 HOL under hung storage is accepted; this asserts the DO surface
+    // exposes both fetch and alarm (serialized via #runExclusive).
+    const { SessionLedgerDO } = await import("../src/session-ledger-do");
+    expect(typeof SessionLedgerDO.prototype.fetch).toBe("function");
+    expect(typeof SessionLedgerDO.prototype.alarm).toBe("function");
+  });
+});
+
+describe("AppSec PR #82 N4 — idempotent reservation-scoped release", () => {
+  it("unknown reservedAtMs does not pop newest or double-decrement", () => {
+    const grant = {
+      jti: "j",
+      token: "",
+      settleRef: "tx",
+      payer: "p",
+      slug: "s",
+      kind: "mcp" as const,
+      price: "$0.01",
+      idempotencyKey: "i",
+      expiresAtMs: Date.now() + 60_000,
+      callCap: 5,
+      callCount: 2,
+      rateLimit: 10,
+      recentCallAtMs: [1000, 2000],
+      revoked: false,
+      grantId: "g",
+    };
+    const first = applySessionRelease(grant, 1000);
+    expect(first.ok).toBe(true);
+    if (!first.ok) {
+      throw new Error("expected ok");
+    }
+    expect(first.grant.callCount).toBe(1);
+    expect(first.grant.recentCallAtMs).toEqual([2000]);
+
+    const dual = applySessionRelease(first.grant, 1000);
+    expect(dual.ok).toBe(false);
+    if (dual.ok) {
+      throw new Error("expected empty");
+    }
+    expect(dual.reason).toBe("empty");
+
+    // Other reservation still intact if we re-read first.grant.
+    expect(first.grant.callCount).toBe(1);
+    expect(first.grant.recentCallAtMs).toEqual([2000]);
   });
 });

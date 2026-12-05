@@ -90,9 +90,11 @@ export class SessionLedgerDO {
   readonly #kv: SessionLedgerKv;
   readonly #storage: SessionLedgerDurableStorage;
   /**
-   * Serialize fetch + alarm across awaits (AppSec Lead 1 / Copilot). Prefer
-   * `blockConcurrencyWhile` when this class subclasses cloudflare:workers
-   * DurableObject; until then an instance chain prevents RMW races.
+   * Serialize fetch + alarm across awaits (AppSec Lead 1 / N3). Head-of-line
+   * blocking under a hung storage op is accepted for correctness; prefer
+   * Cloudflare `blockConcurrencyWhile` / input gates when this class
+   * subclasses `DurableObject`. Until then the instance chain is defense
+   * in depth against unlocked RMW — not a fairness scheduler.
    */
   #exclusiveChain: Promise<unknown> = Promise.resolve();
 
