@@ -438,8 +438,7 @@ describe("AppSec PR #83 Lead 2 — timeout after increment commit", () => {
       idFromName: (name) => ({ toString: () => name }),
       get: () => ({
         fetch: async (input: RequestInfo | URL) => {
-          const request =
-            input instanceof Request ? input : new Request(input);
+          const request = input instanceof Request ? input : new Request(input);
           const body = (await request.json()) as SessionLedgerOp;
           const result = await executeSessionLedgerOp(kv, body);
           if (body.op === "increment") {
