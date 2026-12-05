@@ -8,7 +8,11 @@
  *
  * Handshake hops (initialize / notifications/initialized) must NOT carry
  * X-TerraHash-Payment-Context: that header's jti is single-use for registry
- * consumers (see createJtiReplayGuard). Payment context stays on tools/call.
+ * consumers (see createJtiReplayGuard). Payment context stays on tools/call
+ * only. Layer B meters entitlement via the session call-cap (increment after
+ * a successful tools/call forward), not by counting registry handshake hops.
+ * An in-tree mcp-gateway-registry jti verifier is out of scope for this Worker;
+ * the Worker-published durable-jti contract is the binding surface here.
  */
 
 import { parseJsonRpcBody } from "../mcp-method";
@@ -197,6 +201,14 @@ export async function primeRegistryMcpSession(
       jsonRpcInitializedBody(),
     );
   } catch {
+    // Session id was issued — tear down even when initialized throws/aborts.
+    await teardownRegistryMcpSession({
+      fetchImpl: deps.fetchImpl,
+      targetUrl: deps.targetUrl,
+      baseHeaders: deps.baseHeaders,
+      sessionId,
+      signal: deps.signal,
+    });
     return {
       ok: false,
       status: 502,
@@ -207,6 +219,13 @@ export async function primeRegistryMcpSession(
   cancelUpstreamBody(readyResponse);
   // notifications/initialized is often 202/204/200; treat only hard failures.
   if (readyResponse.status >= 400) {
+    await teardownRegistryMcpSession({
+      fetchImpl: deps.fetchImpl,
+      targetUrl: deps.targetUrl,
+      baseHeaders: deps.baseHeaders,
+      sessionId,
+      signal: deps.signal,
+    });
     return {
       ok: false,
       status: readyResponse.status,

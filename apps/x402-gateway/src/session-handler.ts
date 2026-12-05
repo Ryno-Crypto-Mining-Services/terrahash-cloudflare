@@ -4,6 +4,8 @@
  * Enforcement order per ADR. Layer B JWT never forwarded upstream.
  * Keycloak mint failure / upstream ≥400 / timeout → cancel settle (5xx).
  * JSON-RPC errors as HTTP 200 inside a paid session count against cap (no refund).
+ * Call-cap increments only after a non-streaming upstream 2xx (AppSec PR #82
+ * Lead 4) — prime/upstream failures do not burn a call unit.
  */
 
 import {
@@ -38,6 +40,7 @@ import {
   type PaidRouteRow,
 } from "./paid-routes";
 import { jsonResponse, textResponse } from "./response";
+import { applySessionIncrement } from "./session-ledger-ops";
 import {
   InMemorySessionStore,
   type SessionGrant,
@@ -271,6 +274,36 @@ function passUpstreamOrRejectStream(
   return withHeaders(upstream, requestId, sessionToken);
 }
 
+/**
+ * After a paid forward: reject streaming, else increment call-cap, then pass.
+ * Eligibility is checked before forward; count lands only on non-streaming 2xx.
+ */
+async function passPaidUpstreamAndCount(
+  store: SessionStore,
+  jti: string,
+  nowMs: number,
+  upstream: Response,
+  requestId: string,
+  sessionToken?: string,
+): Promise<Response> {
+  if (isStreamingUpstreamContentType(upstream.headers.get("content-type"))) {
+    cancelUpstreamBody(upstream);
+    const body: Record<string, unknown> = { error: "upstream_error" };
+    if (sessionToken) {
+      body.session_issued = true;
+    }
+    return withHeaders(
+      jsonResponse(body, 502, requestId),
+      requestId,
+      sessionToken,
+    );
+  }
+  // Best-effort count after success; a concurrent race that hits cap here
+  // still returns the upstream 2xx (buyer already received paid work).
+  await store.increment(jti, nowMs);
+  return withHeaders(upstream, requestId, sessionToken);
+}
+
 export async function handlePaidSessionRequest(
   request: Request,
   requestId: string,
@@ -404,8 +437,9 @@ export async function handlePaidSessionRequest(
     if (!grant || grant.revoked || grant.price !== row.price) {
       return challenge402(row, requestId);
     }
-    const bumped = await deps.store.increment(verified.claims.jti, nowMs);
-    if (!bumped.ok) {
+    // Cap/rate check before forward; increment only after non-streaming 2xx.
+    const eligible = applySessionIncrement(grant, nowMs);
+    if (!eligible.ok) {
       return challenge402(row, requestId);
     }
     const upstream = await forwardWithKeycloak({
@@ -429,7 +463,14 @@ export async function handlePaidSessionRequest(
         existingToken,
       );
     }
-    return passUpstreamOrRejectStream(upstream, requestId, existingToken);
+    return passPaidUpstreamAndCount(
+      deps.store,
+      verified.claims.jti,
+      nowMs,
+      upstream,
+      requestId,
+      existingToken,
+    );
   }
 
   // session_continuing (tasks/get|cancel, notifications/cancelled, …)
@@ -612,8 +653,10 @@ export async function handlePaidSessionRequest(
     }
   }
 
-  const bumped = await deps.store.increment(grant.jti, nowMs);
-  if (!bumped.ok) {
+  // Cap/rate check before forward; increment only after non-streaming 2xx
+  // so prime/upstream failures do not burn a call unit (AppSec PR #82 Lead 4).
+  const eligible = applySessionIncrement(grant, nowMs);
+  if (!eligible.ok) {
     return challenge402(row, requestId);
   }
 
@@ -650,7 +693,14 @@ export async function handlePaidSessionRequest(
       sessionJwt,
     );
   }
-  return passUpstreamOrRejectStream(upstream, requestId, sessionJwt);
+  return passPaidUpstreamAndCount(
+    deps.store,
+    grant.jti,
+    nowMs,
+    upstream,
+    requestId,
+    sessionJwt,
+  );
 }
 
 /** Test/mock payment gate: header X-Mock-Payment: payer|settleRef|idem */
