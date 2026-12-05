@@ -77,6 +77,27 @@ export function wasPaidHopDispatched(value: unknown): boolean {
   );
 }
 
+/**
+ * Worker-authored upstream failure bodies (prime / registry unavailable).
+ * Session handler may keep these JSON bodies when attaching session_issued
+ * instead of replacing with a generic upstream_error (still never echoes
+ * registry status codes or upstream payloads).
+ */
+const workerAuthoredUpstreamError = new WeakSet<object>();
+
+export function markWorkerAuthoredUpstreamError(response: Response): Response {
+  workerAuthoredUpstreamError.add(response);
+  return response;
+}
+
+export function isWorkerAuthoredUpstreamError(value: unknown): boolean {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    workerAuthoredUpstreamError.has(value as object)
+  );
+}
+
 export type UpstreamForwarder = {
   forward(ctx: UpstreamForwardContext, request: Request): Promise<Response>;
 };

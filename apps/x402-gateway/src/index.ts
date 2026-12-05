@@ -20,6 +20,11 @@ import {
   createCdpSessionPaymentGate,
   paidSessionResourcePath,
 } from "./cdp-session-gate";
+import {
+  attachWorkerDeployHeaders,
+  logWorkerDeployEvent,
+  workerVersionId,
+} from "./deploy-meta";
 import { SessionStoreUnavailableError } from "./durable-session-store";
 import {
   createSessionGrantEntitlementReporter,
@@ -122,142 +127,167 @@ export default {
     ctx?: WorkerExecutionContext,
   ): Promise<Response> {
     const requestId = crypto.randomUUID();
-    const url = new URL(request.url);
-
-    if (url.pathname === "/healthz") {
-      if (request.method !== "GET") {
-        return textResponse("", 405, requestId, { Allow: "GET" });
-      }
-      return jsonResponse(healthPayload(env), 200, requestId);
+    const response = await handleFetch(request, env, requestId, ctx);
+    if (response.status >= 500) {
+      logWorkerDeployEvent("response_5xx", {
+        requestId,
+        versionId: workerVersionId(env),
+        status: response.status,
+      });
     }
-
-    if (settleMode(env) === "cdp") {
-      const cdpResponse = await handleCdpRequest(request, env, requestId);
-      if (cdpResponse) {
-        return cdpResponse;
-      }
-    }
-
-    // Per-session MCP/agent sale (ADR). Stub settle → 404 on open; enabled
-    // rows still 404 until CDP + Keycloak + session signing are armed in tests
-    // or a future founder-approved arm path.
-    if (matchPaidSessionPath(url.pathname)) {
-      const baseUrl = registryGatewayBaseUrl(env);
-      const tokenUrl = keycloakTokenUrl(env);
-      const signingKey = sessionSigningKey(env);
-      const paymentSigningKey = paymentContextSigningKey(env);
-
-      // Without allowlisted upstream + Keycloak token URL + session key +
-      // payment-context signing key, keep fail-closed 404 (matches stub
-      // default; no 402 leak / no unsigned-test forward for disabled ops).
-      if (
-        !baseUrl ||
-        !tokenUrl ||
-        !signingKey ||
-        !paymentSigningKey ||
-        settleMode(env) === "stub"
-      ) {
-        return textResponse("Not Found", 404, requestId);
-      }
-
-      try {
-        const forwarder = new RegistryGatewayForwarder({
-          baseUrl,
-          paymentAud: paymentContextAud(env),
-          signingKey: paymentSigningKey,
-          ...(ctx
-            ? {
-                scheduleBackground: (work: Promise<unknown>) => {
-                  ctx.waitUntil(work);
-                },
-              }
-            : {}),
-        });
-        // Durable store is fail-closed when configured but unreachable.
-        // Free MCP methods never touch the store, so they stay unaffected.
-        const { store } = resolveWorkerSessionStore(env);
-        const enableBtcInsights = paidMcpBtcInsightsEnabled(env);
-        const sessionSettle = paidMcpSessionSettleEnabled(env);
-        const rows = withPaidRouteEnvOverrides(PAID_ROUTE_ROWS, {
-          enableBtcInsights,
-        });
-        // Gate 2: founder-armed CDP session settle when overlay + settle flag
-        // + Path B secrets resolve (Sepolia only). Else challenge-only for
-        // mint smoke, or stub when overlay is off.
-        let paymentGate = createStubPaymentGate();
-        let onGrantCreated:
-          | Parameters<typeof handlePaidSessionRequest>[2]["onGrantCreated"]
-          | undefined;
-        if (sessionSettle) {
-          const resolved = resolveCdpConfig(env);
-          if (!resolved.ok) {
-            return textResponse("Not Found", 404, requestId);
-          }
-          paymentGate = createCdpSessionPaymentGate({
-            config: resolved.config,
-          });
-          const entitlement = resolveEntitlementClientFromEnv(env, fetch);
-          onGrantCreated = createSessionGrantEntitlementReporter({
-            client: entitlement.client,
-            // Flag on + incomplete intake → fail closed (not soft-skip).
-            reportExpected: entitlement.kind !== "disabled",
-            network: resolved.config.network,
-            payTo: resolved.config.payToAddress,
-            resourceUrlFor: ({ kind, slug }) => {
-              const path = paidSessionResourcePath({ kind, slug });
-              try {
-                const parsed = new URL(request.url);
-                parsed.pathname = path;
-                parsed.search = "";
-                parsed.hash = "";
-                return parsed.toString();
-              } catch {
-                return `https://terrahash-x402.local${path}`;
-              }
-            },
-          });
-        } else if (enableBtcInsights) {
-          paymentGate = createChallengeOnlyPaymentGate();
-        }
-        const response = await handlePaidSessionRequest(request, requestId, {
-          rows,
-          store,
-          forwarder,
-          idpFor: (kind, scope) => keycloakClientFor(env, kind, scope),
-          paymentGate,
-          sessionSigningKey: signingKey,
-          // Overlay enablement must not open unpaid initialize/tools/list
-          // registry proxy (AppSec medium on TA-303).
-          allowFreeForward: !enableBtcInsights,
-          ...(onGrantCreated ? { onGrantCreated } : {}),
-          ...(ctx
-            ? {
-                scheduleBackground: (work: Promise<unknown>) => {
-                  ctx.waitUntil(work);
-                },
-              }
-            : {}),
-        });
-        if (response) {
-          return response;
-        }
-      } catch (err) {
-        if (err instanceof SessionStoreUnavailableError) {
-          return jsonResponse(
-            {
-              error: "session_ledger_unavailable",
-              message: "Fail closed: durable session ledger unreachable.",
-            },
-            503,
-            requestId,
-          );
-        }
-        return jsonResponse({ error: "service_unavailable" }, 503, requestId);
-      }
-    }
-
-    // Payment and invoke paths stay closed in stub mode. Autopilot
-    // edge-gateway owns /v1/invocations. MG Path A prices at the zone later.
-    return textResponse("Not Found", 404, requestId);
+    return attachWorkerDeployHeaders(response, env);
   },
 };
+
+async function handleFetch(
+  request: Request,
+  env: WorkerEnv,
+  requestId: string,
+  ctx?: WorkerExecutionContext,
+): Promise<Response> {
+  const url = new URL(request.url);
+
+  if (url.pathname === "/healthz") {
+    if (request.method !== "GET") {
+      return textResponse("", 405, requestId, { Allow: "GET" });
+    }
+    const versionId = workerVersionId(env);
+    return jsonResponse(
+      {
+        ...healthPayload(env),
+        ...(versionId ? { worker_version: versionId } : {}),
+      },
+      200,
+      requestId,
+    );
+  }
+
+  if (settleMode(env) === "cdp") {
+    const cdpResponse = await handleCdpRequest(request, env, requestId);
+    if (cdpResponse) {
+      return cdpResponse;
+    }
+  }
+
+  // Per-session MCP/agent sale (ADR). Stub settle → 404 on open; enabled
+  // rows still 404 until CDP + Keycloak + session signing are armed in tests
+  // or a future founder-approved arm path.
+  if (matchPaidSessionPath(url.pathname)) {
+    const baseUrl = registryGatewayBaseUrl(env);
+    const tokenUrl = keycloakTokenUrl(env);
+    const signingKey = sessionSigningKey(env);
+    const paymentSigningKey = paymentContextSigningKey(env);
+
+    // Without allowlisted upstream + Keycloak token URL + session key +
+    // payment-context signing key, keep fail-closed 404 (matches stub
+    // default; no 402 leak / no unsigned-test forward for disabled ops).
+    if (
+      !baseUrl ||
+      !tokenUrl ||
+      !signingKey ||
+      !paymentSigningKey ||
+      settleMode(env) === "stub"
+    ) {
+      return textResponse("Not Found", 404, requestId);
+    }
+
+    try {
+      const forwarder = new RegistryGatewayForwarder({
+        baseUrl,
+        paymentAud: paymentContextAud(env),
+        signingKey: paymentSigningKey,
+        ...(ctx
+          ? {
+              scheduleBackground: (work: Promise<unknown>) => {
+                ctx.waitUntil(work);
+              },
+            }
+          : {}),
+      });
+      // Durable store is fail-closed when configured but unreachable.
+      // Free MCP methods never touch the store, so they stay unaffected.
+      const { store } = resolveWorkerSessionStore(env);
+      const enableBtcInsights = paidMcpBtcInsightsEnabled(env);
+      const sessionSettle = paidMcpSessionSettleEnabled(env);
+      const rows = withPaidRouteEnvOverrides(PAID_ROUTE_ROWS, {
+        enableBtcInsights,
+      });
+      // Gate 2: founder-armed CDP session settle when overlay + settle flag
+      // + Path B secrets resolve (Sepolia only). Else challenge-only for
+      // mint smoke, or stub when overlay is off.
+      let paymentGate = createStubPaymentGate();
+      let onGrantCreated:
+        | Parameters<typeof handlePaidSessionRequest>[2]["onGrantCreated"]
+        | undefined;
+      if (sessionSettle) {
+        const resolved = resolveCdpConfig(env);
+        if (!resolved.ok) {
+          return textResponse("Not Found", 404, requestId);
+        }
+        paymentGate = createCdpSessionPaymentGate({
+          config: resolved.config,
+        });
+        const entitlement = resolveEntitlementClientFromEnv(env, fetch);
+        onGrantCreated = createSessionGrantEntitlementReporter({
+          client: entitlement.client,
+          // Flag on + incomplete intake → fail closed (not soft-skip).
+          reportExpected: entitlement.kind !== "disabled",
+          network: resolved.config.network,
+          payTo: resolved.config.payToAddress,
+          resourceUrlFor: ({ kind, slug }) => {
+            const path = paidSessionResourcePath({ kind, slug });
+            try {
+              const parsed = new URL(request.url);
+              parsed.pathname = path;
+              parsed.search = "";
+              parsed.hash = "";
+              return parsed.toString();
+            } catch {
+              return `https://terrahash-x402.local${path}`;
+            }
+          },
+        });
+      } else if (enableBtcInsights) {
+        paymentGate = createChallengeOnlyPaymentGate();
+      }
+      const response = await handlePaidSessionRequest(request, requestId, {
+        rows,
+        store,
+        forwarder,
+        idpFor: (kind, scope) => keycloakClientFor(env, kind, scope),
+        paymentGate,
+        sessionSigningKey: signingKey,
+        // Overlay enablement must not open unpaid initialize/tools/list
+        // registry proxy (AppSec medium on TA-303).
+        allowFreeForward: !enableBtcInsights,
+        ...(onGrantCreated ? { onGrantCreated } : {}),
+        ...(ctx
+          ? {
+              scheduleBackground: (work: Promise<unknown>) => {
+                ctx.waitUntil(work);
+              },
+            }
+          : {}),
+      });
+      if (response) {
+        return response;
+      }
+    } catch (err) {
+      if (err instanceof SessionStoreUnavailableError) {
+        return jsonResponse(
+          {
+            error: "session_ledger_unavailable",
+            message: "Fail closed: durable session ledger unreachable.",
+          },
+          503,
+          requestId,
+        );
+      }
+      return jsonResponse({ error: "service_unavailable" }, 503, requestId);
+    }
+  }
+
+  // Payment and invoke paths stay closed in stub mode. Autopilot
+  // edge-gateway owns /v1/invocations. MG Path A prices at the zone later.
+  return textResponse("Not Found", 404, requestId);
+}

@@ -25,11 +25,17 @@
       "persist": true
     }
   },
+  "version_metadata": {
+    "binding": "CF_VERSION_METADATA"
+  },
   "env": {
     "staging": {
       "name": "terrahash-x402-gateway-staging",
       "account_id": "e6537b26b3f9444de8e670aa4442fd6e",
       "workers_dev": true,
+      "version_metadata": {
+        "binding": "CF_VERSION_METADATA"
+      },
       "vars": {
         "MONETIZATION_GATEWAY_MODE": "stub",
         "SERVICE_NAME": "x402-gateway",
@@ -49,6 +55,9 @@
       "name": "terrahash-x402-gateway-production",
       "account_id": "e6537b26b3f9444de8e670aa4442fd6e",
       "workers_dev": true,
+      "version_metadata": {
+        "binding": "CF_VERSION_METADATA"
+      },
       "vars": {
         "MONETIZATION_GATEWAY_MODE": "stub",
         "SERVICE_NAME": "x402-gateway",

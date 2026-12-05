@@ -5,6 +5,8 @@
  * when X402_SETTLE_MODE=cdp and Elvis has set Worker secrets.
  */
 
+import type { WorkerVersionMetadata } from "./deploy-meta";
+
 export type Caip2Network = `${string}:${string}`;
 export type SettleMode = "stub" | "cdp";
 
@@ -45,6 +47,11 @@ export const PAID_PRODUCT_PATH = "/v1/paid/insights/network-overview";
 export const PAID_PRODUCT_ROUTE = `GET ${PAID_PRODUCT_PATH}` as const;
 
 export type WorkerEnv = {
+  /**
+   * Cloudflare `version_metadata` binding — live script version UUID for
+   * deploy verification in responses/logs (Gate 2 DevOps triage).
+   */
+  CF_VERSION_METADATA?: WorkerVersionMetadata;
   MONETIZATION_GATEWAY_MODE?: string;
   SERVICE_NAME?: string;
   X402_SETTLE_MODE?: string;

@@ -25,6 +25,7 @@ import {
 import {
   markPaidHopDispatched,
   markPaidHopDispatchedError,
+  markWorkerAuthoredUpstreamError,
   type UpstreamForwardContext,
   type UpstreamForwarder,
 } from "./types";
@@ -246,18 +247,21 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
             }),
           );
         }
-        const unavailable = new Response(
-          JSON.stringify({
-            error: "upstream_unavailable",
-            message: "Registry gateway request failed.",
-          }),
-          {
-            status: 502,
-            headers: {
-              "content-type": "application/json",
-              [REQUEST_ID_HEADER]: ctx.requestId,
+        const unavailable = markWorkerAuthoredUpstreamError(
+          new Response(
+            JSON.stringify({
+              error: "upstream_unavailable",
+              upstream_stage: "registry_fetch",
+              reason: "Registry gateway request failed.",
+            }),
+            {
+              status: 502,
+              headers: {
+                "content-type": "application/json",
+                [REQUEST_ID_HEADER]: ctx.requestId,
+              },
             },
-          },
+          ),
         );
         return paidHopDispatched
           ? markPaidHopDispatched(unavailable)

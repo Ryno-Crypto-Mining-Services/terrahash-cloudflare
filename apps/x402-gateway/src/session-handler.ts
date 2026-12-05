@@ -55,7 +55,11 @@ import {
   SESSION_TOKEN_HEADER,
   SIGNED_PAYMENT_HEADER,
 } from "./upstream/headers";
-import { wasPaidHopDispatched, type UpstreamForwarder } from "./upstream/types";
+import {
+  isWorkerAuthoredUpstreamError,
+  wasPaidHopDispatched,
+  type UpstreamForwarder,
+} from "./upstream/types";
 
 /** N2: release on throw only when the paid hop was never marked dispatched. */
 function shouldReleaseAfterForwardThrow(err: unknown): boolean {
@@ -371,6 +375,34 @@ async function scheduleOrphanRelease(
  * keeps the reservation (including JSON-RPC tool errors as HTTP 200).
  * N-3: clear open reconcile id whenever the unit is kept.
  */
+/**
+ * Keep Worker-authored JSON error bodies (prime / registry unavailable) so
+ * clients see upstream_stage + reason, while still attaching session_issued.
+ * Never pass through registry/upstream payloads (CISO: no status echo).
+ */
+async function withSessionOnWorkerAuthoredError(
+  upstream: Response,
+  requestId: string,
+  sessionToken: string,
+): Promise<Response> {
+  let body: Record<string, unknown> = { error: "upstream_error" };
+  try {
+    const parsed: unknown = await upstream.clone().json();
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      body = { ...(parsed as Record<string, unknown>) };
+    }
+  } catch {
+    // Keep default upstream_error when body is non-JSON.
+  }
+  cancelUpstreamBody(upstream);
+  body.session_issued = true;
+  return withHeaders(
+    jsonResponse(body, 502, requestId),
+    requestId,
+    sessionToken,
+  );
+}
+
 async function finishReservedPaidUpstream(
   store: SessionStore,
   jti: string,
@@ -387,6 +419,13 @@ async function finishReservedPaidUpstream(
       await releaseReservedCall(store, jti, reservedAtMs, reservationId);
     } else {
       await clearKeptReservation(store, jti, reservationId);
+    }
+    if (sessionToken && isWorkerAuthoredUpstreamError(upstream)) {
+      return withSessionOnWorkerAuthoredError(
+        upstream,
+        requestId,
+        sessionToken,
+      );
     }
     return upstreamError;
   }
@@ -837,7 +876,11 @@ export async function handlePaidSessionRequest(
     } else {
       await clearKeptReservation(deps.store, grant.jti, reservationId);
     }
-    throw err;
+    // Grant already persisted — never drop the session token on a throw.
+    console.warn(
+      `[x402-session] event=forward_throw request_id=${requestId} session_issued=true`,
+    );
+    return paidUpstreamErrorResponse(requestId, sessionJwt);
   }
   // Buyer already paid and grant exists — still return the session token on
   // upstream_error so the client can retry within the entitlement window.

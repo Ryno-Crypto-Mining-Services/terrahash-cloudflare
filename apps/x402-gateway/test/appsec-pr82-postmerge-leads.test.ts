@@ -139,41 +139,35 @@ describe("AppSec PR #82 post-merge L1 — N2 mark without hand-mark", () => {
       throw new Error("post-dispatch boom");
     };
 
-    await expect(
-      handlePaidSessionRequest(
-        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "Mcp-Method": "tools/call",
-            "X-Mock-Payment":
-              "eip155:84532:0xabc|tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-l1",
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-          }),
-        }),
-        "rid-l1",
-        {
-          rows: [enabledRow({ sessionCallCap: 3 })],
-          store,
-          forwarder,
-          idpFor: () => mockIdp(),
-          paymentGate: createHeaderMockPaymentGate(),
-          sessionSigningKey: SIGNING_KEY,
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-l1",
         },
-      ),
-    ).rejects.toSatisfy(
-      (err: unknown) =>
-        wasPaidHopDispatched(err) &&
-        err instanceof Error &&
-        err.message === "paid_hop_dispatched" &&
-        (err as Error & { cause?: unknown }).cause instanceof Error &&
-        ((err as Error & { cause?: Error }).cause as Error).message ===
-          "post-dispatch boom",
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+      "rid-l1",
+      {
+        rows: [enabledRow({ sessionCallCap: 3 })],
+        store,
+        forwarder,
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
     );
+
+    // Post-dispatch throw is marked → keep unit; handler returns session 502.
+    expect(res!.status).toBe(502);
+    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeTruthy();
 
     const grant = await store.getByIdempotency(
       "idem-l1",
@@ -815,9 +809,10 @@ describe("AppSec PR #83 N-2 — silent refund failures get one retry", () => {
         paymentGate: createHeaderMockPaymentGate(),
         sessionSigningKey: SIGNING_KEY,
       },
-    ).catch((err: unknown) => err);
+    );
 
-    expect(res).toBeInstanceOf(DOMException);
+    expect(res!.status).toBe(502);
+    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeTruthy();
     expect(releaseAttempts).toBe(2);
     const grant = await store.getByIdempotency(
       "idem-n2",
@@ -1212,38 +1207,34 @@ describe("AppSec R1/R2 — dispatched marker hardening (always wrap + WeakSet)",
       throw proxy;
     };
 
-    await expect(
-      handlePaidSessionRequest(
-        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "Mcp-Method": "tools/call",
-            "X-Mock-Payment":
-              "eip155:84532:0xabc|tx:2222222222222222222222222222222222222222222222222222222222222222|idem-proxy",
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-          }),
-        }),
-        "rid-proxy",
-        {
-          rows: [enabledRow({ sessionCallCap: 3 })],
-          store,
-          forwarder,
-          idpFor: () => mockIdp(),
-          paymentGate: createHeaderMockPaymentGate(),
-          sessionSigningKey: SIGNING_KEY,
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:2222222222222222222222222222222222222222222222222222222222222222|idem-proxy",
         },
-      ),
-    ).rejects.toSatisfy(
-      (err: unknown) =>
-        wasPaidHopDispatched(err) &&
-        err instanceof Error &&
-        (err as Error & { cause?: unknown }).cause === proxy,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+      "rid-proxy",
+      {
+        rows: [enabledRow({ sessionCallCap: 3 })],
+        store,
+        forwarder,
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
     );
+
+    expect(res!.status).toBe(502);
+    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeTruthy();
 
     // After mark, further Proxy reads would lie — charge must still stick.
     allowMarkerRead = false;
@@ -1281,38 +1272,34 @@ describe("AppSec R1/R2 — dispatched marker hardening (always wrap + WeakSet)",
       throw "teardown-primitive";
     };
 
-    await expect(
-      handlePaidSessionRequest(
-        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "Mcp-Method": "tools/call",
-            "X-Mock-Payment":
-              "eip155:84532:0xabc|tx:1111111111111111111111111111111111111111111111111111111111111111|idem-prim",
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-          }),
-        }),
-        "rid-prim",
-        {
-          rows: [enabledRow({ sessionCallCap: 3 })],
-          store,
-          forwarder,
-          idpFor: () => mockIdp(),
-          paymentGate: createHeaderMockPaymentGate(),
-          sessionSigningKey: SIGNING_KEY,
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:1111111111111111111111111111111111111111111111111111111111111111|idem-prim",
         },
-      ),
-    ).rejects.toSatisfy(
-      (err: unknown) =>
-        wasPaidHopDispatched(err) &&
-        err instanceof Error &&
-        (err as Error & { cause?: unknown }).cause === "teardown-primitive",
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+      "rid-prim",
+      {
+        rows: [enabledRow({ sessionCallCap: 3 })],
+        store,
+        forwarder,
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
     );
+
+    expect(res!.status).toBe(502);
+    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeTruthy();
 
     const grant = await store.getByIdempotency(
       "idem-prim",
