@@ -1,5 +1,9 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+import {
+  handleTa345BindingHopsRequest,
+  handleTa345RegistryGatewayRequest,
+} from "./test/ta345-binding-hops.ts";
 
 const dummyPayTo = "0x00000000000000000000000000000000000000aA";
 // Throwaway 64-byte Ed25519 key material (base64) for local JWT signing only.
@@ -314,33 +318,10 @@ export default defineConfig({
                 X402_ENTITLEMENT_SHARED_SECRET: "test-hmac-secret-not-live",
               },
               // Same-account Worker Fetcher stand-in (not an external hostname).
+              // TA345_BINDING_HOPS exposes Node-side hop log after waitUntil.
               serviceBindings: {
-                REGISTRY_GATEWAY: async (request: Request) => {
-                  const mcpMethod = request.headers.get("Mcp-Method") ?? "";
-                  if (request.method.toUpperCase() === "DELETE") {
-                    return new Response(null, { status: 200 });
-                  }
-                  if (mcpMethod === "initialize") {
-                    return Response.json(
-                      {
-                        jsonrpc: "2.0",
-                        id: "x402-mcp-init",
-                        result: { ok: true },
-                      },
-                      {
-                        status: 200,
-                        headers: { "mcp-session-id": "test-mcp-session" },
-                      },
-                    );
-                  }
-                  if (mcpMethod === "notifications/initialized") {
-                    return new Response(null, { status: 202 });
-                  }
-                  return Response.json(
-                    { jsonrpc: "2.0", id: 1, result: { ok: true } },
-                    { status: 200 },
-                  );
-                },
+                REGISTRY_GATEWAY: handleTa345RegistryGatewayRequest,
+                TA345_BINDING_HOPS: handleTa345BindingHopsRequest,
               },
             },
           }),

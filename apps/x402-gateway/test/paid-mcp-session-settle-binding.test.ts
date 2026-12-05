@@ -1,16 +1,22 @@
 /**
  * TA-345: settle armed + same Keycloak/registry hostname + REGISTRY_GATEWAY
  * Fetcher → paid path succeeds via binding; Keycloak stays on public fetch.
+ * Asserts binding receives initialize → initialized → tools/call → DELETE
+ * (DELETE via waitUntil; drained with waitOnExecutionContext).
  */
 
-import { SELF } from "cloudflare:test";
+import {
+  createExecutionContext,
+  env,
+  waitOnExecutionContext,
+} from "cloudflare:test";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   decodePaymentRequiredHeader,
   encodePaymentSignatureHeader,
 } from "@x402/core/http";
 import { resetSessionCdpServerCacheForTests } from "../src/cdp-session-gate";
-import { resetKeycloakClientCacheForTests } from "../src/index";
+import worker, { resetKeycloakClientCacheForTests } from "../src/index";
 import { SESSION_TOKEN_HEADER } from "../src/upstream/headers";
 
 const TOKEN_URL =
@@ -19,6 +25,10 @@ const INTAKE_URL =
   "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle";
 const TX = "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 const PAYER = "0x0000000000000000000000000000000000000001";
+
+type HopFetcherEnv = typeof env & {
+  TA345_BINDING_HOPS: { fetch(input: RequestInfo | URL): Promise<Response> };
+};
 
 const CDP_SUPPORTED = {
   kinds: [
@@ -31,6 +41,21 @@ const CDP_SUPPORTED = {
   extensions: [] as string[],
   signers: {} as Record<string, string[]>,
 };
+
+async function clearBindingHops(): Promise<void> {
+  const hopsEnv = env as HopFetcherEnv;
+  await hopsEnv.TA345_BINDING_HOPS.fetch(
+    new Request("https://ta345-hops.test/", { method: "DELETE" }),
+  );
+}
+
+async function readBindingHops(): Promise<string[]> {
+  const hopsEnv = env as HopFetcherEnv;
+  const res = await hopsEnv.TA345_BINDING_HOPS.fetch(
+    "https://ta345-hops.test/",
+  );
+  return (await res.json()) as string[];
+}
 
 describe("x402 gateway Worker (settle + REGISTRY_GATEWAY binding)", () => {
   const originalFetch = globalThis.fetch;
@@ -76,7 +101,6 @@ describe("x402 gateway Worker (settle + REGISTRY_GATEWAY binding)", () => {
       }
 
       if (url.includes("/registry/")) {
-        // Registry must use REGISTRY_GATEWAY — public fetch is a wiring bug.
         publicRegistryHits += 1;
         hopLog.push("public-registry-leak");
         return new Response("registry must use binding", { status: 500 });
@@ -97,11 +121,12 @@ describe("x402 gateway Worker (settle + REGISTRY_GATEWAY binding)", () => {
     }) as typeof fetch;
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     settleCalls = 0;
     intakePosts = 0;
     publicRegistryHits = 0;
     hopLog = [];
+    await clearBindingHops();
     resetKeycloakClientCacheForTests();
     resetSessionCdpServerCacheForTests();
   });
@@ -113,9 +138,9 @@ describe("x402 gateway Worker (settle + REGISTRY_GATEWAY binding)", () => {
   });
 
   it("paid tools/call uses REGISTRY_GATEWAY for initialize/tools/call/DELETE", async () => {
-    const challenge = await SELF.fetch(
-      "https://worker.test/v1/paid/mcp/btc-insights",
-      {
+    const challengeCtx = createExecutionContext();
+    const challenge = await worker.fetch(
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -126,8 +151,11 @@ describe("x402 gateway Worker (settle + REGISTRY_GATEWAY binding)", () => {
           id: 1,
           method: "tools/call",
         }),
-      },
+      }),
+      env,
+      challengeCtx,
     );
+    await waitOnExecutionContext(challengeCtx);
     expect(challenge.status).toBe(402);
     const paymentRequiredHeader =
       challenge.headers.get("PAYMENT-REQUIRED") ||
@@ -154,9 +182,10 @@ describe("x402 gateway Worker (settle + REGISTRY_GATEWAY binding)", () => {
       },
     };
 
-    const paid = await SELF.fetch(
-      "https://worker.test/v1/paid/mcp/btc-insights",
-      {
+    await clearBindingHops();
+    const paidCtx = createExecutionContext();
+    const paid = await worker.fetch(
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -170,21 +199,28 @@ describe("x402 gateway Worker (settle + REGISTRY_GATEWAY binding)", () => {
           id: 1,
           method: "tools/call",
         }),
-      },
+      }),
+      env,
+      paidCtx,
     );
+    await waitOnExecutionContext(paidCtx);
 
     expect(paid.status).toBe(200);
     expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
     expect(settleCalls).toBeGreaterThanOrEqual(1);
     expect(intakePosts).toBe(1);
-    // Same-host without REGISTRY_GATEWAY fail-closes (sibling project). With
-    // the binding, paid succeeds and every /registry/ hop must avoid public
-    // fetch — initialize, notifications/initialized, tools/call, and DELETE
-    // all share RegistryGatewayForwarder's injected fetchImpl.
     expect(publicRegistryHits).toBe(0);
     expect(hopLog).not.toContain("public-registry-leak");
     expect(
       hopLog.filter((h) => h === "keycloak-token").length,
     ).toBeGreaterThanOrEqual(2);
+
+    const bindingHops = await readBindingHops();
+    expect(bindingHops).toEqual([
+      "registry-initialize",
+      "registry-initialized",
+      "registry-tools-call",
+      "registry-delete",
+    ]);
   });
 });
