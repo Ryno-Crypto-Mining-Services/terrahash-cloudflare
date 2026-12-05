@@ -15,6 +15,7 @@
 import type { PaidRouteKind } from "./paid-routes";
 import { buildSessionIdempotencyKey } from "./session-idempotency";
 import {
+  applySessionClearReservation,
   applySessionIncrement,
   applySessionRelease,
   applySessionRevoke,
@@ -41,6 +42,11 @@ export type SessionGrant = {
   callCount: number;
   rateLimit: number;
   recentCallAtMs: number[];
+  /**
+   * Open reserve ids → stamp (PR #83 Lead 2). Lets increment retry after an
+   * RPC timeout without double-burning a call unit.
+   */
+  openReservations?: Record<string, number>;
   revoked: boolean;
   grantId: string;
 };
@@ -78,20 +84,33 @@ export type SessionStore = {
   increment(
     jti: string,
     nowMs?: number,
+    /** Stable per-request id for timeout-safe retry (PR #83 Lead 2). */
+    reservationId?: string,
   ): Promise<
-    | { ok: true; grant: SessionGrant }
+    | { ok: true; grant: SessionGrant; reservedAtMs: number }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   >;
   /**
    * Refund one reserved call unit after pre-send upstream failure.
    * Pass `reservedAtMs` from the matching increment to drop that stamp.
+   * When stamp is unknown (N-1 timeout), pass `reservationId` alone.
    */
   release(
     jti: string,
     reservedAtMs?: number,
+    reservationId?: string,
   ): Promise<
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "empty" }
+  >;
+  /**
+   * Drop an open reconcile id after the paid unit is kept (PR #83 N-3).
+   */
+  clearReservation(
+    jti: string,
+    reservationId: string,
+  ): Promise<
+    { ok: true; grant: SessionGrant } | { ok: false; reason: "missing" }
   >;
   revoke(jti: string): Promise<boolean>;
 };
@@ -157,13 +176,14 @@ export class InMemorySessionStore implements SessionStore {
   async increment(
     jti: string,
     nowMs: number = Date.now(),
+    reservationId?: string,
   ): Promise<
-    | { ok: true; grant: SessionGrant }
+    | { ok: true; grant: SessionGrant; reservedAtMs: number }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   > {
     const current = this.byJti.get(jti);
     // Do not drop idempotency on expiry — remint must stay blocked.
-    const result = applySessionIncrement(current, nowMs);
+    const result = applySessionIncrement(current, nowMs, reservationId);
     if (result.ok) {
       this.byJti.set(jti, result.grant);
     }
@@ -173,11 +193,32 @@ export class InMemorySessionStore implements SessionStore {
   async release(
     jti: string,
     reservedAtMs?: number,
+    reservationId?: string,
   ): Promise<
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "empty" }
   > {
-    const result = applySessionRelease(this.byJti.get(jti), reservedAtMs);
+    const result = applySessionRelease(
+      this.byJti.get(jti),
+      reservedAtMs,
+      reservationId,
+    );
+    if (result.ok) {
+      this.byJti.set(jti, result.grant);
+    }
+    return result;
+  }
+
+  async clearReservation(
+    jti: string,
+    reservationId: string,
+  ): Promise<
+    { ok: true; grant: SessionGrant } | { ok: false; reason: "missing" }
+  > {
+    const result = applySessionClearReservation(
+      this.byJti.get(jti),
+      reservationId,
+    );
     if (result.ok) {
       this.byJti.set(jti, result.grant);
     }

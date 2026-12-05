@@ -16,6 +16,7 @@ import {
 } from "./headers";
 import {
   mcpSessionPrimeFailureResponse,
+  normalizeMcpProtocolVersion,
   primeRegistryMcpSession,
   resolveMcpMethodForPrime,
   shouldPrimeMcpSession,
@@ -23,6 +24,7 @@ import {
 } from "./mcp-session";
 import {
   markPaidHopDispatched,
+  markPaidHopDispatchedError,
   type UpstreamForwardContext,
   type UpstreamForwarder,
 } from "./types";
@@ -177,57 +179,94 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
 
     let primedSessionId: string | undefined;
     let primedProtocolVersion: string | undefined;
-    if (shouldPrimeMcpSession(ctx.kind, mcpMethod)) {
-      const primed = await primeRegistryMcpSession({
-        fetchImpl,
-        targetUrl: target.toString(),
-        baseHeaders: headers,
-        requestId: ctx.requestId,
-        signal: overallSignal,
-        teardownTimeoutMs: this.config.teardownTimeoutMs,
-        scheduleBackground: this.config.scheduleBackground,
-      });
-      if (!primed.ok) {
-        return mcpSessionPrimeFailureResponse(primed, ctx.requestId);
-      }
-      primedSessionId = primed.sessionId;
-      primedProtocolVersion = primed.protocolVersion;
-      headers.set("mcp-session-id", primed.sessionId);
-      headers.set("MCP-Protocol-Version", primed.protocolVersion);
-      // tools/call body may differ from the original Content-Length.
-      headers.delete("content-length");
-      headers.delete("transfer-encoding");
-      headers.delete("content-encoding");
-    }
-
-    const init: RequestInit = {
-      method: request.method,
-      headers,
-      redirect: "manual",
-      signal: overallSignal,
-    };
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      init.body = request.body;
-      // @ts-expect-error duplex required for streaming body in some runtimes
-      init.duplex = "half";
-    }
-
-    // Lead 2 / N1: mark dispatched only after fetchImpl is successfully
-    // invoked. If the overall deadline was already aborted (prime burned the
-    // budget) or fetchImpl throws before returning a promise, do not charge.
-    // Once the hop promise exists, keep the unit on later rejection (timeout
-    // mid-flight, connection reset after send, etc.).
     let paidHopDispatched = false;
-    let upstream: Response;
     try {
-      if (overallSignal.aborted) {
-        throw new DOMException("The operation was aborted.", "AbortError");
+      if (shouldPrimeMcpSession(ctx.kind, mcpMethod)) {
+        const primed = await primeRegistryMcpSession({
+          fetchImpl,
+          targetUrl: target.toString(),
+          baseHeaders: headers,
+          requestId: ctx.requestId,
+          signal: overallSignal,
+          teardownTimeoutMs: this.config.teardownTimeoutMs,
+          scheduleBackground: this.config.scheduleBackground,
+        });
+        if (!primed.ok) {
+          return mcpSessionPrimeFailureResponse(primed, ctx.requestId);
+        }
+        primedSessionId = primed.sessionId;
+        primedProtocolVersion = normalizeMcpProtocolVersion(
+          primed.protocolVersion,
+        );
+        headers.set("mcp-session-id", primed.sessionId);
+        headers.set("MCP-Protocol-Version", primedProtocolVersion);
+        // tools/call may stream a body whose framing differs from the inbound
+        // Content-Length / Transfer-Encoding. Preserve Content-Encoding when
+        // forwarding the original body (L4) — stripping it while leaving a
+        // gzip payload intact would desync upstream parsers.
+        headers.delete("content-length");
+        headers.delete("transfer-encoding");
       }
-      const pending = fetchImpl(target.toString(), init);
-      paidHopDispatched = true;
-      upstream = await pending;
-    } catch {
+
+      const init: RequestInit = {
+        method: request.method,
+        headers,
+        redirect: "manual",
+        signal: overallSignal,
+      };
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        init.body = request.body;
+        // @ts-expect-error duplex required for streaming body in some runtimes
+        init.duplex = "half";
+      }
+
+      // Lead 2 / N1: mark dispatched only after fetchImpl returns a Promise.
+      // Sync throw / pre-invoke abort → unmarked → refund. Once a Promise
+      // exists, keep the unit on later rejection (timeout, refuse, DNS,
+      // reset): fetch errors are not a reliable pre-byte signal, so L2
+      // residual policy is charge-on-Promise-return rather than guessing.
+      let upstream: Response;
+      try {
+        if (overallSignal.aborted) {
+          throw new DOMException("The operation was aborted.", "AbortError");
+        }
+        const pending = fetchImpl(target.toString(), init);
+        paidHopDispatched = true;
+        upstream = await pending;
+      } catch {
+        if (primedSessionId) {
+          await this.runTeardown(
+            teardownRegistryMcpSession({
+              fetchImpl,
+              targetUrl: target.toString(),
+              baseHeaders: headers,
+              sessionId: primedSessionId,
+              signal: this.teardownSignal(),
+              protocolVersion: primedProtocolVersion,
+            }),
+          );
+        }
+        const unavailable = new Response(
+          JSON.stringify({
+            error: "upstream_unavailable",
+            message: "Registry gateway request failed.",
+          }),
+          {
+            status: 502,
+            headers: {
+              "content-type": "application/json",
+              [REQUEST_ID_HEADER]: ctx.requestId,
+            },
+          },
+        );
+        return paidHopDispatched
+          ? markPaidHopDispatched(unavailable)
+          : unavailable;
+      }
+
       if (primedSessionId) {
+        // Lead C: when scheduleBackground (waitUntil) is set, return paid
+        // response without waiting on DELETE. Lead 3: dedicated teardown signal.
         await this.runTeardown(
           teardownRegistryMcpSession({
             fetchImpl,
@@ -239,39 +278,31 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
           }),
         );
       }
-      const unavailable = new Response(
-        JSON.stringify({
-          error: "upstream_unavailable",
-          message: "Registry gateway request failed.",
-        }),
-        {
-          status: 502,
-          headers: {
-            "content-type": "application/json",
-            [REQUEST_ID_HEADER]: ctx.requestId,
-          },
-        },
-      );
-      return paidHopDispatched
-        ? markPaidHopDispatched(unavailable)
-        : unavailable;
-    }
 
-    if (primedSessionId) {
-      // Lead C: when scheduleBackground (waitUntil) is set, return paid
-      // response without waiting on DELETE. Lead 3: dedicated teardown signal.
-      await this.runTeardown(
-        teardownRegistryMcpSession({
-          fetchImpl,
-          targetUrl: target.toString(),
-          baseHeaders: headers,
-          sessionId: primedSessionId,
-          signal: this.teardownSignal(),
-          protocolVersion: primedProtocolVersion,
-        }),
-      );
+      return markPaidHopDispatched(upstream);
+    } catch (err) {
+      // L1 / N2: unexpected throw after the paid hop was dispatched (e.g.
+      // teardown path) must keep the reserved unit — mark and rethrow.
+      if (paidHopDispatched) {
+        throw markPaidHopDispatchedError(err);
+      }
+      if (primedSessionId) {
+        try {
+          await this.runTeardown(
+            teardownRegistryMcpSession({
+              fetchImpl,
+              targetUrl: target.toString(),
+              baseHeaders: headers,
+              sessionId: primedSessionId,
+              signal: this.teardownSignal(),
+              protocolVersion: primedProtocolVersion,
+            }),
+          );
+        } catch {
+          // Best-effort orphan cleanup only.
+        }
+      }
+      throw err;
     }
-
-    return markPaidHopDispatched(upstream);
   }
 }

@@ -38,6 +38,9 @@ export class SessionStoreUnavailableError extends Error {
   }
 }
 
+/** Soft upper bound for Worker → SessionLedger DO stub RPC (AppSec L5). */
+export const SESSION_LEDGER_RPC_TIMEOUT_MS = 5_000;
+
 /**
  * Duck-typed DO namespace (binding off → absent). Stub objects expose the
  * platform entry method; invokeStub dispatches via Reflect.apply.
@@ -115,8 +118,9 @@ export class FailClosedSessionStore implements SessionStore {
   async increment(
     _jti: string,
     _nowMs?: number,
+    _reservationId?: string,
   ): Promise<
-    | { ok: true; grant: SessionGrant }
+    | { ok: true; grant: SessionGrant; reservedAtMs: number }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   > {
     this.fail();
@@ -125,9 +129,19 @@ export class FailClosedSessionStore implements SessionStore {
   async release(
     _jti: string,
     _reservedAtMs?: number,
+    _reservationId?: string,
   ): Promise<
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "empty" }
+  > {
+    this.fail();
+  }
+
+  async clearReservation(
+    _jti: string,
+    _reservationId: string,
+  ): Promise<
+    { ok: true; grant: SessionGrant } | { ok: false; reason: "missing" }
   > {
     this.fail();
   }
@@ -140,7 +154,11 @@ export class FailClosedSessionStore implements SessionStore {
 type RpcEnvelope = { ok: true; result: unknown } | { error: string };
 
 export class DurableSessionStore implements SessionStore {
-  constructor(private readonly ns: SessionLedgerNamespace) {}
+  constructor(
+    private readonly ns: SessionLedgerNamespace,
+    /** Override for unit tests (default SESSION_LEDGER_RPC_TIMEOUT_MS). */
+    private readonly rpcTimeoutMs: number = SESSION_LEDGER_RPC_TIMEOUT_MS,
+  ) {}
 
   private stub() {
     const id = this.ns.idFromName(SESSION_LEDGER_OBJECT_NAME);
@@ -150,12 +168,14 @@ export class DurableSessionStore implements SessionStore {
   private async rpc<T>(op: SessionLedgerOp): Promise<T> {
     let response: Response;
     try {
+      // L5: bound DO/stub RPC so a hung ledger cannot pin the paid request.
       response = await invokeStub(
         this.stub(),
         new Request("https://session-ledger.internal/rpc", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(op),
+          signal: AbortSignal.timeout(this.rpcTimeoutMs),
         }),
       );
     } catch (err) {
@@ -213,21 +233,46 @@ export class DurableSessionStore implements SessionStore {
   async increment(
     jti: string,
     nowMs: number = Date.now(),
+    reservationId?: string,
   ): Promise<
-    | { ok: true; grant: SessionGrant }
+    | { ok: true; grant: SessionGrant; reservedAtMs: number }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   > {
-    return this.rpc({ op: "increment", jti, nowMs });
+    const op = {
+      op: "increment" as const,
+      jti,
+      nowMs,
+      reservationId,
+    };
+    try {
+      return await this.rpc(op);
+    } catch (err) {
+      // PR #83 Lead 2: timeout after DO commit — one idempotent reconcile.
+      if (!(err instanceof SessionStoreUnavailableError) || !reservationId) {
+        throw err;
+      }
+      return await this.rpc(op);
+    }
   }
 
   async release(
     jti: string,
     reservedAtMs?: number,
+    reservationId?: string,
   ): Promise<
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "empty" }
   > {
-    return this.rpc({ op: "release", jti, reservedAtMs });
+    return this.rpc({ op: "release", jti, reservedAtMs, reservationId });
+  }
+
+  async clearReservation(
+    jti: string,
+    reservationId: string,
+  ): Promise<
+    { ok: true; grant: SessionGrant } | { ok: false; reason: "missing" }
+  > {
+    return this.rpc({ op: "clearReservation", jti, reservationId });
   }
 
   async revoke(jti: string): Promise<boolean> {

@@ -11,6 +11,7 @@
 
 import { buildSessionIdempotencyKey } from "./session-idempotency";
 import {
+  applySessionClearReservation,
   applySessionIncrement,
   applySessionRelease,
   applySessionRevoke,
@@ -38,8 +39,14 @@ export type SessionLedgerOp =
       nowMs?: number;
     }
   | { op: "put"; input: SessionPutInput; nowMs?: number }
-  | { op: "increment"; jti: string; nowMs: number }
-  | { op: "release"; jti: string; reservedAtMs?: number }
+  | { op: "increment"; jti: string; nowMs: number; reservationId?: string }
+  | {
+      op: "release";
+      jti: string;
+      reservedAtMs?: number;
+      reservationId?: string;
+    }
+  | { op: "clearReservation"; jti: string; reservationId: string }
   | { op: "revoke"; jti: string };
 
 /** Serialize ledger RMW across awaits (shim + DO isolate; AppSec Lead 1). */
@@ -111,9 +118,13 @@ async function markGrantSpent(
   kv: SessionLedgerKv,
   grant: SessionGrant,
 ): Promise<SessionGrant> {
+  // Clear rate-window noise and open reconcile ids together (Bugbot): leaving
+  // openReservations after wiping recentCallAtMs lets a later increment reuse
+  // a stamp still mapped to an abandoned reservation id.
   const spent: SessionGrant = {
     ...grantForStorage(grant),
     recentCallAtMs: [],
+    openReservations: {},
   };
   await writeGrant(kv, spent);
   // Idem index untouched.
@@ -191,16 +202,37 @@ export async function executeSessionLedgerOp(
         await markGrantSpent(kv, grant);
         return { ok: false as const, reason: "expired" as const };
       }
-      const result = applySessionIncrement(grant, body.nowMs);
+      const result = applySessionIncrement(
+        grant,
+        body.nowMs,
+        body.reservationId,
+      );
+      if (result.ok) {
+        await writeGrant(kv, result.grant);
+        return {
+          ok: true as const,
+          grant: cloneGrant(result.grant),
+          reservedAtMs: result.reservedAtMs,
+        };
+      }
+      return result;
+    }
+    case "release": {
+      const grant = await readGrant(kv, body.jti);
+      const result = applySessionRelease(
+        grant,
+        body.reservedAtMs,
+        body.reservationId,
+      );
       if (result.ok) {
         await writeGrant(kv, result.grant);
         return { ok: true as const, grant: cloneGrant(result.grant) };
       }
       return result;
     }
-    case "release": {
+    case "clearReservation": {
       const grant = await readGrant(kv, body.jti);
-      const result = applySessionRelease(grant, body.reservedAtMs);
+      const result = applySessionClearReservation(grant, body.reservationId);
       if (result.ok) {
         await writeGrant(kv, result.grant);
         return { ok: true as const, grant: cloneGrant(result.grant) };

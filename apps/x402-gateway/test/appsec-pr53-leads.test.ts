@@ -343,11 +343,18 @@ describe("Bugbot — put winner JWT matches stored jti", () => {
       async put() {
         return winner;
       },
-      async increment(jti: string, nowMs?: number) {
-        return store.increment(jti, nowMs);
+      async increment(jti: string, nowMs?: number, reservationId?: string) {
+        return store.increment(jti, nowMs, reservationId);
       },
-      async release(jti: string) {
-        return store.release(jti);
+      async release(
+        jti: string,
+        reservedAtMs?: number,
+        reservationId?: string,
+      ) {
+        return store.release(jti, reservedAtMs, reservationId);
+      },
+      async clearReservation(jti: string, reservationId: string) {
+        return store.clearReservation(jti, reservationId);
       },
       async revoke(jti: string) {
         return store.revoke(jti);

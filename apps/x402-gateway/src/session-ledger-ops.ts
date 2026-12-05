@@ -6,12 +6,25 @@
 import type { SessionGrant, SessionPutInput } from "./session-store";
 
 export type IncrementResult =
-  | { ok: true; grant: SessionGrant }
+  | { ok: true; grant: SessionGrant; reservedAtMs: number }
   | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" };
 
 export type ReleaseResult =
   | { ok: true; grant: SessionGrant }
   | { ok: false; reason: "missing" | "empty" };
+
+export type ClearReservationResult =
+  { ok: true; grant: SessionGrant } | { ok: false; reason: "missing" };
+
+/**
+ * Open reconcile-id TTL (PR #83 N-3). Shorter than the 60s rate window so a
+ * finished/abandoned id cannot skip cap/rate for a full minute; longer than
+ * two RPC timeouts (~10s) so Lead-2 idempotent reconcile still hits.
+ */
+export const OPEN_RESERVATION_TTL_MS = 15_000;
+
+/** Rate-limit sliding window for recentCallAtMs. */
+export const RATE_LIMIT_WINDOW_MS = 60_000;
 
 /**
  * Build a grant record for persistence.
@@ -35,6 +48,7 @@ export function createGrantFromPut(input: SessionPutInput): SessionGrant {
     callCount: 0,
     rateLimit: input.rateLimit,
     recentCallAtMs: [],
+    openReservations: {},
     revoked: false,
     grantId: input.grantId,
   };
@@ -43,6 +57,7 @@ export function createGrantFromPut(input: SessionPutInput): SessionGrant {
 export function applySessionIncrement(
   grant: SessionGrant | null | undefined,
   nowMs: number,
+  reservationId?: string,
 ): IncrementResult {
   if (!grant) {
     return { ok: false, reason: "missing" };
@@ -53,21 +68,51 @@ export function applySessionIncrement(
   if (nowMs >= grant.expiresAtMs) {
     return { ok: false, reason: "expired" };
   }
+  const open = { ...(grant.openReservations ?? {}) };
+  const openCutoff = nowMs - OPEN_RESERVATION_TTL_MS;
+  for (const [id, atMs] of Object.entries(open)) {
+    if (atMs < openCutoff) {
+      delete open[id];
+    }
+  }
+  if (reservationId) {
+    const existing = open[reservationId];
+    if (existing !== undefined) {
+      // Idempotent retry after RPC timeout-after-commit (PR #83 Lead 2).
+      return {
+        ok: true,
+        grant: { ...grant, openReservations: open },
+        reservedAtMs: existing,
+      };
+    }
+  }
   if (grant.callCount >= grant.callCap) {
     return { ok: false, reason: "cap" };
   }
-  const windowStart = nowMs - 60_000;
+  const windowStart = nowMs - RATE_LIMIT_WINDOW_MS;
   const recent = grant.recentCallAtMs.filter((t) => t >= windowStart);
   if (recent.length >= grant.rateLimit) {
     return { ok: false, reason: "rate" };
   }
-  recent.push(nowMs);
+  // N4 / Bugbot: stamps must be unique across recentCallAtMs AND open map
+  // values. Compaction or partial clears can empty recent while open still
+  // holds stamps; release then collapses multiple ids that share one stamp.
+  const openStamps = new Set(Object.values(open));
+  let reservedAtMs = nowMs;
+  while (recent.includes(reservedAtMs) || openStamps.has(reservedAtMs)) {
+    reservedAtMs += 1;
+  }
+  recent.push(reservedAtMs);
+  if (reservationId) {
+    open[reservationId] = reservedAtMs;
+  }
   const next: SessionGrant = {
     ...grant,
     recentCallAtMs: recent,
+    openReservations: open,
     callCount: grant.callCount + 1,
   };
-  return { ok: true, grant: next };
+  return { ok: true, grant: next, reservedAtMs };
 }
 
 /**
@@ -75,10 +120,12 @@ export function applySessionIncrement(
  * callCount and remove the matching reserve timestamp when provided.
  * Unknown reservedAtMs is idempotent (no decrement / no newest-stamp fallback).
  * Legacy callers that omit reservedAtMs still pop the newest stamp.
+ * When `reservationId` is set and stamp omitted, look up the open map (N-1).
  */
 export function applySessionRelease(
   grant: SessionGrant | null | undefined,
   reservedAtMs?: number,
+  reservationId?: string,
 ): ReleaseResult {
   if (!grant) {
     return { ok: false, reason: "missing" };
@@ -87,8 +134,16 @@ export function applySessionRelease(
     return { ok: false, reason: "empty" };
   }
   let recent: number[];
-  if (reservedAtMs !== undefined) {
-    const idx = grant.recentCallAtMs.lastIndexOf(reservedAtMs);
+  let stamp = reservedAtMs;
+  const open = { ...(grant.openReservations ?? {}) };
+  if (stamp === undefined && reservationId) {
+    stamp = open[reservationId];
+    if (stamp === undefined) {
+      return { ok: false, reason: "empty" };
+    }
+  }
+  if (stamp !== undefined) {
+    const idx = grant.recentCallAtMs.lastIndexOf(stamp);
     if (idx < 0) {
       // Idempotent: reservation already released or never recorded.
       return { ok: false, reason: "empty" };
@@ -99,6 +154,17 @@ export function applySessionRelease(
     ];
   } else {
     recent = grant.recentCallAtMs.slice(0, -1);
+    stamp = grant.recentCallAtMs[grant.recentCallAtMs.length - 1];
+  }
+  if (stamp !== undefined) {
+    for (const [id, atMs] of Object.entries(open)) {
+      if (atMs === stamp) {
+        delete open[id];
+      }
+    }
+  }
+  if (reservationId) {
+    delete open[reservationId];
   }
   return {
     ok: true,
@@ -106,8 +172,28 @@ export function applySessionRelease(
       ...grant,
       callCount: grant.callCount - 1,
       recentCallAtMs: recent,
+      openReservations: open,
     },
   };
+}
+
+/**
+ * Drop an open reconcile id after the paid unit is kept (PR #83 N-3).
+ * Does not change callCount — only prevents idempotent reuse of the id.
+ */
+export function applySessionClearReservation(
+  grant: SessionGrant | null | undefined,
+  reservationId: string,
+): ClearReservationResult {
+  if (!grant) {
+    return { ok: false, reason: "missing" };
+  }
+  const open = { ...(grant.openReservations ?? {}) };
+  if (!(reservationId in open)) {
+    return { ok: true, grant };
+  }
+  delete open[reservationId];
+  return { ok: true, grant: { ...grant, openReservations: open } };
 }
 
 export function applySessionRevoke(
@@ -123,5 +209,6 @@ export function cloneGrant(grant: SessionGrant): SessionGrant {
   return {
     ...grant,
     recentCallAtMs: [...grant.recentCallAtMs],
+    openReservations: { ...(grant.openReservations ?? {}) },
   };
 }
