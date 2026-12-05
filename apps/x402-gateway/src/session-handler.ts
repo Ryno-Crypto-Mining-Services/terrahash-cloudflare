@@ -414,13 +414,15 @@ export async function handlePaidSessionRequest(
       sessionExp: verified.claims.exp,
     });
     if (upstream.status >= 400) {
+      // Normalize to 502 so registry/IdP 4xx codes are not echoed to clients
+      // (same contract as the paid open path after grant).
       return withHeaders(
         jsonResponse(
           {
             error: "upstream_error",
             session_issued: true,
           },
-          upstream.status >= 500 ? 502 : upstream.status,
+          502,
           requestId,
         ),
         requestId,

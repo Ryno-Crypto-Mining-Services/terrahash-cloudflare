@@ -249,4 +249,79 @@ describe("PR #81 Lead 2 — upstream_status disclosure", () => {
       );
     });
   }
+
+  for (const status of [401, 403] as const) {
+    it(`session reuse maps registry ${status} to 502 with session_issued`, async () => {
+      const store = new InMemorySessionStore();
+      let upstreamCalls = 0;
+      const forwarder = mockForwarder(() => {
+        upstreamCalls += 1;
+        if (upstreamCalls === 1) {
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ error: "denied" }), {
+          status,
+          headers: { "content-type": "application/json" },
+        });
+      });
+
+      const open = await handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            Accept: "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment":
+              `eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-reuse-${status}`,
+          },
+          body: rpc("tools/call"),
+        }),
+        `rid-open-${status}`,
+        {
+          rows: [enabledRow()],
+          store,
+          forwarder,
+          idpFor: () => mockIdp(),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+        },
+      );
+      expect(open?.status).toBe(200);
+      const token = open?.headers.get(SESSION_TOKEN_HEADER);
+      expect(token).toBeTruthy();
+
+      const reuse = await handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            Accept: "application/json",
+            "Mcp-Method": "tools/call",
+            [SESSION_TOKEN_HEADER]: token!,
+          },
+          body: rpc("tools/call"),
+        }),
+        `rid-reuse-${status}`,
+        {
+          rows: [enabledRow()],
+          store,
+          forwarder,
+          idpFor: () => mockIdp(),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+        },
+      );
+
+      expect(reuse?.status).toBe(502);
+      expect(reuse?.headers.get(SESSION_TOKEN_HEADER)).toBe(token);
+      const body = (await reuse?.json()) as Record<string, unknown>;
+      expect(body.error).toBe("upstream_error");
+      expect(body.session_issued).toBe(true);
+      expect(body.upstream_status).toBeUndefined();
+    });
+  }
 });

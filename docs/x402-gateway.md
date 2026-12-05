@@ -187,9 +187,10 @@ sets `Accept: application/json, text/event-stream` so FastMCP Streamable HTTP
 settle. If the registry still replies with `text/event-stream` /
 `application/x-ndjson`, the Worker **fail-closes** to JSON `502 upstream_error`
 (and cancels the upstream body) instead of proxying SSE to the public client.
-Upstream non-2xx after grant still returns HTTP `502` with
-`X-TerraHash-Session-Token` and JSON `session_issued: true` (no
-`upstream_status` echo). Intake failure remains `503 entitlement_ledger_unavailable`.
+After a grant exists (new settle or Layer B reuse), any registry/MCP non-2xx
+is normalized to HTTP `502` with `X-TerraHash-Session-Token` and JSON
+`session_issued: true` (no `upstream_status` echo). Intake failure remains
+`503 entitlement_ledger_unavailable`.
 
 **How to enable (Elvis yes only — this doc does not authorize deploy):**
 

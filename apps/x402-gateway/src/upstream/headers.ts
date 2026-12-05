@@ -95,7 +95,10 @@ export function isStreamingUpstreamContentType(
 /** Best-effort cancel so a rejected SSE body does not keep the subrequest open. */
 export function cancelUpstreamBody(response: Response): void {
   try {
-    void response.body?.cancel();
+    const cancelResult = response.body?.cancel();
+    if (cancelResult) {
+      void cancelResult.catch(() => undefined);
+    }
   } catch {
     // Ignore cancel failures; response is already discarded.
   }
