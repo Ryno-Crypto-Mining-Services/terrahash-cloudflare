@@ -192,19 +192,25 @@ is normalized to HTTP `502` with `X-TerraHash-Session-Token` and JSON
 `session_issued: true` (no `upstream_status` echo). Intake failure remains
 `503 entitlement_ledger_unavailable`.
 
-**Post-#86 AppSec follow-up (L1/L2/L3 — unit/mocks only):** On
-`forceRefresh` remint failure, paid opening reuses this request's already-
-validated probe token; session reuse peeks the isolate cache only (no second
-network mint during an IdP outage) and fail-closes paid `502` + session JWT
-when the cache is empty (L1). Paid IdP mint failures keep the reserved
-rate-limit unit so a down Keycloak cannot be hammered via Layer B retries
-(L2). Agent registry hops use Worker-authored `A2A-Version: 0.3` (Autopilot
-protocol-lock A2A 0.3.0) — client `A2A-Version` / `a2a+json` Accept are
-stripped, not forwarded (L3 docs). Outbound `Connection` / `Keep-Alive`
-remain ignored by the Workers runtime; Gate 2 uses force-refresh mint as the
-same-host warm path (not re-proven live in the follow-up PR).
-`apps/edge-gateway` is **not** refreshed by this path — Phase 2 handoff still
-applies (`docs/handoff/x402-registry-phase2-edge-gateway.md`).
+**Post-#86 / #87 AppSec follow-up (unit/mocks only):** On `forceRefresh`
+remint failure, paid opening reuses this request's already-validated probe
+token (no extra Keycloak POST). Session reuse peeks the isolate cache only —
+never a second network mint on the fallback path — and fail-closes paid
+`502` + session JWT when the cache is empty. IdP mint failure is pre-send:
+the reserved buyer call/rate unit is **released** (AppSec #87 Lead 1). A
+separate per-`jti` remint failure limiter caps Keycloak hammering without
+charging buyer units; when exhausted the Worker returns `429
+idp_remint_rate_limited` with the session token. Registry/upstream `401`
+clears the isolate Keycloak cache so the next hop remints (Lead 2). These
+IdP release/remint rules apply on any paid `forwardWithKeycloak` hop (not
+only MCP `tools/call` forceRefresh; Info 4). Agent registry hops use
+Worker-authored `A2A-Version: 0.3` (Autopilot protocol-lock A2A 0.3.0) —
+client `A2A-Version` / `a2a+json` Accept are stripped, not forwarded.
+Outbound `Connection` / `Keep-Alive` remain ignored by the Workers runtime;
+Gate 2 uses force-refresh mint as the same-host warm path (not re-proven
+live in this follow-up). `apps/edge-gateway` is **not** refreshed by this
+path — Phase 2 handoff still applies
+(`docs/handoff/x402-registry-phase2-edge-gateway.md`).
 
 **How to enable (Elvis yes only — this doc does not authorize deploy):**
 
