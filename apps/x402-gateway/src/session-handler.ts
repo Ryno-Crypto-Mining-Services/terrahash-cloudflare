@@ -260,6 +260,8 @@ export function freeCallerWindowCountForTests(): number {
   return freeWindowsByCaller.size;
 }
 
+type IdpRemintSlot = { jti: string; atMs: number };
+
 function evictStaleIdpRemintWindows(cutoffMs: number): void {
   for (const [jti, stamps] of idpRemintFailWindowsByJti) {
     while (stamps.length > 0 && stamps[0]! < cutoffMs) {
@@ -271,25 +273,7 @@ function evictStaleIdpRemintWindows(cutoffMs: number): void {
   }
 }
 
-/** True when another forceRefresh remint may be attempted for this jti. */
-function canAttemptIdpRemint(
-  jti: string,
-  limit: number,
-  nowMs: number,
-): boolean {
-  const start = nowMs - IDP_REMINT_WINDOW_MS;
-  evictStaleIdpRemintWindows(start);
-  const window = idpRemintFailWindowsByJti.get(jti);
-  if (!window) {
-    return true;
-  }
-  return window.length < limit;
-}
-
-/** Record a failed remint against the jti window (buyer units untouched). */
-function recordIdpRemintFailure(jti: string, nowMs: number): void {
-  const start = nowMs - IDP_REMINT_WINDOW_MS;
-  evictStaleIdpRemintWindows(start);
+function idpRemintWindowFor(jti: string): number[] {
   let window = idpRemintFailWindowsByJti.get(jti);
   if (!window) {
     if (idpRemintFailWindowsByJti.size >= IDP_REMINT_JTI_MAP_CAP) {
@@ -307,16 +291,62 @@ function recordIdpRemintFailure(jti: string, nowMs: number): void {
     window = [];
     idpRemintFailWindowsByJti.set(jti, window);
   }
+  return window;
+}
+
+/**
+ * Synchronously reserve remint capacity for this jti before awaiting IdP
+ * (Copilot #87: concurrent requests must not all pass a pre-check).
+ * Slot stays on failure / forceRefresh-miss; release on clean success.
+ */
+function tryReserveIdpRemintSlot(
+  jti: string,
+  limit: number,
+  nowMs: number,
+): IdpRemintSlot | null {
+  const start = nowMs - IDP_REMINT_WINDOW_MS;
+  evictStaleIdpRemintWindows(start);
+  const window = idpRemintWindowFor(jti);
+  if (window.length >= limit) {
+    return null;
+  }
   window.push(nowMs);
+  return { jti, atMs: nowMs };
+}
+
+/** Drop a reserved slot after a clean IdP success (no remint failure). */
+function releaseIdpRemintSlot(slot: IdpRemintSlot): void {
+  const window = idpRemintFailWindowsByJti.get(slot.jti);
+  if (!window) {
+    return;
+  }
+  const idx = window.indexOf(slot.atMs);
+  if (idx >= 0) {
+    window.splice(idx, 1);
+  }
+  if (window.length === 0) {
+    idpRemintFailWindowsByJti.delete(slot.jti);
+  }
 }
 
 export function resetIdpRemintRateWindowForTests(): void {
   idpRemintFailWindowsByJti.clear();
 }
 
-/** Test helper: failure stamps recorded for a jti. */
+/** Test helper: reserved/failure stamps recorded for a jti. */
 export function idpRemintFailureCountForTests(jti: string): number {
   return idpRemintFailWindowsByJti.get(jti)?.length ?? 0;
+}
+
+function remintRateLimitedResponse(
+  requestId: string,
+  sessionToken?: string,
+): Response {
+  return withHeaders(
+    jsonResponse({ error: "idp_remint_rate_limited" }, 429, requestId),
+    requestId,
+    sessionToken,
+  );
 }
 
 const REQUEST_ID_HEADER = "X-Request-ID";
@@ -610,21 +640,30 @@ export async function handlePaidSessionRequest(
   const nowSec = Math.floor(nowMs / 1000);
   const freeLimit = deps.freeRateLimitPerMinute ?? 60;
 
-  const forwardWithKeycloak = async (payment?: {
-    payer: string;
-    settleRef: string;
-    sessionExp: number;
-  }): Promise<Response> => {
+  const forwardWithKeycloak = async (
+    payment?: {
+      payer: string;
+      settleRef: string;
+      sessionExp: number;
+    },
+    remintSlot?: IdpRemintSlot | null,
+  ): Promise<Response> => {
     const mintScope = assembleKeycloakMintScope(row.requiredScope, row.kind);
     const idp = deps.idpFor(row.kind, mintScope);
+    // Paid hops pass a synchronously reserved remint slot (or null when the
+    // caller already returned 429). Slot stays on remint failure / cache
+    // fallback; released only on clean IdP success.
     // Workers ignore outbound Connection/Keep-Alive. Before MCP prime,
     // forceRefresh mints a live Keycloak hop so the same-host registry
     // initialize is not the first subrequest after CDP/intake idle.
     const forceRefresh = shouldPrimeMcpSession(row.kind, parsed.method);
+    let remintFailed = false;
     let token = await idp.getAccessToken(mintScope, { forceRefresh });
     // AppSec L1: forceRefresh failure falls back cache-only (never a second
-    // network mint during an IdP outage).
+    // network mint during an IdP outage). Still count the failed remint so
+    // the per-jti limiter eventually trips (Copilot #87).
     if (!token.ok && forceRefresh) {
+      remintFailed = true;
       token = idp.peekCachedAccessToken(mintScope);
       if (token.ok) {
         console.warn(
@@ -634,8 +673,7 @@ export async function handlePaidSessionRequest(
     }
     if (!token.ok) {
       // Paid path: throw so the caller releases the reserved unit (AppSec #87
-      // Lead 1 — IdP failure is pre-send). Remint hammering is capped by the
-      // separate jti remint limiter, not by charging buyer call units.
+      // Lead 1 — IdP failure is pre-send). Remint slot stays reserved.
       if (payment) {
         throw Object.assign(new Error("idp_unavailable"), {
           name: "IdpUnavailableError",
@@ -649,6 +687,9 @@ export async function handlePaidSessionRequest(
         503,
         requestId,
       );
+    }
+    if (remintSlot && !remintFailed) {
+      releaseIdpRemintSlot(remintSlot);
     }
     const upstream = await deps.forwarder.forward(
       {
@@ -704,21 +745,18 @@ export async function handlePaidSessionRequest(
     if (!grant || grant.revoked || grant.price !== row.price) {
       return challenge402(row, requestId);
     }
-    // AppSec #87 Lead 1 / Security Review: remint failures are capped for
-    // every paid session-reuse hop (not only MCP tools/call prime) so a
-    // Keycloak outage cannot burn buyer units or bypass the limiter via
-    // tasks/get|agent sends. Gate before reserve.
-    if (
-      !canAttemptIdpRemint(verified.claims.jti, row.sessionRateLimit, nowMs)
-    ) {
+    // Remint capacity reserved synchronously before buyer increment / IdP
+    // await (Copilot #87 concurrency + all paid session-reuse hops).
+    const remintSlot = tryReserveIdpRemintSlot(
+      verified.claims.jti,
+      row.sessionRateLimit,
+      nowMs,
+    );
+    if (!remintSlot) {
       console.warn(
         `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=true`,
       );
-      return withHeaders(
-        jsonResponse({ error: "idp_remint_rate_limited" }, 429, requestId),
-        requestId,
-        existingToken,
-      );
+      return remintRateLimitedResponse(requestId, existingToken);
     }
     // Reserve call unit before forward (closes concurrent over-serve + ledger
     // throw before paid work). Release if the paid hop never dispatched.
@@ -731,6 +769,7 @@ export async function handlePaidSessionRequest(
         reservationId,
       );
     } catch (err) {
+      releaseIdpRemintSlot(remintSlot);
       // N-1: ledger stall may have committed — waitUntil release by id.
       if (err instanceof SessionStoreUnavailableError) {
         await scheduleOrphanRelease(deps, verified.claims.jti, reservationId);
@@ -738,19 +777,23 @@ export async function handlePaidSessionRequest(
       throw err;
     }
     if (!reserved.ok) {
+      releaseIdpRemintSlot(remintSlot);
       return challenge402(row, requestId);
     }
     const reservedAtMs = reserved.reservedAtMs;
     let upstream: Response;
     try {
-      upstream = await forwardWithKeycloak({
-        payer: verified.claims.sub,
-        settleRef: verified.claims.settle_ref,
-        sessionExp: verified.claims.exp,
-      });
+      upstream = await forwardWithKeycloak(
+        {
+          payer: verified.claims.sub,
+          settleRef: verified.claims.settle_ref,
+          sessionExp: verified.claims.exp,
+        },
+        remintSlot,
+      );
     } catch (err) {
-      // AppSec #87 Lead 1: IdP mint failure is pre-send → release buyer unit;
-      // record remint failure for the separate jti limiter.
+      // AppSec #87 Lead 1: IdP mint failure is pre-send → release buyer unit.
+      // Remint slot stays counted on IdP fail / forceRefresh-miss fallback.
       const idpFail =
         err instanceof Error && err.name === "IdpUnavailableError";
       if (idpFail || shouldReleaseAfterForwardThrow(err)) {
@@ -766,9 +809,6 @@ export async function handlePaidSessionRequest(
           verified.claims.jti,
           reservationId,
         );
-      }
-      if (idpFail) {
-        recordIdpRemintFailure(verified.claims.jti, nowMs);
       }
       // Align with first-payment path (AppSec L4): paid upstream/forward
       // failures after a session exists are 502 upstream_error + session,
@@ -994,21 +1034,38 @@ export async function handlePaidSessionRequest(
   // registry MCP prime. Workers ignore outbound Connection headers
   // (developers.cloudflare.com/workers/runtime-apis/nodejs/http/:
   // "Connection headers are not used"); a network mint is the supported
-  // same-host warm path.
+  // same-host warm path. Remint capacity is reserved synchronously here
+  // (same per-jti limiter as session-reuse forwardWithKeycloak).
   let idpAccessToken = probe.accessToken;
   if (shouldPrimeMcpSession(row.kind, parsed.method)) {
+    const remintSlot = tryReserveIdpRemintSlot(
+      grant.jti,
+      row.sessionRateLimit,
+      nowMs,
+    );
+    if (!remintSlot) {
+      await releaseReservedCall(
+        deps.store,
+        grant.jti,
+        reservedAtMs,
+        reservationId,
+      );
+      console.warn(
+        `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=true`,
+      );
+      return remintRateLimitedResponse(requestId, sessionJwt);
+    }
     const reminted = await idpProbe.getAccessToken(mintScope, {
       forceRefresh: true,
     });
     if (!reminted.ok) {
-      // AppSec L1: reuse this request's already-validated probe token — do
-      // not call getAccessToken again (that can mint a second time or miss
-      // the probe cache after concurrent scope use).
+      // AppSec L1: reuse probe token; keep remint slot (failed remint counted).
       console.warn(
         `[x402-session] event=force_refresh_fallback request_id=${requestId}`,
       );
       idpAccessToken = probe.accessToken;
     } else {
+      releaseIdpRemintSlot(remintSlot);
       idpAccessToken = reminted.accessToken;
     }
   }

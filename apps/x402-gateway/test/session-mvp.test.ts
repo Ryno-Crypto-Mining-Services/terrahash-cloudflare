@@ -1668,6 +1668,86 @@ describe("session handler acceptance", () => {
     expect(forceRefreshAttempts).toBe(3);
   });
 
+  it("counts forceRefresh fail even when cache fallback succeeds (Copilot #87)", async () => {
+    const store = new InMemorySessionStore();
+    const row = enabledRow({ sessionRateLimit: 2, sessionCallCap: 100 });
+    let networkOkLeft = 1;
+    const idp = new KeycloakClientCredentials({
+      tokenUrl: "http://127.0.0.1:9/token",
+      kind: "mcp",
+      scope: "mcp-servers-restricted/dummy-fixture",
+      clientSecret: "dummy",
+      fetchImpl: async () => {
+        if (networkOkLeft > 0) {
+          networkOkLeft -= 1;
+          return new Response(
+            JSON.stringify({ access_token: "kc-cached", expires_in: 300 }),
+            { status: 200 },
+          );
+        }
+        return new Response("down", { status: 500 });
+      },
+    });
+    const deps = {
+      rows: [row],
+      store,
+      forwarder: mockForwarder(() => new Response("ok")),
+      idpFor: () => idp,
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const openRes = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-fallback-count",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-fallback-count-open",
+      deps,
+    );
+    // Probe OK (fills cache); opening remint fails → probe reuse + 1 remint stamp.
+    expect(openRes?.status).toBe(200);
+    const session = openRes!.headers.get(SESSION_TOKEN_HEADER)!;
+
+    // Second remint-fail + cache hit fills limit=2; still serves via peek.
+    const reuse = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          [SESSION_TOKEN_HEADER]: session,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-fallback-count-reuse",
+      deps,
+    );
+    expect(reuse?.status).toBe(200);
+
+    const limited = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          [SESSION_TOKEN_HEADER]: session,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-fallback-count-limited",
+      deps,
+    );
+    expect(limited?.status).toBe(429);
+    const body = (await limited?.json()) as { error?: string };
+    expect(body.error).toBe("idp_remint_rate_limited");
+  });
+
   it("applies remint limiter to non-prime session hops (Security Review #87)", async () => {
     const store = new InMemorySessionStore();
     const row = enabledRow({ sessionRateLimit: 2, sessionCallCap: 100 });
