@@ -16,6 +16,7 @@ import type { PaidRouteKind } from "./paid-routes";
 import { buildSessionIdempotencyKey } from "./session-idempotency";
 import {
   applySessionIncrement,
+  applySessionRelease,
   applySessionRevoke,
   createGrantFromPut,
 } from "./session-ledger-ops";
@@ -80,6 +81,17 @@ export type SessionStore = {
   ): Promise<
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
+  >;
+  /**
+   * Refund one reserved call unit after pre-send upstream failure.
+   * Pass `reservedAtMs` from the matching increment to drop that stamp.
+   */
+  release(
+    jti: string,
+    reservedAtMs?: number,
+  ): Promise<
+    | { ok: true; grant: SessionGrant }
+    | { ok: false; reason: "missing" | "empty" }
   >;
   revoke(jti: string): Promise<boolean>;
 };
@@ -152,6 +164,20 @@ export class InMemorySessionStore implements SessionStore {
     const current = this.byJti.get(jti);
     // Do not drop idempotency on expiry — remint must stay blocked.
     const result = applySessionIncrement(current, nowMs);
+    if (result.ok) {
+      this.byJti.set(jti, result.grant);
+    }
+    return result;
+  }
+
+  async release(
+    jti: string,
+    reservedAtMs?: number,
+  ): Promise<
+    | { ok: true; grant: SessionGrant }
+    | { ok: false; reason: "missing" | "empty" }
+  > {
+    const result = applySessionRelease(this.byJti.get(jti), reservedAtMs);
     if (result.ok) {
       this.byJti.set(jti, result.grant);
     }

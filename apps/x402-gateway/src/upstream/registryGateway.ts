@@ -14,7 +14,18 @@ import {
   buildSignedPaymentHeader,
   stripCallerIdentityHeaders,
 } from "./headers";
-import type { UpstreamForwardContext, UpstreamForwarder } from "./types";
+import {
+  mcpSessionPrimeFailureResponse,
+  primeRegistryMcpSession,
+  resolveMcpMethodForPrime,
+  shouldPrimeMcpSession,
+  teardownRegistryMcpSession,
+} from "./mcp-session";
+import {
+  markPaidHopDispatched,
+  type UpstreamForwardContext,
+  type UpstreamForwarder,
+} from "./types";
 
 export type RegistryGatewayConfig = {
   /** Absolute https base URL (or http loopback for tests). */
@@ -28,9 +39,18 @@ export type RegistryGatewayConfig = {
   signingKey: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** Dedicated MCP DELETE deadline (Lead 3). Default 2s. */
+  teardownTimeoutMs?: number;
+  /**
+   * Schedule background work (Cloudflare `ctx.waitUntil`). When set, MCP
+   * session DELETE runs after the paid response returns. When omitted, DELETE
+   * is awaited inline (unit tests that do not inject a scheduler).
+   */
+  scheduleBackground?: (work: Promise<unknown>) => void;
 };
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_TEARDOWN_TIMEOUT_MS = 2_000;
 
 export function isAllowedRegistryBaseUrl(baseUrl: string): boolean {
   try {
@@ -70,10 +90,14 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
   private readonly config: Required<
     Pick<
       RegistryGatewayConfig,
-      "baseUrl" | "paymentAud" | "signingKey" | "timeoutMs"
+      | "baseUrl"
+      | "paymentAud"
+      | "signingKey"
+      | "timeoutMs"
+      | "teardownTimeoutMs"
     >
   > &
-    Pick<RegistryGatewayConfig, "fetchImpl">;
+    Pick<RegistryGatewayConfig, "fetchImpl" | "scheduleBackground">;
 
   constructor(config: RegistryGatewayConfig) {
     if (!isAllowedRegistryBaseUrl(config.baseUrl)) {
@@ -88,7 +112,30 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       signingKey: config.signingKey,
       fetchImpl: config.fetchImpl,
       timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      teardownTimeoutMs:
+        config.teardownTimeoutMs ?? DEFAULT_TEARDOWN_TIMEOUT_MS,
+      scheduleBackground: config.scheduleBackground,
     };
+  }
+
+  /** Prefer waitUntil when wired; otherwise await so harnesses observe DELETE. */
+  private async runTeardown(work: Promise<unknown>): Promise<void> {
+    const schedule = this.config.scheduleBackground;
+    if (schedule) {
+      try {
+        schedule(work);
+      } catch {
+        // Lead 5: waitUntil must not fail the paid response after work landed.
+        void work;
+      }
+      return;
+    }
+    await work;
+  }
+
+  private teardownSignal(): AbortSignal {
+    // Lead 3: DELETE must not share the exhausted overall deadline.
+    return AbortSignal.timeout(this.config.teardownTimeoutMs);
   }
 
   async forward(
@@ -120,11 +167,44 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       headers.set(SIGNED_PAYMENT_HEADER, signed);
     }
 
+    const fetchImpl = this.config.fetchImpl ?? fetch;
+    // One overall deadline for prime + tools/call (not stacked per-hop 15s).
+    const overallSignal = AbortSignal.timeout(this.config.timeoutMs);
+    const mcpMethod = await resolveMcpMethodForPrime(request);
+    if (mcpMethod && !request.headers.get("Mcp-Method")?.trim()) {
+      headers.set("Mcp-Method", mcpMethod);
+    }
+
+    let primedSessionId: string | undefined;
+    let primedProtocolVersion: string | undefined;
+    if (shouldPrimeMcpSession(ctx.kind, mcpMethod)) {
+      const primed = await primeRegistryMcpSession({
+        fetchImpl,
+        targetUrl: target.toString(),
+        baseHeaders: headers,
+        requestId: ctx.requestId,
+        signal: overallSignal,
+        teardownTimeoutMs: this.config.teardownTimeoutMs,
+        scheduleBackground: this.config.scheduleBackground,
+      });
+      if (!primed.ok) {
+        return mcpSessionPrimeFailureResponse(primed, ctx.requestId);
+      }
+      primedSessionId = primed.sessionId;
+      primedProtocolVersion = primed.protocolVersion;
+      headers.set("mcp-session-id", primed.sessionId);
+      headers.set("MCP-Protocol-Version", primed.protocolVersion);
+      // tools/call body may differ from the original Content-Length.
+      headers.delete("content-length");
+      headers.delete("transfer-encoding");
+      headers.delete("content-encoding");
+    }
+
     const init: RequestInit = {
       method: request.method,
       headers,
       redirect: "manual",
-      signal: AbortSignal.timeout(this.config.timeoutMs),
+      signal: overallSignal,
     };
     if (request.method !== "GET" && request.method !== "HEAD") {
       init.body = request.body;
@@ -132,11 +212,34 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       init.duplex = "half";
     }
 
-    const fetchImpl = this.config.fetchImpl ?? fetch;
+    // Lead 2 / N1: mark dispatched only after fetchImpl is successfully
+    // invoked. If the overall deadline was already aborted (prime burned the
+    // budget) or fetchImpl throws before returning a promise, do not charge.
+    // Once the hop promise exists, keep the unit on later rejection (timeout
+    // mid-flight, connection reset after send, etc.).
+    let paidHopDispatched = false;
+    let upstream: Response;
     try {
-      return await fetchImpl(target.toString(), init);
+      if (overallSignal.aborted) {
+        throw new DOMException("The operation was aborted.", "AbortError");
+      }
+      const pending = fetchImpl(target.toString(), init);
+      paidHopDispatched = true;
+      upstream = await pending;
     } catch {
-      return new Response(
+      if (primedSessionId) {
+        await this.runTeardown(
+          teardownRegistryMcpSession({
+            fetchImpl,
+            targetUrl: target.toString(),
+            baseHeaders: headers,
+            sessionId: primedSessionId,
+            signal: this.teardownSignal(),
+            protocolVersion: primedProtocolVersion,
+          }),
+        );
+      }
+      const unavailable = new Response(
         JSON.stringify({
           error: "upstream_unavailable",
           message: "Registry gateway request failed.",
@@ -149,6 +252,26 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
           },
         },
       );
+      return paidHopDispatched
+        ? markPaidHopDispatched(unavailable)
+        : unavailable;
     }
+
+    if (primedSessionId) {
+      // Lead C: when scheduleBackground (waitUntil) is set, return paid
+      // response without waiting on DELETE. Lead 3: dedicated teardown signal.
+      await this.runTeardown(
+        teardownRegistryMcpSession({
+          fetchImpl,
+          targetUrl: target.toString(),
+          baseHeaders: headers,
+          sessionId: primedSessionId,
+          signal: this.teardownSignal(),
+          protocolVersion: primedProtocolVersion,
+        }),
+      );
+    }
+
+    return markPaidHopDispatched(upstream);
   }
 }

@@ -152,6 +152,13 @@ describe("in-memory durable shim SessionStore", () => {
     if (bumped.ok) {
       expect(bumped.grant.callCount).toBe(1);
     }
+    const released = await store.release("jti-1");
+    expect(released.ok).toBe(true);
+    if (released.ok) {
+      expect(released.grant.callCount).toBe(0);
+    }
+    const rebumped = await store.increment("jti-1", Date.now());
+    expect(rebumped.ok).toBe(true);
 
     expect(await store.revoke("jti-1")).toBe(true);
     const after = await store.getByJti("jti-1");

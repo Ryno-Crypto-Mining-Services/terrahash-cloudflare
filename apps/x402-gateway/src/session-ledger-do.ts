@@ -89,66 +89,87 @@ async function scheduleExpiryAlarm(
 export class SessionLedgerDO {
   readonly #kv: SessionLedgerKv;
   readonly #storage: SessionLedgerDurableStorage;
+  /**
+   * Serialize fetch + alarm across awaits (AppSec Lead 1 / N3). Head-of-line
+   * blocking under a hung storage op is accepted for correctness; prefer
+   * Cloudflare `blockConcurrencyWhile` / input gates when this class
+   * subclasses `DurableObject`. Until then the instance chain is defense
+   * in depth against unlocked RMW — not a fairness scheduler.
+   */
+  #exclusiveChain: Promise<unknown> = Promise.resolve();
 
   constructor(state: SessionLedgerDurableState, _env?: unknown) {
     this.#storage = state.storage;
     this.#kv = durableStorageAsKv(state.storage);
   }
 
+  #runExclusive<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.#exclusiveChain.then(run, run);
+    this.#exclusiveChain = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
   async fetch(request: Request): Promise<Response> {
-    // Clone before RPC consumes the body so we can arm an expiry alarm.
-    const alarmProbe = request.method === "POST" ? request.clone() : null;
-    const response = await handleSessionLedgerRpc(request, this.#kv);
-    if (response.ok && alarmProbe) {
-      try {
-        const body = (await alarmProbe.json()) as {
-          op?: string;
-          input?: { expiresAtMs?: number };
-        };
-        if (
-          body?.op === "put" &&
-          typeof body.input?.expiresAtMs === "number" &&
-          Number.isFinite(body.input.expiresAtMs)
-        ) {
-          await scheduleExpiryAlarm(this.#storage, body.input.expiresAtMs);
+    return this.#runExclusive(async () => {
+      // Clone before RPC consumes the body so we can arm an expiry alarm.
+      const alarmProbe = request.method === "POST" ? request.clone() : null;
+      const response = await handleSessionLedgerRpc(request, this.#kv);
+      if (response.ok && alarmProbe) {
+        try {
+          const body = (await alarmProbe.json()) as {
+            op?: string;
+            input?: { expiresAtMs?: number };
+          };
+          if (
+            body?.op === "put" &&
+            typeof body.input?.expiresAtMs === "number" &&
+            Number.isFinite(body.input.expiresAtMs)
+          ) {
+            await scheduleExpiryAlarm(this.#storage, body.input.expiresAtMs);
+          }
+        } catch {
+          // Ignore alarm scheduling failures — lazy purge still applies.
         }
-      } catch {
-        // Ignore alarm scheduling failures — lazy purge still applies.
       }
-    }
-    return response;
+      return response;
+    });
   }
 
   /** Cloudflare DO alarm hook — compact spent grants (keep idem) when listing works. */
   async alarm(): Promise<void> {
-    if (typeof this.#storage.list !== "function") {
-      return;
-    }
-    const nowMs = Date.now();
-    const entries = await listGrantEntries(this.#storage);
-    await purgeExpiredGrantEntries(this.#kv, entries, nowMs);
-    // Fired alarms are cleared — reschedule for the next still-active grant.
-    const remaining = await listGrantEntries(this.#storage);
-    let nextExpiry: number | null = null;
-    for (const [, raw] of remaining) {
-      try {
-        const grant = JSON.parse(raw) as { expiresAtMs?: number };
-        if (
-          typeof grant.expiresAtMs === "number" &&
-          Number.isFinite(grant.expiresAtMs) &&
-          grant.expiresAtMs > nowMs
-        ) {
-          if (nextExpiry === null || grant.expiresAtMs < nextExpiry) {
-            nextExpiry = grant.expiresAtMs;
-          }
-        }
-      } catch {
-        // Skip corrupt rows; purge already deleted unparseable grant keys.
+    await this.#runExclusive(async () => {
+      if (typeof this.#storage.list !== "function") {
+        return;
       }
-    }
-    if (nextExpiry !== null) {
-      await scheduleExpiryAlarm(this.#storage, nextExpiry, nowMs);
-    }
+      const nowMs = Date.now();
+      const entries = await listGrantEntries(this.#storage);
+      await purgeExpiredGrantEntries(this.#kv, entries, nowMs);
+      // Fired alarms are cleared — reschedule for the next still-active grant.
+      const remaining = await listGrantEntries(this.#storage);
+      let nextExpiry: number | null = null;
+      for (const [, raw] of remaining) {
+        try {
+          const grant = JSON.parse(raw) as { expiresAtMs?: number };
+          if (
+            typeof grant.expiresAtMs === "number" &&
+            Number.isFinite(grant.expiresAtMs) &&
+            grant.expiresAtMs > nowMs
+          ) {
+            if (nextExpiry === null || grant.expiresAtMs < nextExpiry) {
+              nextExpiry = grant.expiresAtMs;
+            }
+          }
+        } catch {
+          // Skip corrupt rows; purge already deleted unparseable grant keys.
+        }
+      }
+      if (nextExpiry !== null) {
+        await scheduleExpiryAlarm(this.#storage, nextExpiry, nowMs);
+      }
+    });
   }
 }
 

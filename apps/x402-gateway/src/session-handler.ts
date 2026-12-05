@@ -4,6 +4,10 @@
  * Enforcement order per ADR. Layer B JWT never forwarded upstream.
  * Keycloak mint failure / upstream ≥400 / timeout → cancel settle (5xx).
  * JSON-RPC errors as HTTP 200 inside a paid session count against cap (no refund).
+ * Call-cap is reserved (increment) before forward. Release only on pre-send
+ * failures (prime / hop never dispatched). Once tools/call is sent, keep the
+ * unit even on timeout/5xx (AppSec PR #82 Lead 2). Concurrent callers cannot
+ * over-serve a callCap (A/B); durable ledger RMW is serialized (Lead 1).
  */
 
 import {
@@ -50,7 +54,12 @@ import {
   SESSION_TOKEN_HEADER,
   SIGNED_PAYMENT_HEADER,
 } from "./upstream/headers";
-import type { UpstreamForwarder } from "./upstream/types";
+import { wasPaidHopDispatched, type UpstreamForwarder } from "./upstream/types";
+
+/** N2: release on throw only when the paid hop was never marked dispatched. */
+function shouldReleaseAfterForwardThrow(err: unknown): boolean {
+  return !wasPaidHopDispatched(err);
+}
 
 export type SessionPaymentProof = {
   /** CAIP-10 payer (e.g. eip155:84532:0x…). */
@@ -271,6 +280,67 @@ function passUpstreamOrRejectStream(
   return withHeaders(upstream, requestId, sessionToken);
 }
 
+/** Best-effort refund of a reserved call unit after a pre-send failure. */
+async function releaseReservedCall(
+  store: SessionStore,
+  jti: string,
+  reservedAtMs?: number,
+): Promise<void> {
+  try {
+    await store.release(jti, reservedAtMs);
+  } catch {
+    // Ledger outage on refund: leave the reservation (over-count) rather than
+    // converting an upstream_error into a misleading 503.
+  }
+}
+
+/**
+ * After a reserved forward: keep the unit once the paid hop was dispatched
+ * (Lead 2). Otherwise release on ≥400 / streaming. Non-streaming 2xx always
+ * keeps the reservation (including JSON-RPC tool errors as HTTP 200).
+ */
+async function finishReservedPaidUpstream(
+  store: SessionStore,
+  jti: string,
+  reservedAtMs: number,
+  upstream: Response,
+  requestId: string,
+  sessionToken: string | undefined,
+  upstreamError: Response,
+): Promise<Response> {
+  const hopSent = wasPaidHopDispatched(upstream);
+  if (upstream.status >= 400) {
+    if (!hopSent) {
+      await releaseReservedCall(store, jti, reservedAtMs);
+    }
+    return upstreamError;
+  }
+  if (isStreamingUpstreamContentType(upstream.headers.get("content-type"))) {
+    cancelUpstreamBody(upstream);
+    // Streaming reject is after a dispatched hop — keep the unit (Lead 2).
+    if (!hopSent) {
+      await releaseReservedCall(store, jti, reservedAtMs);
+    }
+    return upstreamError;
+  }
+  return withHeaders(upstream, requestId, sessionToken);
+}
+
+function paidUpstreamErrorResponse(
+  requestId: string,
+  sessionToken?: string,
+): Response {
+  const body: Record<string, unknown> = { error: "upstream_error" };
+  if (sessionToken) {
+    body.session_issued = true;
+  }
+  return withHeaders(
+    jsonResponse(body, 502, requestId),
+    requestId,
+    sessionToken,
+  );
+}
+
 export async function handlePaidSessionRequest(
   request: Request,
   requestId: string,
@@ -404,32 +474,35 @@ export async function handlePaidSessionRequest(
     if (!grant || grant.revoked || grant.price !== row.price) {
       return challenge402(row, requestId);
     }
-    const bumped = await deps.store.increment(verified.claims.jti, nowMs);
-    if (!bumped.ok) {
+    // Reserve call unit before forward (closes concurrent over-serve + ledger
+    // throw before paid work). Release only if the paid hop never dispatched.
+    const reserved = await deps.store.increment(verified.claims.jti, nowMs);
+    if (!reserved.ok) {
       return challenge402(row, requestId);
     }
-    const upstream = await forwardWithKeycloak({
-      payer: verified.claims.sub,
-      settleRef: verified.claims.settle_ref,
-      sessionExp: verified.claims.exp,
-    });
-    if (upstream.status >= 400) {
-      // Normalize to 502 so registry/IdP 4xx codes are not echoed to clients
-      // (same contract as the paid open path after grant).
-      return withHeaders(
-        jsonResponse(
-          {
-            error: "upstream_error",
-            session_issued: true,
-          },
-          502,
-          requestId,
-        ),
-        requestId,
-        existingToken,
-      );
+    let upstream: Response;
+    try {
+      upstream = await forwardWithKeycloak({
+        payer: verified.claims.sub,
+        settleRef: verified.claims.settle_ref,
+        sessionExp: verified.claims.exp,
+      });
+    } catch (err) {
+      // N2: release only when the paid hop was never marked dispatched.
+      if (shouldReleaseAfterForwardThrow(err)) {
+        await releaseReservedCall(deps.store, verified.claims.jti, nowMs);
+      }
+      throw err;
     }
-    return passUpstreamOrRejectStream(upstream, requestId, existingToken);
+    return finishReservedPaidUpstream(
+      deps.store,
+      verified.claims.jti,
+      nowMs,
+      upstream,
+      requestId,
+      existingToken,
+      paidUpstreamErrorResponse(requestId, existingToken),
+    );
   }
 
   // session_continuing (tasks/get|cancel, notifications/cancelled, …)
@@ -612,45 +685,49 @@ export async function handlePaidSessionRequest(
     }
   }
 
-  const bumped = await deps.store.increment(grant.jti, nowMs);
-  if (!bumped.ok) {
+  // Reserve before forward so concurrent callers cannot over-serve callCap
+  // and ledger failures cannot leave paid work uncounted (AppSec PR #82 A/B).
+  // Release only when the paid hop never dispatched (Lead 2).
+  const reserved = await deps.store.increment(grant.jti, nowMs);
+  if (!reserved.ok) {
     return challenge402(row, requestId);
   }
 
-  const upstream = await deps.forwarder.forward(
-    {
-      requestId,
-      kind: row.kind,
-      slug: row.slug,
-      gatewayPath: row.gatewayPath,
-      idpAccessToken: probe.accessToken,
-      payment: {
-        payer: grant.payer,
-        settleRef: grant.settleRef,
-        sessionExp: Math.floor(grant.expiresAtMs / 1000),
-      },
-    },
-    request,
-  );
-  if (upstream.status >= 400) {
-    // Buyer already paid and grant exists — still return the session token
-    // so the client can retry within the entitlement window. Body flag helps
-    // clients that only inspect JSON on non-2xx (Gate 2 Hermes connectors).
-    // Do not echo upstream_status (internal registry/IdP codes).
-    return withHeaders(
-      jsonResponse(
-        {
-          error: "upstream_error",
-          session_issued: true,
-        },
-        502,
+  let upstream: Response;
+  try {
+    upstream = await deps.forwarder.forward(
+      {
         requestId,
-      ),
-      requestId,
-      sessionJwt,
+        kind: row.kind,
+        slug: row.slug,
+        gatewayPath: row.gatewayPath,
+        idpAccessToken: probe.accessToken,
+        payment: {
+          payer: grant.payer,
+          settleRef: grant.settleRef,
+          sessionExp: Math.floor(grant.expiresAtMs / 1000),
+        },
+      },
+      request,
     );
+  } catch (err) {
+    if (shouldReleaseAfterForwardThrow(err)) {
+      await releaseReservedCall(deps.store, grant.jti, nowMs);
+    }
+    throw err;
   }
-  return passUpstreamOrRejectStream(upstream, requestId, sessionJwt);
+  // Buyer already paid and grant exists — still return the session token on
+  // upstream_error so the client can retry within the entitlement window.
+  // Do not echo upstream_status (internal registry/IdP codes).
+  return finishReservedPaidUpstream(
+    deps.store,
+    grant.jti,
+    nowMs,
+    upstream,
+    requestId,
+    sessionJwt,
+    paidUpstreamErrorResponse(requestId, sessionJwt),
+  );
 }
 
 /** Test/mock payment gate: header X-Mock-Payment: payer|settleRef|idem */

@@ -7,6 +7,7 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import worker, { resetKeycloakClientCacheForTests } from "../src/index";
 import type { WorkerEnv } from "../src/env";
+import { verifyLayerBJwt } from "../src/layer-b-jwt";
 import {
   createHeaderMockPaymentGate,
   handlePaidSessionRequest,
@@ -298,9 +299,27 @@ describe("L6 — idempotency bound to price", () => {
     expect(dearToken).toBeTruthy();
     expect(dearToken).not.toBe(cheapToken);
 
-    // Same price replay still reuses the matching grant.
+    // Same price replay still reuses the matching grant (same jti; JWT may
+    // re-sign with a fresh iat within the same second boundary).
     const replay = await open("$0.01");
     expect(replay?.status).toBe(200);
-    expect(replay?.headers.get(SESSION_TOKEN_HEADER)).toBe(cheapToken);
+    const replayToken = replay?.headers.get(SESSION_TOKEN_HEADER);
+    expect(replayToken).toBeTruthy();
+    const cheapClaims = await verifyLayerBJwt(cheapToken!, SIGNING_KEY, {
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+    });
+    const replayClaims = await verifyLayerBJwt(replayToken!, SIGNING_KEY, {
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+    });
+    expect(cheapClaims.ok).toBe(true);
+    expect(replayClaims.ok).toBe(true);
+    if (cheapClaims.ok && replayClaims.ok) {
+      expect(replayClaims.claims.jti).toBe(cheapClaims.claims.jti);
+      expect(replayClaims.claims.price).toBe("$0.01");
+    }
   });
 });

@@ -9,6 +9,10 @@ export type IncrementResult =
   | { ok: true; grant: SessionGrant }
   | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" };
 
+export type ReleaseResult =
+  | { ok: true; grant: SessionGrant }
+  | { ok: false; reason: "missing" | "empty" };
+
 /**
  * Build a grant record for persistence.
  *
@@ -64,6 +68,46 @@ export function applySessionIncrement(
     callCount: grant.callCount + 1,
   };
   return { ok: true, grant: next };
+}
+
+/**
+ * Undo one reserved call unit (AppSec PR #82 A/B + Lead 4 / N4): decrement
+ * callCount and remove the matching reserve timestamp when provided.
+ * Unknown reservedAtMs is idempotent (no decrement / no newest-stamp fallback).
+ * Legacy callers that omit reservedAtMs still pop the newest stamp.
+ */
+export function applySessionRelease(
+  grant: SessionGrant | null | undefined,
+  reservedAtMs?: number,
+): ReleaseResult {
+  if (!grant) {
+    return { ok: false, reason: "missing" };
+  }
+  if (grant.callCount <= 0) {
+    return { ok: false, reason: "empty" };
+  }
+  let recent: number[];
+  if (reservedAtMs !== undefined) {
+    const idx = grant.recentCallAtMs.lastIndexOf(reservedAtMs);
+    if (idx < 0) {
+      // Idempotent: reservation already released or never recorded.
+      return { ok: false, reason: "empty" };
+    }
+    recent = [
+      ...grant.recentCallAtMs.slice(0, idx),
+      ...grant.recentCallAtMs.slice(idx + 1),
+    ];
+  } else {
+    recent = grant.recentCallAtMs.slice(0, -1);
+  }
+  return {
+    ok: true,
+    grant: {
+      ...grant,
+      callCount: grant.callCount - 1,
+      recentCallAtMs: recent,
+    },
+  };
 }
 
 export function applySessionRevoke(
