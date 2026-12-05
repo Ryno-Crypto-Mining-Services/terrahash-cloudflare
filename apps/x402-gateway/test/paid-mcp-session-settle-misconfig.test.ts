@@ -13,9 +13,9 @@ import { resetSessionCdpServerCacheForTests } from "../src/cdp-session-gate";
 import { resetKeycloakClientCacheForTests } from "../src/index";
 import { SESSION_TOKEN_HEADER } from "../src/upstream/headers";
 
-// TA-345: IdP host (localhost) ≠ registry host (127.0.0.1) for settle arm.
+// TA-345 L2: IdP host (*.localhost allowlisted) ≠ registry loopback.
 const TOKEN_URL =
-  "http://localhost:9/realms/mcp-gateway/protocol/openid-connect/token";
+  "http://keycloak.localhost:9/realms/mcp-gateway/protocol/openid-connect/token";
 const TX = "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 const PAYER = "0x0000000000000000000000000000000000000001";
 
@@ -43,7 +43,10 @@ describe("x402 gateway Worker (settle armed, entitlement misconfigured)", () => 
     ): Promise<Response> => {
       const url = String(input instanceof Request ? input.url : input);
 
-      if (url === TOKEN_URL || url.startsWith("http://localhost:9/realms/")) {
+      if (
+        url === TOKEN_URL ||
+        url.startsWith("http://keycloak.localhost:9/realms/")
+      ) {
         return Response.json({
           access_token: "test-kc-access-token",
           expires_in: 300,

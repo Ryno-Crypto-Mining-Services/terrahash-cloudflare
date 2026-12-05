@@ -110,12 +110,13 @@ export type WorkerEnv = {
    */
   REGISTRY_GATEWAY_BASE_URL?: string;
   /**
-   * Optional Workers service-binding Fetcher for registry hops (TA-345).
-   * When present, MCP prime / tools/call / DELETE use this channel instead of
-   * the public outbound pool shared with Keycloak. Default-off — wrangler must
-   * declare the binding; not committed armed. Typed as opaque object;
-   * dispatch uses Reflect.get(…, "fetch") (no literal fetch call site —
-   * forbid-outbound-fetch scans this file).
+   * Optional same-account Workers service-binding Fetcher for settle-armed
+   * registry hops (TA-345 / AppSec #89 L1). Unused while session settle is
+   * off (mint-smoke). Wrangler `services[].service` name is the ops identity
+   * pin; outbound host must match allowlisted REGISTRY_GATEWAY_BASE_URL.
+   * Default-off — not committed armed. Typed as opaque object; dispatch uses
+   * Reflect.get(…, "fetch") (no literal fetch call site — forbid-outbound-fetch
+   * scans this file).
    */
   REGISTRY_GATEWAY?: object;
   /** Keycloak token endpoint (binding; do not hardcode hostname). */

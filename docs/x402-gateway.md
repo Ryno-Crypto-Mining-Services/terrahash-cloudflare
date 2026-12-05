@@ -89,7 +89,7 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 | `CF_ACCESS_CLIENT_ID`                    | Optional Access service-token Client ID for intake behind Cloudflare Access (`origin.api`). Pair with secret — both or neither               |
 | `CF_ACCESS_CLIENT_SECRET`                | Optional Access service-token Client Secret → `CF-Access-Client-Secret`. Required with Client ID for Access-gated intake                     |
 | `REGISTRY_GATEWAY_BASE_URL`              | Allowlisted registry gateway base (session forward). Not `ORIGIN_BASE_URL`.                                                                  |
-| `REGISTRY_GATEWAY` (service binding)     | Optional same-account Worker Fetcher for registry hops (TA-345). Default-off; not committed armed. Cannot target an external hostname.       |
+| `REGISTRY_GATEWAY` (service binding)     | Optional same-account Worker Fetcher for settle-armed registry hops only (TA-345). Default-off; wrangler `service` name is the ops pin.      |
 | `KEYCLOAK_TOKEN_URL` / `KEYCLOAK_ISSUER` | Keycloak token/issuer URLs (bindings; do not hardcode host)                                                                                  |
 | `X402_IDP_PRIVATE_KEY_MCP`               | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-mcp` (required for live client-jwt)                                               |
 | `X402_IDP_PRIVATE_KEY_AGENT`             | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-agent`                                                                            |
@@ -230,29 +230,36 @@ client `A2A-Version` / `a2a+json` Accept are stripped, not forwarded.
 Outbound `Connection` / `Keep-Alive` remain ignored by the Workers runtime.
 **TA-345 (MCP prime transport isolation):** when
 `X402_PAID_MCP_SESSION_SETTLE_ENABLED` arms CDP session settle, the Worker
-**fail-closes** (paid path `404`) unless Keycloak token hostname ≠
-`REGISTRY_GATEWAY_BASE_URL` hostname **or** an optional `REGISTRY_GATEWAY`
-service-binding Fetcher is present. Registry hops (MCP prime / tools/call /
-DELETE) use the Fetcher when bound; Keycloak keeps the public token URL.
-There is **no** TypeError initialize retry (AppSec C1). Mint-smoke (settle
-flag off) is unchanged and may still share a hostname. Ops must set a
-distinct registry hostname and/or binding before re-arming settle — this
-doc does not authorize DNS/Tunnel/wrangler apply. `apps/edge-gateway` is
-**not** refreshed by this path — Phase 2 handoff still applies
+**fail-closes** (paid path `404`) unless **normalized** Keycloak token
+hostname ≠ `REGISTRY_GATEWAY_BASE_URL` hostname **or** an optional
+`REGISTRY_GATEWAY` same-account Worker Fetcher is present. Hostname compare
+strips trailing dots and treats `localhost` / `127.0.0.1` / `::1` as one
+loopback identity. Registry hops (MCP prime / tools/call / DELETE) use the
+Fetcher **only while settle is armed**; mint-smoke never injects it.
+Outbound Fetcher URLs must still match the allowlisted registry base host.
+Keycloak keeps the public token URL. There is **no** TypeError initialize
+retry (AppSec C1). Mint-smoke (settle flag off) is unchanged and may still
+share a hostname. Ops must set a distinct registry hostname and/or binding
+before re-arming settle — this doc does not authorize DNS/Tunnel/wrangler
+apply. `apps/edge-gateway` is **not** refreshed by this path — Phase 2
+handoff still applies
 (`docs/handoff/x402-registry-phase2-edge-gateway.md`).
 
 **TA-345 ops levers (default-off — Elvis yes required before apply):**
 
-1. **Hostname split (external registry):** set `REGISTRY_GATEWAY_BASE_URL` to a
-   host distinct from `KEYCLOAK_TOKEN_URL` (Tunnel/DNS). Prefer this when the
-   registry origin is not another Worker in the same Cloudflare account.
-2. **Same-account Worker service binding (optional):** only when a Worker in
-   the **same account** fronts registry hops. HTTP service bindings cannot
-   point at an arbitrary external hostname.
+1. **Hostname split (preferred for a non-Worker registry origin):** set
+   `REGISTRY_GATEWAY_BASE_URL` to a host distinct from `KEYCLOAK_TOKEN_URL`
+   (Tunnel/DNS). Loopback aliases alone are not isolation.
+2. **Same-account Worker service binding (optional, settle-armed only):**
+   wrangler `services[].service` must name another Worker in the **same
+   Cloudflare account**. That script name is the ops identity pin. HTTP
+   service bindings **cannot** target an arbitrary external hostname or
+   URL — use hostname split for non-Worker registry origins.
 
 ```jsonc
 {
-  // Example only — Elvis-named same-account Worker script; not an external URL.
+  // Example only — Elvis-named same-account Worker script (ops identity pin).
+  // Not a hostname/URL. Unused while X402_PAID_MCP_SESSION_SETTLE_ENABLED=false.
   "services": [
     {
       "binding": "REGISTRY_GATEWAY",

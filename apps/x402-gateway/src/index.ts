@@ -68,7 +68,7 @@ import { RegistryGatewayForwarder } from "./upstream/registryGateway";
 import {
   hasRegistryGatewayFetcher,
   registryTransportIsolated,
-  resolveRegistryFetchImpl,
+  resolvePaidRegistryFetchImpl,
 } from "./upstream/transport";
 
 /** Exported for wrangler when SESSION_LEDGER binding is enabled (default-off). */
@@ -214,7 +214,14 @@ async function handleFetch(
       ) {
         return textResponse("Not Found", 404, requestId);
       }
-      const registryFetch = resolveRegistryFetchImpl(env);
+      // AppSec #89 L1: REGISTRY_GATEWAY only when settle armed (mint-smoke
+      // keeps public fetch). Wrangler `service` name is the ops identity pin;
+      // wrap also pins request host to allowlisted REGISTRY_GATEWAY_BASE_URL.
+      const registryFetch = resolvePaidRegistryFetchImpl({
+        sessionSettle,
+        env,
+        registryBaseUrl: baseUrl,
+      });
       const forwarder = new RegistryGatewayForwarder({
         baseUrl,
         paymentAud: paymentContextAud(env),

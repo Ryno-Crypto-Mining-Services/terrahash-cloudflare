@@ -177,10 +177,10 @@ export default defineConfig({
                 X402_ENTITLEMENT_INTAKE_URL:
                   "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
                 X402_ENTITLEMENT_SHARED_SECRET: "test-hmac-secret-not-live",
-                // TA-345: settle-armed Miniflare must isolate IdP vs registry hosts.
+                // TA-345 L2: real host split (loopback aliases are not isolation).
                 REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",
                 KEYCLOAK_TOKEN_URL:
-                  "http://localhost:9/realms/mcp-gateway/protocol/openid-connect/token",
+                  "http://keycloak.localhost:9/realms/mcp-gateway/protocol/openid-connect/token",
                 X402_SESSION_SIGNING_KEY: "test-session-signing-key-not-secret",
                 X402_PAYMENT_CONTEXT_SIGNING_KEY:
                   "test-payment-context-key-not-secret",
@@ -219,10 +219,10 @@ export default defineConfig({
                 X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
                 // Report armed without intake → misconfigured → grant fail-closed.
                 X402_ENTITLEMENT_REPORT_ENABLED: "true",
-                // TA-345: settle-armed Miniflare must isolate IdP vs registry hosts.
+                // TA-345 L2: real host split (loopback aliases are not isolation).
                 REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",
                 KEYCLOAK_TOKEN_URL:
-                  "http://localhost:9/realms/mcp-gateway/protocol/openid-connect/token",
+                  "http://keycloak.localhost:9/realms/mcp-gateway/protocol/openid-connect/token",
                 X402_SESSION_SIGNING_KEY: "test-session-signing-key-not-secret",
                 X402_PAYMENT_CONTEXT_SIGNING_KEY:
                   "test-payment-context-key-not-secret",
