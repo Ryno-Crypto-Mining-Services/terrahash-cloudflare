@@ -31,8 +31,29 @@ import {
  */
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 
+/** MCP Streamable HTTP protocol versions are ISO calendar dates (YYYY-MM-DD). */
+const MCP_PROTOCOL_VERSION_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 const SESSION_HEADER = "mcp-session-id";
 const PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version";
+
+/**
+ * Accept only header-safe date-form protocol versions. Invalid negotiate
+ * strings (CRLF / NUL / free text) must not reach Headers.set after prime —
+ * that throw orphans the upstream session without DELETE (AppSec L3).
+ */
+export function normalizeMcpProtocolVersion(
+  value: string | undefined,
+): string {
+  if (!value) {
+    return MCP_PROTOCOL_VERSION;
+  }
+  const trimmed = value.trim();
+  if (!MCP_PROTOCOL_VERSION_RE.test(trimmed)) {
+    return MCP_PROTOCOL_VERSION;
+  }
+  return trimmed;
+}
 
 /** Body-framing headers must not be cloned onto differently sized hop bodies. */
 const BODY_FRAMING_HEADERS = [
@@ -162,7 +183,10 @@ export function registryHopHeaders(
     headers.delete(SESSION_HEADER);
   }
   if (options?.protocolVersion) {
-    headers.set(PROTOCOL_VERSION_HEADER, options.protocolVersion);
+    headers.set(
+      PROTOCOL_VERSION_HEADER,
+      normalizeMcpProtocolVersion(options.protocolVersion),
+    );
   } else {
     headers.delete(PROTOCOL_VERSION_HEADER);
   }
@@ -178,8 +202,10 @@ function parseNegotiatedProtocolVersion(body: unknown): string | undefined {
   if (typeof version !== "string") {
     return undefined;
   }
-  const trimmed = version.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+  const normalized = normalizeMcpProtocolVersion(version);
+  // Reject garbage that only survived via fallback equality to the pin when
+  // the raw string was non-empty but invalid — still return the pin.
+  return normalized;
 }
 
 async function postJson(
@@ -257,8 +283,9 @@ export async function primeRegistryMcpSession(
   let protocolVersion = MCP_PROTOCOL_VERSION;
   try {
     const initJson: unknown = await initResponse.clone().json();
-    protocolVersion =
-      parseNegotiatedProtocolVersion(initJson) ?? MCP_PROTOCOL_VERSION;
+    protocolVersion = normalizeMcpProtocolVersion(
+      parseNegotiatedProtocolVersion(initJson),
+    );
   } catch {
     // Keep offered pin when initialize body is non-JSON.
   }
@@ -322,7 +349,7 @@ export async function teardownRegistryMcpSession(
   const headers = registryHopHeaders(deps.baseHeaders, "tools/call", {
     sessionId: deps.sessionId,
     includePayment: false,
-    protocolVersion: deps.protocolVersion ?? MCP_PROTOCOL_VERSION,
+    protocolVersion: normalizeMcpProtocolVersion(deps.protocolVersion),
   });
   headers.delete("Mcp-Method");
   headers.delete("content-type");

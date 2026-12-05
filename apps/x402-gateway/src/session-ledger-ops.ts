@@ -6,7 +6,7 @@
 import type { SessionGrant, SessionPutInput } from "./session-store";
 
 export type IncrementResult =
-  | { ok: true; grant: SessionGrant }
+  | { ok: true; grant: SessionGrant; reservedAtMs: number }
   | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" };
 
 export type ReleaseResult =
@@ -61,13 +61,19 @@ export function applySessionIncrement(
   if (recent.length >= grant.rateLimit) {
     return { ok: false, reason: "rate" };
   }
-  recent.push(nowMs);
+  // N4 residual: same-ms concurrent reserves must not share a stamp, or a
+  // later release can pop the wrong reservation via lastIndexOf.
+  let reservedAtMs = nowMs;
+  while (recent.includes(reservedAtMs)) {
+    reservedAtMs += 1;
+  }
+  recent.push(reservedAtMs);
   const next: SessionGrant = {
     ...grant,
     recentCallAtMs: recent,
     callCount: grant.callCount + 1,
   };
-  return { ok: true, grant: next };
+  return { ok: true, grant: next, reservedAtMs };
 }
 
 /**

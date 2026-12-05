@@ -480,6 +480,7 @@ export async function handlePaidSessionRequest(
     if (!reserved.ok) {
       return challenge402(row, requestId);
     }
+    const reservedAtMs = reserved.reservedAtMs;
     let upstream: Response;
     try {
       upstream = await forwardWithKeycloak({
@@ -490,14 +491,14 @@ export async function handlePaidSessionRequest(
     } catch (err) {
       // N2: release only when the paid hop was never marked dispatched.
       if (shouldReleaseAfterForwardThrow(err)) {
-        await releaseReservedCall(deps.store, verified.claims.jti, nowMs);
+        await releaseReservedCall(deps.store, verified.claims.jti, reservedAtMs);
       }
       throw err;
     }
     return finishReservedPaidUpstream(
       deps.store,
       verified.claims.jti,
-      nowMs,
+      reservedAtMs,
       upstream,
       requestId,
       existingToken,
@@ -692,6 +693,7 @@ export async function handlePaidSessionRequest(
   if (!reserved.ok) {
     return challenge402(row, requestId);
   }
+  const reservedAtMs = reserved.reservedAtMs;
 
   let upstream: Response;
   try {
@@ -712,7 +714,7 @@ export async function handlePaidSessionRequest(
     );
   } catch (err) {
     if (shouldReleaseAfterForwardThrow(err)) {
-      await releaseReservedCall(deps.store, grant.jti, nowMs);
+      await releaseReservedCall(deps.store, grant.jti, reservedAtMs);
     }
     throw err;
   }
@@ -722,7 +724,7 @@ export async function handlePaidSessionRequest(
   return finishReservedPaidUpstream(
     deps.store,
     grant.jti,
-    nowMs,
+    reservedAtMs,
     upstream,
     requestId,
     sessionJwt,

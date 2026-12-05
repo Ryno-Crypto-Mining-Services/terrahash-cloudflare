@@ -79,7 +79,7 @@ export type SessionStore = {
     jti: string,
     nowMs?: number,
   ): Promise<
-    | { ok: true; grant: SessionGrant }
+    | { ok: true; grant: SessionGrant; reservedAtMs: number }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   >;
   /**
@@ -158,7 +158,7 @@ export class InMemorySessionStore implements SessionStore {
     jti: string,
     nowMs: number = Date.now(),
   ): Promise<
-    | { ok: true; grant: SessionGrant }
+    | { ok: true; grant: SessionGrant; reservedAtMs: number }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   > {
     const current = this.byJti.get(jti);

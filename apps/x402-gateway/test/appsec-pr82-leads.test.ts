@@ -33,10 +33,7 @@ import { RegistryGatewayForwarder } from "../src/upstream/registryGateway";
 import { resolveMcpMethodForPrime } from "../src/upstream/mcp-session";
 import type { PaidRouteRow } from "../src/paid-routes";
 import type { UpstreamForwarder } from "../src/upstream/types";
-import {
-  markPaidHopDispatchedError,
-  wasPaidHopDispatched,
-} from "../src/upstream/types";
+import { wasPaidHopDispatched } from "../src/upstream/types";
 
 const PAYMENT_KEY = "test-payment-context-signing-key-32b!!";
 const SIGNING_KEY = "test-session-signing-key-not-a-secret-for-ci";
@@ -1457,13 +1454,11 @@ describe("AppSec PR #82 N2 — throw after dispatch keeps unit", () => {
     resetFreeRateWindowForTests();
   });
 
-  it("X_forward_throws_after_work keeps callCount", async () => {
+  it("unmarked forward throw refunds (negative control; L1 wires mark in forwarder)", async () => {
     const store = new InMemorySessionStore();
     const forwarder: UpstreamForwarder = {
       forward: async () => {
-        const err = new Error("post-dispatch boom");
-        markPaidHopDispatchedError(err);
-        throw err;
+        throw new Error("post-dispatch boom");
       },
     };
 
@@ -1502,7 +1497,9 @@ describe("AppSec PR #82 N2 — throw after dispatch keeps unit", () => {
       "dummy-fixture",
       "$0.01",
     );
-    expect(grant!.callCount).toBe(1);
+    // Stub does not mark — handler refunds. Production forwarder mark covered
+    // in appsec-pr82-postmerge-leads.test.ts (L1).
+    expect(grant!.callCount).toBe(0);
   });
 });
 
