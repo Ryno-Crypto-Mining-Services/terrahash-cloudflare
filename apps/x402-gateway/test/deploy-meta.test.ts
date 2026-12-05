@@ -22,6 +22,44 @@ describe("deploy-meta visibility", () => {
     expect(workerVersionId({})).toBeUndefined();
   });
 
+  it("drops version ids with CR/LF/NUL so header attach never throws", async () => {
+    expect(
+      workerVersionId({
+        CF_VERSION_METADATA: { id: "bad\r\nid" },
+      }),
+    ).toBeUndefined();
+    expect(
+      workerVersionId({
+        CF_VERSION_METADATA: { id: "bad\0id" },
+      }),
+    ).toBeUndefined();
+
+    const base = new Response("ok", { status: 200 });
+    const wrapped = attachWorkerDeployHeaders(base, {
+      CF_VERSION_METADATA: { id: "evil\nversion" },
+    });
+    expect(wrapped.status).toBe(200);
+    expect(wrapped.headers.get(WORKER_VERSION_HEADER)).toBeNull();
+    expect(await wrapped.text()).toBe("ok");
+  });
+
+  it("healthz omits worker_version when metadata id is unsafe", async () => {
+    const env = {
+      SERVICE_NAME: "x402-gateway",
+      MONETIZATION_GATEWAY_MODE: "stub",
+      X402_SETTLE_MODE: "stub",
+      CF_VERSION_METADATA: { id: "bad\rversion" },
+    } as WorkerEnv;
+    const res = await worker.fetch(
+      new Request("https://example.test/healthz"),
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get(WORKER_VERSION_HEADER)).toBeNull();
+    const body = (await res.json()) as { worker_version?: string };
+    expect(body.worker_version).toBeUndefined();
+  });
+
   it("attaches version id without tag and without dropping body", async () => {
     const base = new Response(JSON.stringify({ ok: true }), {
       status: 200,

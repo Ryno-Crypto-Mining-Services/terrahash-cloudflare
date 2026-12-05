@@ -24,15 +24,39 @@ export type DeployMetaEnv = {
   CF_VERSION_METADATA?: WorkerVersionMetadata;
 };
 
+/**
+ * Drop version ids that contain CR/LF/NUL or other ASCII controls so
+ * Headers.set / healthz never throw (AppSec L1 / workerd).
+ */
+export function sanitizeWorkerVersionId(
+  raw: string | undefined,
+): string | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const id = raw.trim();
+  if (id.length === 0) {
+    return undefined;
+  }
+  for (let i = 0; i < id.length; i += 1) {
+    const code = id.charCodeAt(i);
+    // Reject NUL, CR, LF, and all other C0 controls + DEL.
+    if (code <= 0x1f || code === 0x7f) {
+      return undefined;
+    }
+  }
+  return id;
+}
+
 export function workerVersionId(env: DeployMetaEnv): string | undefined {
-  const id = env.CF_VERSION_METADATA?.id?.trim();
-  return id && id.length > 0 ? id : undefined;
+  return sanitizeWorkerVersionId(env.CF_VERSION_METADATA?.id);
 }
 
 /**
  * Attach deploy identity headers. Always strips reserved version headers first
  * so upstream/caller values cannot spoof deploy identity. Sets version id only
- * when the staging (or test) binding is present; never sets the tag header.
+ * when the staging (or test) binding is present and the id is safe; never sets
+ * the tag header.
  */
 export function attachWorkerDeployHeaders(
   response: Response,

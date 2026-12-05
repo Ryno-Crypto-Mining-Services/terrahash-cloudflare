@@ -34,6 +34,7 @@ export default defineConfig({
             "test/appsec-pr82-leads.test.ts",
             "test/appsec-pr82-postmerge-leads.test.ts",
             "test/deploy-meta.test.ts",
+            "test/appsec-pr85-leads.test.ts",
             "test/idp-assertion.test.ts",
             "test/durable-session-store.test.ts",
             "test/obo-subject-scope.test.ts",

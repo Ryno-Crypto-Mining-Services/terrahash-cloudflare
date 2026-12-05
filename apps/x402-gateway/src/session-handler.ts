@@ -375,21 +375,34 @@ async function scheduleOrphanRelease(
  * keeps the reservation (including JSON-RPC tool errors as HTTP 200).
  * N-3: clear open reconcile id whenever the unit is kept.
  */
+/** Client-visible fields on Worker-authored paid 502 bodies (AppSec L2). */
+const WORKER_AUTHORED_ERROR_FIELDS = [
+  "error",
+  "upstream_stage",
+  "reason",
+] as const;
+
 /**
  * Keep Worker-authored JSON error bodies (prime / registry unavailable) so
- * clients see upstream_stage + reason, while still attaching session_issued.
- * Never pass through registry/upstream payloads (CISO: no status echo).
+ * clients see allowlisted upstream_stage + reason, while attaching
+ * session_issued. Never pass through registry/upstream payloads or extra keys.
  */
 async function withSessionOnWorkerAuthoredError(
   upstream: Response,
   requestId: string,
   sessionToken: string,
 ): Promise<Response> {
-  let body: Record<string, unknown> = { error: "upstream_error" };
+  const body: Record<string, unknown> = { error: "upstream_error" };
   try {
     const parsed: unknown = await upstream.clone().json();
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      body = { ...(parsed as Record<string, unknown>) };
+      const source = parsed as Record<string, unknown>;
+      for (const key of WORKER_AUTHORED_ERROR_FIELDS) {
+        const value = source[key];
+        if (typeof value === "string" && value.length > 0) {
+          body[key] = value;
+        }
+      }
     }
   } catch {
     // Keep default upstream_error when body is non-JSON.
@@ -635,7 +648,13 @@ export async function handlePaidSessionRequest(
           reservationId,
         );
       }
-      throw err;
+      // Align with first-payment path (AppSec L4): paid upstream/forward
+      // failures after a session exists are 502 upstream_error + session,
+      // not a rethrow (outer catch maps unrethrown ledger errors to 503).
+      console.warn(
+        `[x402-session] event=forward_throw request_id=${requestId} session_issued=true`,
+      );
+      return paidUpstreamErrorResponse(requestId, existingToken);
     }
     return finishReservedPaidUpstream(
       deps.store,
