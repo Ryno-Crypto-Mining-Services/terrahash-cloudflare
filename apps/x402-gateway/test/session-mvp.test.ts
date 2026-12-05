@@ -35,6 +35,9 @@ import {
   sanitizeUpstreamResponseHeaders,
   stripCallerIdentityHeaders,
   createRegistryOutboundHeaders,
+  A2A_PROTOCOL_VERSION,
+  A2A_VERSION_HEADER,
+  REGISTRY_AGENT_ACCEPT,
   REGISTRY_UPSTREAM_ACCEPT,
   REQUEST_ID_HEADER,
   SIGNED_PAYMENT_HEADER,
@@ -415,14 +418,83 @@ describe("upstream headers + allowlist", () => {
     expect(stripped.get(SIGNED_PAYMENT_HEADER.toLowerCase())).toBeNull();
   });
 
-  it("builds Worker-authored registry outbound headers without Connection", () => {
-    const headers = createRegistryOutboundHeaders("rid-outbound");
+  it("builds Worker-authored MCP registry outbound headers without Connection", () => {
+    const headers = createRegistryOutboundHeaders("rid-outbound", "mcp");
     expect(headers.get("accept")).toBe(REGISTRY_UPSTREAM_ACCEPT);
     expect(headers.get("connection")).toBeNull();
     expect(headers.get("content-type")).toBe("application/json");
     expect(headers.get(REQUEST_ID_HEADER)).toBe("rid-outbound");
     expect(headers.get("authorization")).toBeNull();
     expect(headers.get("user-agent")).toBeNull();
+    expect(headers.get(A2A_VERSION_HEADER)).toBeNull();
+  });
+
+  it("builds Worker-authored agent outbound headers with A2A-Version (AppSec L1)", () => {
+    const headers = createRegistryOutboundHeaders("rid-agent", "agent");
+    expect(headers.get("accept")).toBe(REGISTRY_AGENT_ACCEPT);
+    expect(headers.get("content-type")).toBe("application/json");
+    expect(headers.get(A2A_VERSION_HEADER)).toBe(A2A_PROTOCOL_VERSION);
+    expect(headers.get("connection")).toBeNull();
+    expect(headers.get(REQUEST_ID_HEADER)).toBe("rid-agent");
+  });
+
+  it("agent forward attaches A2A-Version and JSON Accept (not MCP dual)", async () => {
+    let seenAccept: string | null = null;
+    let seenA2a: string | null = null;
+    let seenClientA2a: string | null = "sentinel";
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: "aud",
+      signingKey: "payment-context-signing-key-for-tests!!",
+      fetchImpl: async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        seenAccept = headers.get("accept");
+        seenA2a = headers.get(A2A_VERSION_HEADER);
+        seenClientA2a = headers.get("x-client-a2a");
+        return new Response("{}", { status: 200 });
+      },
+    });
+    await forwarder.forward(
+      {
+        requestId: "rid-agent-fwd",
+        kind: "agent",
+        slug: "dummy-fixture",
+        gatewayPath: "/agents/dummy-fixture/",
+        idpAccessToken: "kc",
+      },
+      new Request("https://worker.test/v1/paid/agent/dummy-fixture", {
+        method: "POST",
+        headers: {
+          Accept: "application/a2a+json",
+          "A2A-Version": "1.0",
+          "content-type": "application/json",
+          "x-client-a2a": "client-should-not-leak",
+          "Mcp-Method": "message/send",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "message/send",
+          params: {},
+        }),
+      }),
+    );
+    expect(seenAccept).toBe(REGISTRY_AGENT_ACCEPT);
+    expect(seenA2a).toBe(A2A_PROTOCOL_VERSION);
+    expect(seenClientA2a).toBeNull();
+  });
+
+  it("strips client A2A-Version from identity strip path", () => {
+    const stripped = stripCallerIdentityHeaders(
+      new Headers({
+        "A2A-Version": "1.0",
+        "A2A-Extensions": "https://evil.example/x",
+        "Content-Type": "application/json",
+      }),
+    );
+    expect(stripped.get("a2a-version")).toBeNull();
+    expect(stripped.get("a2a-extensions")).toBeNull();
+    expect(stripped.get("content-type")).toBe("application/json");
   });
 
   it("sanitizes upstream response cookies/CORS/Access headers", () => {

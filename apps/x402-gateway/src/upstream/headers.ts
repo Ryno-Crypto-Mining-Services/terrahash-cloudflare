@@ -33,6 +33,10 @@ const STRIP_EXACT = new Set([
   // Protocol version is Worker-authored from initialize negotiation; never
   // trust a client-supplied MCP-Protocol-Version on the public edge.
   "mcp-protocol-version",
+  // A2A service parameters are Worker-authored for agent hops; never forward
+  // client A2A-Version / A2A-Extensions onto the shared machine credential.
+  "a2a-version",
+  "a2a-extensions",
   // Client-forged payment / session headers
   "x-terrahash-payment-context",
   "x-terrahash-session-token",
@@ -77,6 +81,22 @@ export const REQUEST_ID_HEADER = "X-Request-ID";
  */
 export const REGISTRY_UPSTREAM_ACCEPT = "application/json, text/event-stream";
 
+/**
+ * A2A 0.3.0 JSON-RPC binding requires Content-Type application/json.
+ * Accept stays JSON-only (no MCP dual SSE negotiation on agent hops).
+ */
+export const REGISTRY_AGENT_ACCEPT = "application/json";
+
+/** A2A service parameter header (spec §3.2.6 / §3.6). */
+export const A2A_VERSION_HEADER = "A2A-Version";
+
+/**
+ * Worker-authored A2A Major.Minor for agent registry hops. Autopilot protocol
+ * lock pins A2A 0.3.0; empty A2A-Version is interpreted as 0.3, but we set it
+ * explicitly so registries that require the header stay compatible.
+ */
+export const A2A_PROTOCOL_VERSION = "0.3";
+
 export function stripCallerIdentityHeaders(source: Headers): Headers {
   const headers = new Headers();
   source.forEach((value, name) => {
@@ -106,12 +126,29 @@ export function applyRegistryUpstreamAccept(headers: Headers): void {
  * hop-by-hop Connection/Keep-Alive (`node:http` docs: "Connection headers are
  * not used. Workers will manage connections automatically."). Same-host
  * Keycloak→registry transport mitigation is force-refresh mint immediately
- * before MCP prime (see KeycloakClientCredentials.getAccessToken forceRefresh)
- * plus TypeError-bounded initialize retry.
+ * before MCP prime (see KeycloakClientCredentials.getAccessToken forceRefresh).
+ *
+ * Kind matters (AppSec #86 L1): MCP gets dual Accept for FastMCP; agent gets
+ * JSON Accept + Worker-authored A2A-Version (never client a2a+json clone).
  */
-export function createRegistryOutboundHeaders(requestId: string): Headers {
+export function createRegistryOutboundHeaders(
+  requestId: string,
+  kind: "mcp" | "agent" = "mcp",
+): Headers {
   const headers = new Headers();
-  applyRegistryUpstreamAccept(headers);
+  switch (kind) {
+    case "mcp":
+      applyRegistryUpstreamAccept(headers);
+      break;
+    case "agent":
+      headers.set("Accept", REGISTRY_AGENT_ACCEPT);
+      headers.set(A2A_VERSION_HEADER, A2A_PROTOCOL_VERSION);
+      break;
+    default: {
+      const _exhaustive: never = kind;
+      throw new Error(`unsupported registry kind: ${String(_exhaustive)}`);
+    }
+  }
   headers.set("content-type", "application/json");
   headers.set(REQUEST_ID_HEADER, requestId);
   return headers;

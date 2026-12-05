@@ -152,8 +152,9 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
     }
 
     // Worker-authored headers only (Gate 2 v12): never clone public client /
-    // edge hop-by-hop or cf-* onto the registry subrequest.
-    const headers = createRegistryOutboundHeaders(ctx.requestId);
+    // edge hop-by-hop or cf-* onto the registry subrequest. Kind selects MCP
+    // dual Accept vs agent A2A-Version (AppSec #86 L1).
+    const headers = createRegistryOutboundHeaders(ctx.requestId, ctx.kind);
     headers.set("Authorization", `Bearer ${ctx.idpAccessToken}`);
 
     if (ctx.payment) {

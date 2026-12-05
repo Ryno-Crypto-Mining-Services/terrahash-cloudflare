@@ -305,6 +305,10 @@ export async function primeRegistryMcpSession(
   try {
     initResponse = await postJson(deps, initHeaders, initBody);
   } catch (firstErr) {
+    // AppSec #86 C1: TypeError is not a pre-byte signal. Retrying initialize
+    // after a throw can orphan an upstream session that already accepted the
+    // first hop (no mcp-session-id to DELETE). Do not retry — Keycloak
+    // forceRefresh remint before prime is the Workers-supported mitigation.
     if (isPrimeDeadlineAbort(firstErr, deps.signal)) {
       return {
         ok: false,
@@ -313,46 +317,14 @@ export async function primeRegistryMcpSession(
       };
     }
     const firstClass = classifyPrimeFetchError(firstErr);
-    // Retry ONLY transport TypeError (same-host pool / fetch throw after
-    // CDP idle). Other classes must not issue a second initialize. Residual
-    // orphan risk: a TypeError after upstream accepted initialize can leave
-    // an untracked session (no mcp-session-id to DELETE). Bound: at most one
-    // retry. Primary mitigation is Keycloak forceRefresh remint immediately
-    // before prime (Workers ignore outbound Connection); log for ops.
-    if (firstClass !== "TypeError") {
-      console.warn(
-        `[x402-mcp-prime] event=prime_fetch_throw request_id=${deps.requestId} stage=initialize error_class=${firstClass} retried=0`,
-      );
-      return {
-        ok: false,
-        status: 502,
-        message: "MCP initialize upstream unavailable.",
-      };
-    }
     console.warn(
-      `[x402-mcp-prime] event=prime_initialize_retry request_id=${deps.requestId} error_class=TypeError orphan_session_risk=1`,
+      `[x402-mcp-prime] event=prime_fetch_throw request_id=${deps.requestId} stage=initialize error_class=${firstClass} retried=0`,
     );
-    try {
-      initResponse = await postJson(
-        deps,
-        registryHopHeaders(deps.baseHeaders, "initialize", {
-          includePayment: false,
-        }),
-        initBody,
-      );
-    } catch (retryErr) {
-      const errorClass = classifyPrimeFetchError(retryErr);
-      console.warn(
-        `[x402-mcp-prime] event=prime_fetch_throw request_id=${deps.requestId} stage=initialize error_class=${errorClass} retried=1 orphan_session_risk=1`,
-      );
-      return {
-        ok: false,
-        status: 502,
-        message: isPrimeDeadlineAbort(retryErr, deps.signal)
-          ? "MCP session prime aborted by overall deadline."
-          : "MCP initialize upstream unavailable.",
-      };
-    }
+    return {
+      ok: false,
+      status: 502,
+      message: "MCP initialize upstream unavailable.",
+    };
   }
 
   const sessionId = initResponse.headers.get(SESSION_HEADER)?.trim() ?? "";
