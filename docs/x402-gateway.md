@@ -198,15 +198,22 @@ token (no extra Keycloak POST). Session reuse peeks the isolate cache only —
 never a second network mint on the fallback path — and fail-closes paid
 `502` + session JWT when the cache is empty. IdP mint failure is pre-send:
 the reserved buyer call/rate unit is **released** (AppSec #87 Lead 1). A
-separate per-`jti` remint limiter reserves capacity **synchronously** before
-buyer increment / IdP await on **every** paid session-reuse hop (and on
-post-settle MCP remint). Failed forceRefresh counts even when cache/probe
-fallback still forwards; clean IdP success releases the slot. When exhausted
-the Worker returns `429 idp_remint_rate_limited` with the session token
-(without charging buyer units). Registry/upstream `401`
-clears the isolate Keycloak cache so the next hop remints (Lead 2). These
-IdP release/remint rules apply on any paid `forwardWithKeycloak` hop (not
-only MCP `tools/call` forceRefresh; Info 4). Agent registry hops use
+separate remint limiter reserves capacity **synchronously** before buyer
+increment / IdP await on **every** paid session-reuse hop and on post-settle
+MCP remint: per-`jti` ceiling = `sessionRateLimit`, plus an isolate-wide
+ceiling (32 / 60s) so a high per-session rate cannot mint unboundedly across
+sessions. Failed forceRefresh counts even when cache/probe fallback still
+forwards (intentional backpressure; a following reuse may `429` briefly while
+cache remains usable). Clean IdP success releases the slot. Opening remint
+reserve runs **before** buyer increment so exhausted remint returns `429
+idp_remint_rate_limited` without charging a call unit. Probe fallback requires
+an unexpired probe token (same skew as cache peek); otherwise paid `502` +
+sessionJwt and the buyer unit is released. When buyer `increment` returns
+`402`, any remint slot taken for that attempt is released — a rate-limit burst
+may therefore shed as `402` rather than remint `429` (info). Registry/upstream
+`401` or `403` clears the isolate Keycloak cache so the next hop remints
+(Lead 2). These IdP release/remint rules apply on any paid
+`forwardWithKeycloak` hop (not only MCP `tools/call` forceRefresh). Agent registry hops use
 Worker-authored `A2A-Version: 0.3` (Autopilot protocol-lock A2A 0.3.0) —
 client `A2A-Version` / `a2a+json` Accept are stripped, not forwarded.
 Outbound `Connection` / `Keep-Alive` remain ignored by the Workers runtime;

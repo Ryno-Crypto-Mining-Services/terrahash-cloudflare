@@ -99,7 +99,16 @@ type CacheEntry = {
   clientId: string;
 };
 
-const SKEW_MS = 30_000;
+/** Access-token expiry skew (ms) shared by cache peek and probe fallback. */
+export const KEYCLOAK_TOKEN_SKEW_MS = 30_000;
+const SKEW_MS = KEYCLOAK_TOKEN_SKEW_MS;
+
+export function isUnexpiredAccessToken(
+  expiresAtMs: number,
+  nowMs: number = Date.now(),
+): boolean {
+  return expiresAtMs - SKEW_MS > nowMs;
+}
 
 export function defaultKeycloakClientId(kind: KeycloakWorkerKind): string {
   return kind === "mcp" ? KEYCLOAK_CLIENT_MCP : KEYCLOAK_CLIENT_AGENT;

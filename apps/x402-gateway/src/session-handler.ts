@@ -15,6 +15,7 @@
 
 import {
   assembleKeycloakMintScope,
+  isUnexpiredAccessToken,
   KeycloakClientCredentials,
 } from "./idp/keycloak";
 import {
@@ -142,8 +143,11 @@ const FREE_CALLER_MAP_CAP = 10_000;
  * (AppSec #87 Lead 1).
  */
 const idpRemintFailWindowsByJti = new Map<string, number[]>();
+const idpRemintGlobalStamps: number[] = [];
 const IDP_REMINT_JTI_MAP_CAP = 10_000;
 const IDP_REMINT_WINDOW_MS = 60_000;
+/** Isolate-wide remint reserve cap (AppSec #87 residual: not only per-jti). */
+const IDP_REMINT_GLOBAL_CAP = 32;
 
 export function createDefaultSessionStore(): SessionStore {
   return new InMemorySessionStore();
@@ -263,6 +267,12 @@ export function freeCallerWindowCountForTests(): number {
 type IdpRemintSlot = { jti: string; atMs: number };
 
 function evictStaleIdpRemintWindows(cutoffMs: number): void {
+  while (
+    idpRemintGlobalStamps.length > 0 &&
+    idpRemintGlobalStamps[0]! < cutoffMs
+  ) {
+    idpRemintGlobalStamps.shift();
+  }
   for (const [jti, stamps] of idpRemintFailWindowsByJti) {
     while (stamps.length > 0 && stamps[0]! < cutoffMs) {
       stamps.shift();
@@ -306,31 +316,49 @@ function tryReserveIdpRemintSlot(
 ): IdpRemintSlot | null {
   const start = nowMs - IDP_REMINT_WINDOW_MS;
   evictStaleIdpRemintWindows(start);
+  if (idpRemintGlobalStamps.length >= IDP_REMINT_GLOBAL_CAP) {
+    return null;
+  }
   const window = idpRemintWindowFor(jti);
   if (window.length >= limit) {
     return null;
   }
   window.push(nowMs);
+  idpRemintGlobalStamps.push(nowMs);
   return { jti, atMs: nowMs };
 }
 
 /** Drop a reserved slot after a clean IdP success (no remint failure). */
 function releaseIdpRemintSlot(slot: IdpRemintSlot): void {
   const window = idpRemintFailWindowsByJti.get(slot.jti);
-  if (!window) {
-    return;
+  if (window) {
+    const idx = window.indexOf(slot.atMs);
+    if (idx >= 0) {
+      window.splice(idx, 1);
+    }
+    if (window.length === 0) {
+      idpRemintFailWindowsByJti.delete(slot.jti);
+    }
   }
-  const idx = window.indexOf(slot.atMs);
-  if (idx >= 0) {
-    window.splice(idx, 1);
-  }
-  if (window.length === 0) {
-    idpRemintFailWindowsByJti.delete(slot.jti);
+  const gIdx = idpRemintGlobalStamps.indexOf(slot.atMs);
+  if (gIdx >= 0) {
+    idpRemintGlobalStamps.splice(gIdx, 1);
   }
 }
 
 export function resetIdpRemintRateWindowForTests(): void {
   idpRemintFailWindowsByJti.clear();
+  idpRemintGlobalStamps.length = 0;
+}
+
+/** Test helper: isolate-wide remint stamps. */
+export function idpRemintGlobalCountForTests(): number {
+  return idpRemintGlobalStamps.length;
+}
+
+/** Test helper: isolate-wide remint reserve ceiling. */
+export function idpRemintGlobalCapForTests(): number {
+  return IDP_REMINT_GLOBAL_CAP;
 }
 
 /** Test helper: reserved/failure stamps recorded for a jti. */
@@ -703,8 +731,8 @@ export async function handlePaidSessionRequest(
       request,
     );
     // AppSec #87 Lead 2: registry rejected the bearer — drop isolate cache
-    // so the next hop remints instead of reusing a poisoned token.
-    if (upstream.status === 401) {
+    // on 401/403 (any paid hop, including initialize) so the next remints.
+    if (upstream.status === 401 || upstream.status === 403) {
       idp.clearCache();
     }
     return upstream;
@@ -1010,6 +1038,23 @@ export async function handlePaidSessionRequest(
     }
   }
 
+  // Remint slot before buyer increment (Copilot #87): exhausted limiter must
+  // 429 without charging a call unit — do not rely on best-effort refund.
+  let openingRemintSlot: IdpRemintSlot | null = null;
+  if (shouldPrimeMcpSession(row.kind, parsed.method)) {
+    openingRemintSlot = tryReserveIdpRemintSlot(
+      grant.jti,
+      row.sessionRateLimit,
+      nowMs,
+    );
+    if (!openingRemintSlot) {
+      console.warn(
+        `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=true`,
+      );
+      return remintRateLimitedResponse(requestId, sessionJwt);
+    }
+  }
+
   // Reserve before forward so concurrent callers cannot over-serve callCap
   // and ledger failures cannot leave paid work uncounted (AppSec PR #82 A/B).
   // Release only when the paid hop never dispatched (Lead 2).
@@ -1018,6 +1063,9 @@ export async function handlePaidSessionRequest(
   try {
     reserved = await deps.store.increment(grant.jti, nowMs, reservationId);
   } catch (err) {
+    if (openingRemintSlot) {
+      releaseIdpRemintSlot(openingRemintSlot);
+    }
     // N-1: ledger stall may have committed — waitUntil release by id.
     if (err instanceof SessionStoreUnavailableError) {
       await scheduleOrphanRelease(deps, grant.jti, reservationId);
@@ -1025,6 +1073,9 @@ export async function handlePaidSessionRequest(
     throw err;
   }
   if (!reserved.ok) {
+    if (openingRemintSlot) {
+      releaseIdpRemintSlot(openingRemintSlot);
+    }
     return challenge402(row, requestId);
   }
   const reservedAtMs = reserved.reservedAtMs;
@@ -1034,38 +1085,33 @@ export async function handlePaidSessionRequest(
   // registry MCP prime. Workers ignore outbound Connection headers
   // (developers.cloudflare.com/workers/runtime-apis/nodejs/http/:
   // "Connection headers are not used"); a network mint is the supported
-  // same-host warm path. Remint capacity is reserved synchronously here
-  // (same per-jti limiter as session-reuse forwardWithKeycloak).
+  // same-host warm path.
   let idpAccessToken = probe.accessToken;
-  if (shouldPrimeMcpSession(row.kind, parsed.method)) {
-    const remintSlot = tryReserveIdpRemintSlot(
-      grant.jti,
-      row.sessionRateLimit,
-      nowMs,
-    );
-    if (!remintSlot) {
-      await releaseReservedCall(
-        deps.store,
-        grant.jti,
-        reservedAtMs,
-        reservationId,
-      );
-      console.warn(
-        `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=true`,
-      );
-      return remintRateLimitedResponse(requestId, sessionJwt);
-    }
+  if (openingRemintSlot) {
     const reminted = await idpProbe.getAccessToken(mintScope, {
       forceRefresh: true,
     });
     if (!reminted.ok) {
-      // AppSec L1: reuse probe token; keep remint slot (failed remint counted).
+      // AppSec L1 / residual #3: reuse probe only while unexpired (same skew
+      // as isolate cache peek). Keep remint slot (failed remint counted).
+      if (!isUnexpiredAccessToken(probe.expiresAtMs, nowMs)) {
+        await releaseReservedCall(
+          deps.store,
+          grant.jti,
+          reservedAtMs,
+          reservationId,
+        );
+        console.warn(
+          `[x402-session] event=force_refresh_fail request_id=${requestId} session_issued=true`,
+        );
+        return paidUpstreamErrorResponse(requestId, sessionJwt);
+      }
       console.warn(
         `[x402-session] event=force_refresh_fallback request_id=${requestId}`,
       );
       idpAccessToken = probe.accessToken;
     } else {
-      releaseIdpRemintSlot(remintSlot);
+      releaseIdpRemintSlot(openingRemintSlot);
       idpAccessToken = reminted.accessToken;
     }
   }
@@ -1104,8 +1150,8 @@ export async function handlePaidSessionRequest(
     );
     return paidUpstreamErrorResponse(requestId, sessionJwt);
   }
-  // AppSec #87 Lead 2: registry 401 invalidates the isolate IdP cache.
-  if (upstream.status === 401) {
+  // AppSec #87 Lead 2: registry 401/403 invalidates the isolate IdP cache.
+  if (upstream.status === 401 || upstream.status === 403) {
     idpProbe.clearCache();
   }
   // Buyer already paid and grant exists — still return the session token on
