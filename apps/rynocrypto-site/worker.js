@@ -2,6 +2,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.hostname === "www.rynocrypto.com") {
+      url.protocol = "https:";
       url.hostname = "rynocrypto.com";
       return new Response(null, {
         status: 301,

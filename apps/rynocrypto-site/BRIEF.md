@@ -242,7 +242,7 @@ Why routes stay off:
 - This repo's Workers do not currently declare those hostnames.
 - Observed 2026-12-05: `https://rynocrypto.com` and `https://www.rynocrypto.com` return Cloudflare 301 to `https://hashgrid.net/`. Cutover would replace that redirect. Needs a separate deployment plan and your command approval.
 - `api.rynocrypto.com` is the existing public edge Worker (`terrahash-edge-gateway-public-staging`), Access-gated. Do not bind the marketing site there.
-- Account id already used in this repo: `e6537b26b3f9444de8e670aa4442fd6e`. Zone is in that Cloudflare account (hosts resolve through Cloudflare). Hostnames are in use via redirect, even though not as a Worker custom domain in git.
+- Account selection stays in the approved deploy environment (`CLOUDFLARE_ACCOUNT_ID`), not in this brief. Zone is in that Cloudflare account (hosts resolve through Cloudflare). Hostnames are in use via redirect, even though not as a Worker custom domain in git.
 
 First deploy target after approval: `*.workers.dev` review URL only.
 
