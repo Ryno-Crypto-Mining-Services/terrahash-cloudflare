@@ -35,6 +35,12 @@ export type RegistryGatewayConfig = {
   signingKey: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /**
+   * Schedule background work (Cloudflare `ctx.waitUntil`). When set, MCP
+   * session DELETE runs after the paid response returns. When omitted, DELETE
+   * is awaited inline (unit tests that do not inject a scheduler).
+   */
+  scheduleBackground?: (work: Promise<unknown>) => void;
 };
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -80,7 +86,7 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       "baseUrl" | "paymentAud" | "signingKey" | "timeoutMs"
     >
   > &
-    Pick<RegistryGatewayConfig, "fetchImpl">;
+    Pick<RegistryGatewayConfig, "fetchImpl" | "scheduleBackground">;
 
   constructor(config: RegistryGatewayConfig) {
     if (!isAllowedRegistryBaseUrl(config.baseUrl)) {
@@ -95,7 +101,18 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       signingKey: config.signingKey,
       fetchImpl: config.fetchImpl,
       timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      scheduleBackground: config.scheduleBackground,
     };
+  }
+
+  /** Prefer waitUntil when wired; otherwise await so harnesses observe DELETE. */
+  private async runTeardown(work: Promise<unknown>): Promise<void> {
+    const schedule = this.config.scheduleBackground;
+    if (schedule) {
+      schedule(work);
+      return;
+    }
+    await work;
   }
 
   async forward(
@@ -168,13 +185,15 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       upstream = await fetchImpl(target.toString(), init);
     } catch {
       if (primedSessionId) {
-        await teardownRegistryMcpSession({
-          fetchImpl,
-          targetUrl: target.toString(),
-          baseHeaders: headers,
-          sessionId: primedSessionId,
-          signal: overallSignal,
-        });
+        await this.runTeardown(
+          teardownRegistryMcpSession({
+            fetchImpl,
+            targetUrl: target.toString(),
+            baseHeaders: headers,
+            sessionId: primedSessionId,
+            signal: overallSignal,
+          }),
+        );
       }
       return new Response(
         JSON.stringify({
@@ -192,13 +211,17 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
     }
 
     if (primedSessionId) {
-      await teardownRegistryMcpSession({
-        fetchImpl,
-        targetUrl: target.toString(),
-        baseHeaders: headers,
-        sessionId: primedSessionId,
-        signal: overallSignal,
-      });
+      // Lead C: when scheduleBackground (waitUntil) is set, return paid
+      // response without waiting on DELETE.
+      await this.runTeardown(
+        teardownRegistryMcpSession({
+          fetchImpl,
+          targetUrl: target.toString(),
+          baseHeaders: headers,
+          sessionId: primedSessionId,
+          signal: overallSignal,
+        }),
+      );
     }
 
     return upstream;

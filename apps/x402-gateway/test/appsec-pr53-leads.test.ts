@@ -346,6 +346,9 @@ describe("Bugbot — put winner JWT matches stored jti", () => {
       async increment(jti: string, nowMs?: number) {
         return store.increment(jti, nowMs);
       },
+      async release(jti: string) {
+        return store.release(jti);
+      },
       async revoke(jti: string) {
         return store.revoke(jti);
       },

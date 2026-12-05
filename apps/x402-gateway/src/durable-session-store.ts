@@ -122,6 +122,15 @@ export class FailClosedSessionStore implements SessionStore {
     this.fail();
   }
 
+  async release(
+    _jti: string,
+  ): Promise<
+    | { ok: true; grant: SessionGrant }
+    | { ok: false; reason: "missing" | "empty" }
+  > {
+    this.fail();
+  }
+
   async revoke(_jti: string): Promise<boolean> {
     this.fail();
   }
@@ -208,6 +217,15 @@ export class DurableSessionStore implements SessionStore {
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   > {
     return this.rpc({ op: "increment", jti, nowMs });
+  }
+
+  async release(
+    jti: string,
+  ): Promise<
+    | { ok: true; grant: SessionGrant }
+    | { ok: false; reason: "missing" | "empty" }
+  > {
+    return this.rpc({ op: "release", jti });
   }
 
   async revoke(jti: string): Promise<boolean> {

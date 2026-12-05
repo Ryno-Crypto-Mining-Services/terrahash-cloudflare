@@ -16,6 +16,7 @@ import type { PaidRouteKind } from "./paid-routes";
 import { buildSessionIdempotencyKey } from "./session-idempotency";
 import {
   applySessionIncrement,
+  applySessionRelease,
   applySessionRevoke,
   createGrantFromPut,
 } from "./session-ledger-ops";
@@ -80,6 +81,16 @@ export type SessionStore = {
   ): Promise<
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
+  >;
+  /**
+   * Refund one reserved call unit after upstream non-2xx / streaming reject.
+   * Best-effort from the handler when the ledger is unreachable.
+   */
+  release(
+    jti: string,
+  ): Promise<
+    | { ok: true; grant: SessionGrant }
+    | { ok: false; reason: "missing" | "empty" }
   >;
   revoke(jti: string): Promise<boolean>;
 };
@@ -152,6 +163,19 @@ export class InMemorySessionStore implements SessionStore {
     const current = this.byJti.get(jti);
     // Do not drop idempotency on expiry — remint must stay blocked.
     const result = applySessionIncrement(current, nowMs);
+    if (result.ok) {
+      this.byJti.set(jti, result.grant);
+    }
+    return result;
+  }
+
+  async release(
+    jti: string,
+  ): Promise<
+    | { ok: true; grant: SessionGrant }
+    | { ok: false; reason: "missing" | "empty" }
+  > {
+    const result = applySessionRelease(this.byJti.get(jti));
     if (result.ok) {
       this.byJti.set(jti, result.grant);
     }

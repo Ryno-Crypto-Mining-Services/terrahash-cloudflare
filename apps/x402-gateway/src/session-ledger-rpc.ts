@@ -12,6 +12,7 @@
 import { buildSessionIdempotencyKey } from "./session-idempotency";
 import {
   applySessionIncrement,
+  applySessionRelease,
   applySessionRevoke,
   cloneGrant,
   createGrantFromPut,
@@ -38,6 +39,7 @@ export type SessionLedgerOp =
     }
   | { op: "put"; input: SessionPutInput; nowMs?: number }
   | { op: "increment"; jti: string; nowMs: number }
+  | { op: "release"; jti: string }
   | { op: "revoke"; jti: string };
 
 function grantKey(jti: string): string {
@@ -166,6 +168,15 @@ export async function executeSessionLedgerOp(
         return { ok: false as const, reason: "expired" as const };
       }
       const result = applySessionIncrement(grant, body.nowMs);
+      if (result.ok) {
+        await writeGrant(kv, result.grant);
+        return { ok: true as const, grant: cloneGrant(result.grant) };
+      }
+      return result;
+    }
+    case "release": {
+      const grant = await readGrant(kv, body.jti);
+      const result = applySessionRelease(grant);
       if (result.ok) {
         await writeGrant(kv, result.grant);
         return { ok: true as const, grant: cloneGrant(result.grant) };

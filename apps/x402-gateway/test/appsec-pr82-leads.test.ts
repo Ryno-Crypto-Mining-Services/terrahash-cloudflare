@@ -3,17 +3,20 @@
  * Lead 1: payment-context jti must not be reused across prime hops.
  * Lead 3: priming must key off JSON-RPC body.method when Mcp-Method absent.
  * Lead 2: one overall deadline + best-effort DELETE teardown (incl. prime fail).
- * Lead 4: call-cap increments only after non-streaming upstream 2xx.
+ * Lead 4: reserve before forward; release on non-2xx (no burn on prime fail).
+ * Lead A/B: concurrent reserve + ledger throw before paid work.
+ * Lead C: DELETE via scheduleBackground (waitUntil) does not delay response.
  */
 
 import { describe, expect, it, beforeEach } from "vitest";
+import { SessionStoreUnavailableError } from "../src/durable-session-store";
 import { KeycloakClientCredentials } from "../src/idp/keycloak";
 import {
   createHeaderMockPaymentGate,
   handlePaidSessionRequest,
   resetFreeRateWindowForTests,
 } from "../src/session-handler";
-import { InMemorySessionStore } from "../src/session-store";
+import { InMemorySessionStore, type SessionStore } from "../src/session-store";
 import {
   SESSION_TOKEN_HEADER,
   SIGNED_PAYMENT_HEADER,
@@ -23,13 +26,14 @@ import {
 import { RegistryGatewayForwarder } from "../src/upstream/registryGateway";
 import { resolveMcpMethodForPrime } from "../src/upstream/mcp-session";
 import type { PaidRouteRow } from "../src/paid-routes";
+import type { UpstreamForwarder } from "../src/upstream/types";
 
 const PAYMENT_KEY = "test-payment-context-signing-key-32b!!";
 const SIGNING_KEY = "test-session-signing-key-not-a-secret-for-ci";
 const AUD = "aud";
 const SESSION_EXP = Math.floor(Date.now() / 1000) + 3600;
 
-function enabledRow(): PaidRouteRow {
+function enabledRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
   return {
     slug: "dummy-fixture",
     kind: "mcp",
@@ -41,6 +45,21 @@ function enabledRow(): PaidRouteRow {
     sessionCallCap: 5,
     sessionRateLimit: 10,
     requiredScope: "mcp-servers-restricted/dummy-fixture",
+    ...overrides,
+  };
+}
+
+function okForwarder(delayMs = 0): UpstreamForwarder {
+  return {
+    forward: async () => {
+      if (delayMs > 0) {
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
   };
 }
 
@@ -412,7 +431,7 @@ describe("AppSec PR #82 Lead 2 — overall deadline + DELETE teardown", () => {
   });
 });
 
-describe("AppSec PR #82 Lead 4 — call-cap after successful 2xx only", () => {
+describe("AppSec PR #82 Lead 4 — reserve + release on upstream failure", () => {
   beforeEach(() => {
     resetFreeRateWindowForTests();
   });
@@ -479,7 +498,7 @@ describe("AppSec PR #82 Lead 4 — call-cap after successful 2xx only", () => {
     expect(grant!.callCount).toBe(0);
   });
 
-  it("increments callCount after successful primed tools/call", async () => {
+  it("keeps callCount after successful primed tools/call", async () => {
     const store = new InMemorySessionStore();
     const hops: Hop[] = [];
     const forwarder = new RegistryGatewayForwarder({
@@ -525,5 +544,305 @@ describe("AppSec PR #82 Lead 4 — call-cap after successful 2xx only", () => {
       "$0.01",
     );
     expect(grant!.callCount).toBe(1);
+  });
+});
+
+describe("AppSec PR #82 Lead A — reserve before forward (no over-serve)", () => {
+  beforeEach(() => {
+    resetFreeRateWindowForTests();
+  });
+
+  it("second overlapping call at callCap 1 gets 402; only one paid forward", async () => {
+    const store = new InMemorySessionStore();
+    let entered = 0;
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+
+    const forwarder: UpstreamForwarder = {
+      forward: async () => {
+        entered += 1;
+        if (entered === 1) {
+          // Hold the first reserved forward until the second attempt races.
+          await new Promise((r) => setTimeout(r, 30));
+          releaseGate();
+        } else {
+          await gate;
+        }
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    };
+
+    const open = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-a",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+      "rid-a-open",
+      {
+        rows: [enabledRow({ sessionCallCap: 1 })],
+        store,
+        forwarder: okForwarder(),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(open?.status).toBe(200);
+    const token = open?.headers.get(SESSION_TOKEN_HEADER);
+    expect(token).toBeTruthy();
+
+    // Open already reserved the only unit. Reset to model two concurrent
+    // first reuses racing on a fresh grant (callCap 1, callCount 0).
+    const grant = await store.getByIdempotency(
+      "idem-a",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    grant!.callCount = 0;
+    grant!.recentCallAtMs = [];
+
+    const reuse = () =>
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            [SESSION_TOKEN_HEADER]: token!,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+          }),
+        }),
+        "rid-a-race",
+        {
+          rows: [enabledRow({ sessionCallCap: 1 })],
+          store,
+          forwarder,
+          idpFor: () => mockIdp(),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+        },
+      );
+
+    const [r1, r2] = await Promise.all([reuse(), reuse()]);
+    const statuses = [r1?.status, r2?.status].sort();
+    expect(statuses).toEqual([200, 402]);
+    expect(entered).toBe(1);
+    const after = await store.getByIdempotency(
+      "idem-a",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(after!.callCount).toBe(1);
+  });
+});
+
+describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
+  beforeEach(() => {
+    resetFreeRateWindowForTests();
+  });
+
+  it("SessionStoreUnavailableError on reserve does not forward; callCount stays 0", async () => {
+    const inner = new InMemorySessionStore();
+    let failIncrement = true;
+    let forwarded = 0;
+    const store: SessionStore = {
+      getByJti: (jti) => inner.getByJti(jti),
+      getByIdempotency: (...args) => inner.getByIdempotency(...args),
+      put: (input) => inner.put(input),
+      revoke: (jti) => inner.revoke(jti),
+      release: (jti) => inner.release(jti),
+      increment: async (jti, nowMs) => {
+        if (failIncrement) {
+          failIncrement = false;
+          throw new SessionStoreUnavailableError("ledger down");
+        }
+        return inner.increment(jti, nowMs);
+      },
+    };
+
+    let threw: unknown;
+    try {
+      await handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment":
+              "eip155:84532:0xabc|tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|idem-b",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+          }),
+        }),
+        "rid-b",
+        {
+          rows: [enabledRow()],
+          store,
+          forwarder: {
+            forward: async () => {
+              forwarded += 1;
+              return new Response("{}", {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              });
+            },
+          },
+          idpFor: () => mockIdp(),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+        },
+      );
+    } catch (err) {
+      threw = err;
+    }
+    expect(threw).toBeInstanceOf(SessionStoreUnavailableError);
+    expect(forwarded).toBe(0);
+
+    const grant = await store.getByIdempotency(
+      "idem-b",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(grant).toBeTruthy();
+    expect(grant!.callCount).toBe(0);
+
+    const retry = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|idem-b",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+      "rid-b-retry",
+      {
+        rows: [enabledRow()],
+        store,
+        forwarder: okForwarder(),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(retry?.status).toBe(200);
+    const after = await store.getByIdempotency(
+      "idem-b",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(after!.callCount).toBe(1);
+  });
+});
+
+describe("AppSec PR #82 Lead C — DELETE via scheduleBackground", () => {
+  it("returns paid response before slow DELETE when waitUntil is wired", async () => {
+    const deleteDelayMs = 80;
+    const background: Promise<unknown>[] = [];
+    let deleteStartedAt = 0;
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: AUD,
+      signingKey: PAYMENT_KEY,
+      timeoutMs: 5_000,
+      scheduleBackground: (work) => {
+        background.push(work);
+      },
+      fetchImpl: (async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        const http = (init?.method ?? "GET").toUpperCase();
+        const method = headers.get("Mcp-Method") ?? "";
+        if (http === "DELETE") {
+          deleteStartedAt = Date.now();
+          await new Promise((r) => setTimeout(r, deleteDelayMs));
+          return new Response(null, { status: 200 });
+        }
+        if (method === "initialize") {
+          return new Response("{}", {
+            status: 200,
+            headers: { "mcp-session-id": "sess-c" },
+          });
+        }
+        if (method === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch,
+    });
+
+    const t0 = Date.now();
+    const res = await forwarder.forward(
+      {
+        requestId: "r-c",
+        kind: "mcp",
+        slug: "btc-insights",
+        gatewayPath: "/registry/btc-insights/",
+        idpAccessToken: "kc",
+        payment: {
+          payer: "eip155:84532:0xabc",
+          settleRef: "tx:cc",
+          sessionExp: SESSION_EXP,
+        },
+      },
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+    );
+    const returnedAt = Date.now();
+    expect(res.status).toBe(200);
+    // Response must not wait on DELETE.
+    expect(returnedAt - t0).toBeLessThan(deleteDelayMs);
+    expect(background.length).toBe(1);
+    await Promise.all(background);
+    expect(deleteStartedAt).toBeGreaterThanOrEqual(t0);
+    void SIGNED_PAYMENT_HEADER;
   });
 });

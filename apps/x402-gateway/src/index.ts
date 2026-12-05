@@ -110,8 +110,17 @@ export function resetKeycloakClientCacheForTests(): void {
   keycloakClientsByKind.clear();
 }
 
+/** Minimal ExecutionContext surface used for waitUntil (Lead C DELETE). */
+export type WorkerExecutionContext = {
+  waitUntil(promise: Promise<unknown>): void;
+};
+
 export default {
-  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: WorkerEnv,
+    ctx?: WorkerExecutionContext,
+  ): Promise<Response> {
     const requestId = crypto.randomUUID();
     const url = new URL(request.url);
 
@@ -156,6 +165,13 @@ export default {
           baseUrl,
           paymentAud: paymentContextAud(env),
           signingKey: paymentSigningKey,
+          ...(ctx
+            ? {
+                scheduleBackground: (work: Promise<unknown>) => {
+                  ctx.waitUntil(work);
+                },
+              }
+            : {}),
         });
         // Durable store is fail-closed when configured but unreachable.
         // Free MCP methods never touch the store, so they stay unaffected.

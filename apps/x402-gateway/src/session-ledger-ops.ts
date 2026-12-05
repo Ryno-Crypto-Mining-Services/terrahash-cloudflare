@@ -9,6 +9,10 @@ export type IncrementResult =
   | { ok: true; grant: SessionGrant }
   | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" };
 
+export type ReleaseResult =
+  | { ok: true; grant: SessionGrant }
+  | { ok: false; reason: "missing" | "empty" };
+
 /**
  * Build a grant record for persistence.
  *
@@ -64,6 +68,30 @@ export function applySessionIncrement(
     callCount: grant.callCount + 1,
   };
   return { ok: true, grant: next };
+}
+
+/**
+ * Undo one reserved call unit (AppSec PR #82 A/B): decrement callCount and
+ * drop the newest rate-window stamp. Used when upstream fails after reserve.
+ */
+export function applySessionRelease(
+  grant: SessionGrant | null | undefined,
+): ReleaseResult {
+  if (!grant) {
+    return { ok: false, reason: "missing" };
+  }
+  if (grant.callCount <= 0) {
+    return { ok: false, reason: "empty" };
+  }
+  const recent = grant.recentCallAtMs.slice(0, -1);
+  return {
+    ok: true,
+    grant: {
+      ...grant,
+      callCount: grant.callCount - 1,
+      recentCallAtMs: recent,
+    },
+  };
 }
 
 export function applySessionRevoke(

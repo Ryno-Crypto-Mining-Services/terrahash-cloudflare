@@ -4,8 +4,9 @@
  * Enforcement order per ADR. Layer B JWT never forwarded upstream.
  * Keycloak mint failure / upstream ≥400 / timeout → cancel settle (5xx).
  * JSON-RPC errors as HTTP 200 inside a paid session count against cap (no refund).
- * Call-cap increments only after a non-streaming upstream 2xx (AppSec PR #82
- * Lead 4) — prime/upstream failures do not burn a call unit.
+ * Call-cap is reserved (increment) before forward and released on non-2xx /
+ * streaming reject so prime/upstream failures do not burn a unit, and
+ * concurrent callers cannot over-serve a callCap (AppSec PR #82 A/B).
  */
 
 import {
@@ -40,7 +41,6 @@ import {
   type PaidRouteRow,
 } from "./paid-routes";
 import { jsonResponse, textResponse } from "./response";
-import { applySessionIncrement } from "./session-ledger-ops";
 import {
   InMemorySessionStore,
   type SessionGrant,
@@ -274,34 +274,56 @@ function passUpstreamOrRejectStream(
   return withHeaders(upstream, requestId, sessionToken);
 }
 
-/**
- * After a paid forward: reject streaming, else increment call-cap, then pass.
- * Eligibility is checked before forward; count lands only on non-streaming 2xx.
- */
-async function passPaidUpstreamAndCount(
+/** Best-effort refund of a reserved call unit after upstream failure. */
+async function releaseReservedCall(
   store: SessionStore,
   jti: string,
-  nowMs: number,
+): Promise<void> {
+  try {
+    await store.release(jti);
+  } catch {
+    // Ledger outage on refund: leave the reservation (over-count) rather than
+    // converting an upstream_error into a misleading 503.
+  }
+}
+
+/**
+ * After a reserved forward: release on ≥400 / streaming; keep reservation on
+ * non-streaming 2xx (including JSON-RPC tool errors as HTTP 200).
+ */
+async function finishReservedPaidUpstream(
+  store: SessionStore,
+  jti: string,
   upstream: Response,
   requestId: string,
-  sessionToken?: string,
+  sessionToken: string | undefined,
+  upstreamError: Response,
 ): Promise<Response> {
+  if (upstream.status >= 400) {
+    await releaseReservedCall(store, jti);
+    return upstreamError;
+  }
   if (isStreamingUpstreamContentType(upstream.headers.get("content-type"))) {
     cancelUpstreamBody(upstream);
-    const body: Record<string, unknown> = { error: "upstream_error" };
-    if (sessionToken) {
-      body.session_issued = true;
-    }
-    return withHeaders(
-      jsonResponse(body, 502, requestId),
-      requestId,
-      sessionToken,
-    );
+    await releaseReservedCall(store, jti);
+    return upstreamError;
   }
-  // Best-effort count after success; a concurrent race that hits cap here
-  // still returns the upstream 2xx (buyer already received paid work).
-  await store.increment(jti, nowMs);
   return withHeaders(upstream, requestId, sessionToken);
+}
+
+function paidUpstreamErrorResponse(
+  requestId: string,
+  sessionToken?: string,
+): Response {
+  const body: Record<string, unknown> = { error: "upstream_error" };
+  if (sessionToken) {
+    body.session_issued = true;
+  }
+  return withHeaders(
+    jsonResponse(body, 502, requestId),
+    requestId,
+    sessionToken,
+  );
 }
 
 export async function handlePaidSessionRequest(
@@ -437,39 +459,30 @@ export async function handlePaidSessionRequest(
     if (!grant || grant.revoked || grant.price !== row.price) {
       return challenge402(row, requestId);
     }
-    // Cap/rate check before forward; increment only after non-streaming 2xx.
-    const eligible = applySessionIncrement(grant, nowMs);
-    if (!eligible.ok) {
+    // Reserve call unit before forward (closes concurrent over-serve + ledger
+    // throw after paid work). Release on non-2xx / streaming.
+    const reserved = await deps.store.increment(verified.claims.jti, nowMs);
+    if (!reserved.ok) {
       return challenge402(row, requestId);
     }
-    const upstream = await forwardWithKeycloak({
-      payer: verified.claims.sub,
-      settleRef: verified.claims.settle_ref,
-      sessionExp: verified.claims.exp,
-    });
-    if (upstream.status >= 400) {
-      // Normalize to 502 so registry/IdP 4xx codes are not echoed to clients
-      // (same contract as the paid open path after grant).
-      return withHeaders(
-        jsonResponse(
-          {
-            error: "upstream_error",
-            session_issued: true,
-          },
-          502,
-          requestId,
-        ),
-        requestId,
-        existingToken,
-      );
+    let upstream: Response;
+    try {
+      upstream = await forwardWithKeycloak({
+        payer: verified.claims.sub,
+        settleRef: verified.claims.settle_ref,
+        sessionExp: verified.claims.exp,
+      });
+    } catch (err) {
+      await releaseReservedCall(deps.store, verified.claims.jti);
+      throw err;
     }
-    return passPaidUpstreamAndCount(
+    return finishReservedPaidUpstream(
       deps.store,
       verified.claims.jti,
-      nowMs,
       upstream,
       requestId,
       existingToken,
+      paidUpstreamErrorResponse(requestId, existingToken),
     );
   }
 
@@ -653,53 +666,45 @@ export async function handlePaidSessionRequest(
     }
   }
 
-  // Cap/rate check before forward; increment only after non-streaming 2xx
-  // so prime/upstream failures do not burn a call unit (AppSec PR #82 Lead 4).
-  const eligible = applySessionIncrement(grant, nowMs);
-  if (!eligible.ok) {
+  // Reserve before forward so concurrent callers cannot over-serve callCap
+  // and ledger failures cannot leave paid work uncounted (AppSec PR #82 A/B).
+  // Release on non-2xx / streaming so prime/upstream failures do not burn a unit.
+  const reserved = await deps.store.increment(grant.jti, nowMs);
+  if (!reserved.ok) {
     return challenge402(row, requestId);
   }
 
-  const upstream = await deps.forwarder.forward(
-    {
-      requestId,
-      kind: row.kind,
-      slug: row.slug,
-      gatewayPath: row.gatewayPath,
-      idpAccessToken: probe.accessToken,
-      payment: {
-        payer: grant.payer,
-        settleRef: grant.settleRef,
-        sessionExp: Math.floor(grant.expiresAtMs / 1000),
-      },
-    },
-    request,
-  );
-  if (upstream.status >= 400) {
-    // Buyer already paid and grant exists — still return the session token
-    // so the client can retry within the entitlement window. Body flag helps
-    // clients that only inspect JSON on non-2xx (Gate 2 Hermes connectors).
-    // Do not echo upstream_status (internal registry/IdP codes).
-    return withHeaders(
-      jsonResponse(
-        {
-          error: "upstream_error",
-          session_issued: true,
-        },
-        502,
+  let upstream: Response;
+  try {
+    upstream = await deps.forwarder.forward(
+      {
         requestId,
-      ),
-      requestId,
-      sessionJwt,
+        kind: row.kind,
+        slug: row.slug,
+        gatewayPath: row.gatewayPath,
+        idpAccessToken: probe.accessToken,
+        payment: {
+          payer: grant.payer,
+          settleRef: grant.settleRef,
+          sessionExp: Math.floor(grant.expiresAtMs / 1000),
+        },
+      },
+      request,
     );
+  } catch (err) {
+    await releaseReservedCall(deps.store, grant.jti);
+    throw err;
   }
-  return passPaidUpstreamAndCount(
+  // Buyer already paid and grant exists — still return the session token on
+  // upstream_error so the client can retry within the entitlement window.
+  // Do not echo upstream_status (internal registry/IdP codes).
+  return finishReservedPaidUpstream(
     deps.store,
     grant.jti,
-    nowMs,
     upstream,
     requestId,
     sessionJwt,
+    paidUpstreamErrorResponse(requestId, sessionJwt),
   );
 }
 
