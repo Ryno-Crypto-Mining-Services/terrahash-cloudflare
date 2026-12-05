@@ -118,9 +118,13 @@ async function markGrantSpent(
   kv: SessionLedgerKv,
   grant: SessionGrant,
 ): Promise<SessionGrant> {
+  // Clear rate-window noise and open reconcile ids together (Bugbot): leaving
+  // openReservations after wiping recentCallAtMs lets a later increment reuse
+  // a stamp still mapped to an abandoned reservation id.
   const spent: SessionGrant = {
     ...grantForStorage(grant),
     recentCallAtMs: [],
+    openReservations: {},
   };
   await writeGrant(kv, spent);
   // Idem index untouched.

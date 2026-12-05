@@ -922,3 +922,101 @@ describe("AppSec PR #83 N-4 info — documented residuals (no code change)", () 
     expect(normalizeMcpProtocolVersion("2025-06-18")).toBe("2025-06-18");
   });
 });
+
+describe("AppSec PR #83 Bugbot — stamps diverge after recent compaction", () => {
+  it("skips open map stamps even when recentCallAtMs was wiped", () => {
+    const now = 1_700_000_300_000;
+    const grant = {
+      jti: "j",
+      token: "",
+      settleRef: "tx",
+      payer: "p",
+      slug: "s",
+      kind: "mcp" as const,
+      price: "$0.01",
+      idempotencyKey: "i",
+      expiresAtMs: now + 60_000,
+      callCap: 5,
+      callCount: 2,
+      rateLimit: 10,
+      // Simulates markGrantSpent / compaction clearing recent while open remains.
+      recentCallAtMs: [] as number[],
+      openReservations: {
+        "rid-a": now,
+        "rid-b": now + 1,
+      },
+      revoked: false,
+      grantId: "g",
+    };
+    const next = applySessionIncrement(grant, now, "rid-c");
+    expect(next.ok).toBe(true);
+    if (!next.ok) {
+      throw new Error("expected ok");
+    }
+    // Without open-stamp awareness this would reuse `now` and collide with rid-a.
+    expect(next.reservedAtMs).toBe(now + 2);
+    expect(next.grant.openReservations).toEqual({
+      "rid-a": now,
+      "rid-b": now + 1,
+      "rid-c": now + 2,
+    });
+    expect(next.grant.recentCallAtMs).toEqual([now + 2]);
+
+    const released = applySessionRelease(next.grant, next.reservedAtMs);
+    expect(released.ok).toBe(true);
+    if (!released.ok) {
+      throw new Error("expected ok");
+    }
+    expect(released.grant.openReservations).toEqual({
+      "rid-a": now,
+      "rid-b": now + 1,
+    });
+    expect(released.grant.callCount).toBe(2);
+  });
+
+  it("markGrantSpent clears openReservations with recentCallAtMs", async () => {
+    const kv = createMemorySessionLedgerKv();
+    await executeSessionLedgerOp(kv, {
+      op: "put",
+      input: {
+        jti: "jti-spent-open",
+        token: "tok",
+        settleRef: "tx:spent",
+        payer: "eip155:84532:0xabc",
+        slug: "dummy-fixture",
+        kind: "mcp",
+        price: "$0.01",
+        idempotencyKey: "idem-spent-open",
+        expiresAtMs: Date.now() - 1,
+        callCap: 5,
+        rateLimit: 10,
+        grantId: "g-spent",
+      },
+    });
+    // Seed an open id via a direct write after put (expired grant path).
+    const raw = await kv.get("grant:jti-spent-open");
+    expect(raw).toBeTruthy();
+    const parsed = JSON.parse(raw!) as {
+      openReservations?: Record<string, number>;
+      recentCallAtMs?: number[];
+    };
+    parsed.openReservations = { "rid-orphan": 1_700_000_400_000 };
+    parsed.recentCallAtMs = [1_700_000_400_000];
+    await kv.put("grant:jti-spent-open", JSON.stringify(parsed));
+
+    const spent = (await executeSessionLedgerOp(kv, {
+      op: "getByIdempotency",
+      idempotencyKey: "idem-spent-open",
+      payer: "eip155:84532:0xabc",
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+      nowMs: Date.now(),
+    })) as {
+      recentCallAtMs: number[];
+      openReservations?: Record<string, number>;
+    };
+    expect(spent.recentCallAtMs).toEqual([]);
+    expect(spent.openReservations ?? {}).toEqual({});
+  });
+});

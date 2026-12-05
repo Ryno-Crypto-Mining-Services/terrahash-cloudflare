@@ -94,10 +94,12 @@ export function applySessionIncrement(
   if (recent.length >= grant.rateLimit) {
     return { ok: false, reason: "rate" };
   }
-  // N4 residual: same-ms concurrent reserves must not share a stamp, or a
-  // later release can pop the wrong reservation via lastIndexOf.
+  // N4 / Bugbot: stamps must be unique across recentCallAtMs AND open map
+  // values. Compaction or partial clears can empty recent while open still
+  // holds stamps; release then collapses multiple ids that share one stamp.
+  const openStamps = new Set(Object.values(open));
   let reservedAtMs = nowMs;
-  while (recent.includes(reservedAtMs)) {
+  while (recent.includes(reservedAtMs) || openStamps.has(reservedAtMs)) {
     reservedAtMs += 1;
   }
   recent.push(reservedAtMs);
