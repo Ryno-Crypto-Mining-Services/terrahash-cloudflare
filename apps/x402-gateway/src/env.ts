@@ -48,8 +48,8 @@ export const PAID_PRODUCT_ROUTE = `GET ${PAID_PRODUCT_PATH}` as const;
 
 export type WorkerEnv = {
   /**
-   * Cloudflare `version_metadata` binding — live script version UUID for
-   * deploy verification in responses/logs (Gate 2 DevOps triage).
+   * Cloudflare `version_metadata` binding — staging-only script version UUID
+   * for deploy verification in responses/logs (Gate 2). Absent in production.
    */
   CF_VERSION_METADATA?: WorkerVersionMetadata;
   MONETIZATION_GATEWAY_MODE?: string;

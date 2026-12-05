@@ -22,7 +22,7 @@ describe("deploy-meta visibility", () => {
     expect(workerVersionId({})).toBeUndefined();
   });
 
-  it("attaches version headers without dropping body", async () => {
+  it("attaches version id without tag and without dropping body", async () => {
     const base = new Response(JSON.stringify({ ok: true }), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -34,7 +34,7 @@ describe("deploy-meta visibility", () => {
       },
     });
     expect(wrapped.headers.get(WORKER_VERSION_HEADER)).toBe("abc-version");
-    expect(wrapped.headers.get(WORKER_VERSION_TAG_HEADER)).toBe("gate2-test");
+    expect(wrapped.headers.get(WORKER_VERSION_TAG_HEADER)).toBeNull();
     expect(await wrapped.json()).toEqual({ ok: true });
   });
 

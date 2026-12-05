@@ -1,8 +1,9 @@
 /**
  * Cloudflare Workers version_metadata binding → client/ops visibility.
  *
- * DevOps cannot verify which staging deploy served a request from Hermes
- * alone; expose the Worker version id on responses and structured logs.
+ * Staging only (binding present): expose script version UUID so DevOps can
+ * verify which deploy served a Gate 2 request. Production omits the binding.
+ * Never emit upload tags (free-text operator notes).
  */
 
 export type WorkerVersionMetadata = {
@@ -11,9 +12,12 @@ export type WorkerVersionMetadata = {
   timestamp?: string;
 };
 
-/** Response + log header for the live script version UUID. */
+/** Response + log header for the live script version UUID (staging). */
 export const WORKER_VERSION_HEADER = "X-TerraHash-Worker-Version";
-/** Optional annotated tag from the version upload (may be empty). */
+/**
+ * Reserved former tag header — always stripped, never set (AppSec Lead 1).
+ * Kept so spoofed upstream values are deleted.
+ */
 export const WORKER_VERSION_TAG_HEADER = "X-TerraHash-Worker-Version-Tag";
 
 export type DeployMetaEnv = {
@@ -25,16 +29,10 @@ export function workerVersionId(env: DeployMetaEnv): string | undefined {
   return id && id.length > 0 ? id : undefined;
 }
 
-export function workerVersionTag(env: DeployMetaEnv): string | undefined {
-  const tag = env.CF_VERSION_METADATA?.tag?.trim();
-  return tag && tag.length > 0 ? tag : undefined;
-}
-
 /**
  * Attach deploy identity headers. Always strips reserved version headers first
- * so upstream/caller values cannot spoof deploy identity when the binding is
- * absent or has no tag. Safe on any Response (new object; markers already
- * consumed upstream of this wrap).
+ * so upstream/caller values cannot spoof deploy identity. Sets version id only
+ * when the staging (or test) binding is present; never sets the tag header.
  */
 export function attachWorkerDeployHeaders(
   response: Response,
@@ -46,10 +44,6 @@ export function attachWorkerDeployHeaders(
   const versionId = workerVersionId(env);
   if (versionId) {
     headers.set(WORKER_VERSION_HEADER, versionId);
-    const tag = workerVersionTag(env);
-    if (tag) {
-      headers.set(WORKER_VERSION_TAG_HEADER, tag);
-    }
   }
   return new Response(response.body, {
     status: response.status,

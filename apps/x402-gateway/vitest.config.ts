@@ -53,7 +53,6 @@ export default defineConfig({
                 // Deterministic local stand-in for CF version_metadata.
                 CF_VERSION_METADATA: {
                   id: "vitest-default-worker-version",
-                  tag: "vitest-default",
                 },
               },
             },
@@ -77,7 +76,6 @@ export default defineConfig({
                 SERVICE_NAME: "x402-gateway",
                 CF_VERSION_METADATA: {
                   id: "vitest-cdp-unconfigured-worker-version",
-                  tag: "vitest-cdp-unconfigured",
                 },
               },
             },
