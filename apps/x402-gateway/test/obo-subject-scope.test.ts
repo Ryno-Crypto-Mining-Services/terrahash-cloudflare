@@ -300,9 +300,9 @@ describe("OBO subject token only sent to allowlisted registry host", () => {
 
     expect(res?.status).toBe(200);
     expect(seen.length).toBe(3);
-    expect(seen.every((s) => s.url === "http://127.0.0.1:9/dummy-fixture")).toBe(
-      true,
-    );
+    expect(
+      seen.every((s) => s.url === "http://127.0.0.1:9/dummy-fixture"),
+    ).toBe(true);
     expect(seen.every((s) => s.auth === "Bearer kc-obo-subject-token")).toBe(
       true,
     );
