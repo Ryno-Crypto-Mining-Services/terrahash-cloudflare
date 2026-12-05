@@ -154,7 +154,12 @@ cap** (no refund).
   `Mcp-Session-Id`, `cf-access-*`, and `Access-Control-*` before returning
   to the public client (no CORS leak / no Access or MCP session cookie on
   the Worker host).
-- Define `InternalPaymentContext` for Phase 2; do not wire service binding.
+- Define `InternalPaymentContext` for Phase 2 edge-gateway hops; Phase 2 still
+  owns that asymmetric context. **TA-345 (MVP transport):** optional
+  `REGISTRY_GATEWAY` Workers service-binding Fetcher may isolate registry MCP
+  prime/forward from the Keycloak public fetch path when settle is armed —
+  distinct from Phase 2 InternalPaymentContext / edge-gateway ownership.
+  Hostname split remains the primary lever for an external registry origin.
 - Handler status ≥400, timeout, or Keycloak mint failure **cancels settle**.
 
 ### Storage

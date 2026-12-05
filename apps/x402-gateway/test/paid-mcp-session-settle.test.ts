@@ -13,8 +13,9 @@ import { resetSessionCdpServerCacheForTests } from "../src/cdp-session-gate";
 import { resetKeycloakClientCacheForTests } from "../src/index";
 import { SESSION_TOKEN_HEADER } from "../src/upstream/headers";
 
+// TA-345 L2: IdP host (*.localhost allowlisted) ≠ registry loopback.
 const TOKEN_URL =
-  "http://127.0.0.1:9/realms/mcp-gateway/protocol/openid-connect/token";
+  "http://keycloak.localhost:9/realms/mcp-gateway/protocol/openid-connect/token";
 const REGISTRY_PREFIX = "http://127.0.0.1:9/registry/btc-insights";
 const INTAKE_URL =
   "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle";
@@ -50,7 +51,10 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       const url = String(input instanceof Request ? input.url : input);
       const headers = new Headers(init?.headers);
 
-      if (url === TOKEN_URL || url.startsWith("http://127.0.0.1:9/realms/")) {
+      if (
+        url === TOKEN_URL ||
+        url.startsWith("http://keycloak.localhost:9/realms/")
+      ) {
         // Workers ignore Connection; assert we do not pretend otherwise.
         expect(headers.get("connection")).toBeNull();
         hopLog.push("keycloak-token");

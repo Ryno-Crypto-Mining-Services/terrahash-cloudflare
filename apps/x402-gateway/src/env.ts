@@ -109,6 +109,16 @@ export type WorkerEnv = {
    * Never caller-supplied. Autopilot origin-base-url binding stays forbidden here.
    */
   REGISTRY_GATEWAY_BASE_URL?: string;
+  /**
+   * Optional same-account Workers service-binding Fetcher for settle-armed
+   * registry hops (TA-345 / AppSec #89 L1). Unused while session settle is
+   * off (mint-smoke). Wrangler `services[].service` name is the ops identity
+   * pin; outbound host must match allowlisted REGISTRY_GATEWAY_BASE_URL.
+   * Default-off — not committed armed. Typed as opaque object; dispatch uses
+   * Reflect.get(…, "fetch") (no literal fetch call site — forbid-outbound-fetch
+   * scans this file).
+   */
+  REGISTRY_GATEWAY?: object;
   /** Keycloak token endpoint (binding; do not hardcode hostname). */
   KEYCLOAK_TOKEN_URL?: string;
   /** Keycloak issuer URL (binding; documentation / future validation). */

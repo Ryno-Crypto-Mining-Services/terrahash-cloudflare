@@ -65,6 +65,11 @@ import {
   resolveWorkerSessionStore,
 } from "./session-runtime";
 import { RegistryGatewayForwarder } from "./upstream/registryGateway";
+import {
+  hasRegistryGatewayFetcher,
+  registryTransportIsolated,
+  resolvePaidRegistryFetchImpl,
+} from "./upstream/transport";
 
 /** Exported for wrangler when SESSION_LEDGER binding is enabled (default-off). */
 export { SessionLedgerDO };
@@ -192,10 +197,36 @@ async function handleFetch(
     }
 
     try {
+      // Durable store is fail-closed when configured but unreachable.
+      // Free MCP methods never touch the store, so they stay unaffected.
+      const { store } = resolveWorkerSessionStore(env);
+      const enableBtcInsights = paidMcpBtcInsightsEnabled(env);
+      const sessionSettle = paidMcpSessionSettleEnabled(env);
+      // TA-345: settle-armed path requires Keycloak≠registry hostnames or a
+      // REGISTRY_GATEWAY Fetcher binding. Mint-smoke (settle off) unchanged.
+      if (
+        sessionSettle &&
+        !registryTransportIsolated({
+          tokenUrl,
+          registryBaseUrl: baseUrl,
+          hasRegistryFetcher: hasRegistryGatewayFetcher(env),
+        })
+      ) {
+        return textResponse("Not Found", 404, requestId);
+      }
+      // AppSec #89 L1: REGISTRY_GATEWAY only when settle armed (mint-smoke
+      // keeps public fetch). Wrangler `service` name is the ops identity pin;
+      // wrap also pins request host to allowlisted REGISTRY_GATEWAY_BASE_URL.
+      const registryFetch = resolvePaidRegistryFetchImpl({
+        sessionSettle,
+        env,
+        registryBaseUrl: baseUrl,
+      });
       const forwarder = new RegistryGatewayForwarder({
         baseUrl,
         paymentAud: paymentContextAud(env),
         signingKey: paymentSigningKey,
+        ...(registryFetch ? { fetchImpl: registryFetch } : {}),
         ...(ctx
           ? {
               scheduleBackground: (work: Promise<unknown>) => {
@@ -204,11 +235,6 @@ async function handleFetch(
             }
           : {}),
       });
-      // Durable store is fail-closed when configured but unreachable.
-      // Free MCP methods never touch the store, so they stay unaffected.
-      const { store } = resolveWorkerSessionStore(env);
-      const enableBtcInsights = paidMcpBtcInsightsEnabled(env);
-      const sessionSettle = paidMcpSessionSettleEnabled(env);
       const rows = withPaidRouteEnvOverrides(PAID_ROUTE_ROWS, {
         enableBtcInsights,
       });

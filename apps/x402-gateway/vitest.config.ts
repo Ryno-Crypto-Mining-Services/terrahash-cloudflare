@@ -1,5 +1,9 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+import {
+  handleTa345BindingHopsRequest,
+  handleTa345RegistryGatewayRequest,
+} from "./test/ta345-binding-hops.js";
 
 const dummyPayTo = "0x00000000000000000000000000000000000000aA";
 // Throwaway 64-byte Ed25519 key material (base64) for local JWT signing only.
@@ -39,6 +43,7 @@ export default defineConfig({
             "test/durable-session-store.test.ts",
             "test/obo-subject-scope.test.ts",
             "test/appsec-x402-version-skew.test.ts",
+            "test/transport-isolation.test.ts",
           ],
           environment: "node",
         },
@@ -176,9 +181,10 @@ export default defineConfig({
                 X402_ENTITLEMENT_INTAKE_URL:
                   "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
                 X402_ENTITLEMENT_SHARED_SECRET: "test-hmac-secret-not-live",
+                // TA-345 L2: real host split (loopback aliases are not isolation).
                 REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",
                 KEYCLOAK_TOKEN_URL:
-                  "http://127.0.0.1:9/realms/mcp-gateway/protocol/openid-connect/token",
+                  "http://keycloak.localhost:9/realms/mcp-gateway/protocol/openid-connect/token",
                 X402_SESSION_SIGNING_KEY: "test-session-signing-key-not-secret",
                 X402_PAYMENT_CONTEXT_SIGNING_KEY:
                   "test-payment-context-key-not-secret",
@@ -217,6 +223,46 @@ export default defineConfig({
                 X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
                 // Report armed without intake → misconfigured → grant fail-closed.
                 X402_ENTITLEMENT_REPORT_ENABLED: "true",
+                // TA-345 L2: real host split (loopback aliases are not isolation).
+                REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",
+                KEYCLOAK_TOKEN_URL:
+                  "http://keycloak.localhost:9/realms/mcp-gateway/protocol/openid-connect/token",
+                X402_SESSION_SIGNING_KEY: "test-session-signing-key-not-secret",
+                X402_PAYMENT_CONTEXT_SIGNING_KEY:
+                  "test-payment-context-key-not-secret",
+                X402_IDP_CLIENT_SECRET_MCP: "dummy-local-test-secret",
+                CDP_API_KEY: "organizations/test/apiKeys/test-key-id",
+                CDP_API_SECRET: dummyCdpSecret,
+                PAY_TO_ADDRESS: dummyPayTo,
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "paid-mcp-session-settle-misconfig",
+          include: ["test/paid-mcp-session-settle-misconfig.test.ts"],
+        },
+      },
+      {
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.json",
+            },
+            miniflare: {
+              bindings: {
+                X402_SETTLE_MODE: "cdp",
+                MONETIZATION_GATEWAY_MODE: "stub",
+                SERVICE_NAME: "x402-gateway",
+                X402_NETWORK: "eip155:84532",
+                X402_PRICE: "$0.001",
+                X402_PRODUCT_PRICE: "$0.01",
+                X402_MAINNET_OPT_IN: "false",
+                X402_PRODUCT_ENABLED: "false",
+                X402_PRODUCT_DELIVERY_READY: "false",
+                X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+                X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
+                // Same host for IdP + registry → TA-345 fail-closed.
                 REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",
                 KEYCLOAK_TOKEN_URL:
                   "http://127.0.0.1:9/realms/mcp-gateway/protocol/openid-connect/token",
@@ -232,8 +278,57 @@ export default defineConfig({
           }),
         ],
         test: {
-          name: "paid-mcp-session-settle-misconfig",
-          include: ["test/paid-mcp-session-settle-misconfig.test.ts"],
+          name: "paid-mcp-session-settle-same-host",
+          include: ["test/paid-mcp-session-settle-same-host.test.ts"],
+        },
+      },
+      {
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.json",
+            },
+            miniflare: {
+              bindings: {
+                X402_SETTLE_MODE: "cdp",
+                MONETIZATION_GATEWAY_MODE: "stub",
+                SERVICE_NAME: "x402-gateway",
+                X402_NETWORK: "eip155:84532",
+                X402_PRICE: "$0.001",
+                X402_PRODUCT_PRICE: "$0.01",
+                X402_MAINNET_OPT_IN: "false",
+                X402_PRODUCT_ENABLED: "false",
+                X402_PRODUCT_DELIVERY_READY: "false",
+                X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+                X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
+                // Same public host — isolation comes only from REGISTRY_GATEWAY.
+                REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",
+                KEYCLOAK_TOKEN_URL:
+                  "http://127.0.0.1:9/realms/mcp-gateway/protocol/openid-connect/token",
+                X402_SESSION_SIGNING_KEY: "test-session-signing-key-not-secret",
+                X402_PAYMENT_CONTEXT_SIGNING_KEY:
+                  "test-payment-context-key-not-secret",
+                X402_IDP_CLIENT_SECRET_MCP: "dummy-local-test-secret",
+                CDP_API_KEY: "organizations/test/apiKeys/test-key-id",
+                CDP_API_SECRET: dummyCdpSecret,
+                PAY_TO_ADDRESS: dummyPayTo,
+                X402_ENTITLEMENT_REPORT_ENABLED: "true",
+                X402_ENTITLEMENT_INTAKE_URL:
+                  "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
+                X402_ENTITLEMENT_SHARED_SECRET: "test-hmac-secret-not-live",
+              },
+              // Same-account Worker Fetcher stand-in (not an external hostname).
+              // TA345_BINDING_HOPS exposes Node-side hop log after waitUntil.
+              serviceBindings: {
+                REGISTRY_GATEWAY: handleTa345RegistryGatewayRequest,
+                TA345_BINDING_HOPS: handleTa345BindingHopsRequest,
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "paid-mcp-session-settle-binding",
+          include: ["test/paid-mcp-session-settle-binding.test.ts"],
         },
       },
     ],
