@@ -262,7 +262,11 @@ function passUpstreamOrRejectStream(
     if (sessionToken) {
       body.session_issued = true;
     }
-    return withHeaders(jsonResponse(body, 502, requestId), requestId, sessionToken);
+    return withHeaders(
+      jsonResponse(body, 502, requestId),
+      requestId,
+      sessionToken,
+    );
   }
   return withHeaders(upstream, requestId, sessionToken);
 }

@@ -25,8 +25,8 @@ const SIGNING_KEY = "test-session-signing-key-not-a-secret-for-ci";
 const PAYMENT_KEY = "test-payment-context-key";
 
 const SSE_BODY =
-  "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}\n\n" +
-  "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n";
+  'data: {"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n\n' +
+  'data: {"jsonrpc":"2.0","method":"notifications/progress"}\n\n';
 
 function enabledRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
   return {
@@ -118,7 +118,10 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
       },
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
-        headers: { Accept: "application/json", "content-type": "application/json" },
+        headers: {
+          Accept: "application/json",
+          "content-type": "application/json",
+        },
         body: "{}",
       }),
     );
@@ -186,7 +189,9 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
     );
 
     expect(res?.status).toBe(502);
-    expect(res?.headers.get("content-type") ?? "").toContain("application/json");
+    expect(res?.headers.get("content-type") ?? "").toContain(
+      "application/json",
+    );
     expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
     const body = (await res?.json()) as {
       error?: string;
@@ -211,8 +216,7 @@ describe("PR #81 Lead 2 — upstream_status disclosure", () => {
             "content-type": "application/json",
             Accept: "application/json",
             "Mcp-Method": "tools/call",
-            "X-Mock-Payment":
-              `eip155:84532:0xabc|tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-up-${status}`,
+            "X-Mock-Payment": `eip155:84532:0xabc|tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-up-${status}`,
           },
           body: rpc("tools/call"),
         }),
