@@ -83,11 +83,12 @@ export type SessionStore = {
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   >;
   /**
-   * Refund one reserved call unit after upstream non-2xx / streaming reject.
-   * Best-effort from the handler when the ledger is unreachable.
+   * Refund one reserved call unit after pre-send upstream failure.
+   * Pass `reservedAtMs` from the matching increment to drop that stamp.
    */
   release(
     jti: string,
+    reservedAtMs?: number,
   ): Promise<
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "empty" }
@@ -171,11 +172,12 @@ export class InMemorySessionStore implements SessionStore {
 
   async release(
     jti: string,
+    reservedAtMs?: number,
   ): Promise<
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "empty" }
   > {
-    const result = applySessionRelease(this.byJti.get(jti));
+    const result = applySessionRelease(this.byJti.get(jti), reservedAtMs);
     if (result.ok) {
       this.byJti.set(jti, result.grant);
     }

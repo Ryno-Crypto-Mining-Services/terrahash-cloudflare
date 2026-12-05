@@ -6,11 +6,17 @@
  * Lead 4: reserve before forward; release on non-2xx (no burn on prime fail).
  * Lead A/B: concurrent reserve + ledger throw before paid work.
  * Lead C: DELETE via scheduleBackground (waitUntil) does not delay response.
+ * Re-review @ 1adb12f: Lead 2 keep-after-send; Lead 1 ledger lock; Lead 3
+ * dedicated teardown; Lead 4 reservation-scoped release; Lead 5 waitUntil guard.
  */
 
 import { describe, expect, it, beforeEach } from "vitest";
-import { SessionStoreUnavailableError } from "../src/durable-session-store";
+import {
+  createInMemoryDurableSessionStore,
+  SessionStoreUnavailableError,
+} from "../src/durable-session-store";
 import { KeycloakClientCredentials } from "../src/idp/keycloak";
+import { applySessionRelease } from "../src/session-ledger-ops";
 import {
   createHeaderMockPaymentGate,
   handlePaidSessionRequest,
@@ -27,6 +33,7 @@ import { RegistryGatewayForwarder } from "../src/upstream/registryGateway";
 import { resolveMcpMethodForPrime } from "../src/upstream/mcp-session";
 import type { PaidRouteRow } from "../src/paid-routes";
 import type { UpstreamForwarder } from "../src/upstream/types";
+import { wasPaidHopDispatched } from "../src/upstream/types";
 
 const PAYMENT_KEY = "test-payment-context-signing-key-32b!!";
 const SIGNING_KEY = "test-session-signing-key-not-a-secret-for-ci";
@@ -844,5 +851,281 @@ describe("AppSec PR #82 Lead C — DELETE via scheduleBackground", () => {
     await Promise.all(background);
     expect(deleteStartedAt).toBeGreaterThanOrEqual(t0);
     void SIGNED_PAYMENT_HEADER;
+  });
+});
+
+describe("AppSec PR #82 re-review Lead 1 — durable shim RMW locked", () => {
+  it("N concurrent incr @ callCap 1 → exactly one ok", async () => {
+    const store = createInMemoryDurableSessionStore();
+    await store.put({
+      jti: "jti-rmw",
+      token: "",
+      settleRef: "tx:aa",
+      payer: "eip155:84532:0xabc",
+      slug: "dummy-fixture",
+      kind: "mcp",
+      price: "$0.01",
+      idempotencyKey: "idem-rmw",
+      expiresAtMs: Date.now() + 60_000,
+      callCap: 1,
+      rateLimit: 100,
+      grantId: "g-rmw",
+    });
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => store.increment("jti-rmw", Date.now())),
+    );
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect((await store.getByJti("jti-rmw"))?.callCount).toBe(1);
+  });
+
+  it("concurrent releases drain callCount to zero", async () => {
+    const store = createInMemoryDurableSessionStore();
+    await store.put({
+      jti: "jti-rel",
+      token: "",
+      settleRef: "tx:bb",
+      payer: "eip155:84532:0xabc",
+      slug: "dummy-fixture",
+      kind: "mcp",
+      price: "$0.01",
+      idempotencyKey: "idem-rel",
+      expiresAtMs: Date.now() + 60_000,
+      callCap: 10,
+      rateLimit: 100,
+      grantId: "g-rel",
+    });
+    const now = Date.now();
+    for (let i = 0; i < 4; i += 1) {
+      await store.increment("jti-rel", now + i);
+    }
+    await Promise.all(
+      Array.from({ length: 4 }, (_, i) => store.release("jti-rel", now + i)),
+    );
+    expect((await store.getByJti("jti-rel"))?.callCount).toBe(0);
+  });
+});
+
+describe("AppSec PR #82 re-review Lead 2 — keep unit after tools/call sent", () => {
+  beforeEach(() => {
+    resetFreeRateWindowForTests();
+  });
+
+  it("hanging tools/call abort keeps callCount after dispatch", async () => {
+    const store = new InMemorySessionStore();
+    let toolsCallSent = 0;
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: AUD,
+      signingKey: PAYMENT_KEY,
+      timeoutMs: 60,
+      fetchImpl: (async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        const http = (init?.method ?? "GET").toUpperCase();
+        const method = headers.get("Mcp-Method") ?? "";
+        if (http === "DELETE") {
+          return new Response(null, { status: 200 });
+        }
+        if (method === "initialize") {
+          return new Response("{}", {
+            status: 200,
+            headers: { "mcp-session-id": "sess-l2" },
+          });
+        }
+        if (method === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
+        toolsCallSent += 1;
+        const signal = init?.signal;
+        await new Promise<void>((_resolve, reject) => {
+          const onAbort = () => {
+            reject(
+              new DOMException("The operation was aborted.", "AbortError"),
+            );
+          };
+          if (signal?.aborted) {
+            onAbort();
+            return;
+          }
+          signal?.addEventListener("abort", onAbort, { once: true });
+        });
+        return new Response("unreachable", { status: 200 });
+      }) as typeof fetch,
+    });
+
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|idem-l2keep",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+      "rid-l2keep",
+      {
+        rows: [enabledRow({ sessionCallCap: 3 })],
+        store,
+        forwarder,
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+
+    expect(res?.status).toBe(502);
+    expect(toolsCallSent).toBe(1);
+    const grant = await store.getByIdempotency(
+      "idem-l2keep",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    // Unit kept because tools/call was dispatched before abort (Lead 2).
+    expect(grant!.callCount).toBe(1);
+  });
+});
+
+describe("AppSec PR #82 re-review Lead 3 — dedicated teardown deadline", () => {
+  it("DELETE still runs after tools/call exhausts overall deadline", async () => {
+    let deleteAttempted = 0;
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: AUD,
+      signingKey: PAYMENT_KEY,
+      timeoutMs: 40,
+      teardownTimeoutMs: 500,
+      fetchImpl: (async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        const http = (init?.method ?? "GET").toUpperCase();
+        const method = headers.get("Mcp-Method") ?? "";
+        if (http === "DELETE") {
+          deleteAttempted += 1;
+          return new Response(null, { status: 200 });
+        }
+        if (method === "initialize") {
+          return new Response("{}", {
+            status: 200,
+            headers: { "mcp-session-id": "sess-l3" },
+          });
+        }
+        if (method === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
+        const signal = init?.signal;
+        await new Promise<void>((_resolve, reject) => {
+          const onAbort = () => {
+            reject(
+              new DOMException("The operation was aborted.", "AbortError"),
+            );
+          };
+          if (signal?.aborted) {
+            onAbort();
+            return;
+          }
+          signal?.addEventListener("abort", onAbort, { once: true });
+        });
+        return new Response("{}", { status: 200 });
+      }) as typeof fetch,
+    });
+
+    const res = await forwarder.forward(
+      {
+        requestId: "r-l3",
+        kind: "mcp",
+        slug: "btc-insights",
+        gatewayPath: "/registry/btc-insights/",
+        idpAccessToken: "kc",
+      },
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(502);
+    expect(deleteAttempted).toBe(1);
+  });
+});
+
+describe("AppSec PR #82 re-review Lead 4 — reservation-scoped release", () => {
+  it("release removes matching reservedAtMs stamp", () => {
+    const grant = {
+      jti: "j",
+      token: "",
+      settleRef: "tx",
+      payer: "p",
+      slug: "s",
+      kind: "mcp" as const,
+      price: "$0.01",
+      idempotencyKey: "i",
+      expiresAtMs: Date.now() + 60_000,
+      callCap: 5,
+      callCount: 2,
+      rateLimit: 10,
+      recentCallAtMs: [1000, 2000],
+      revoked: false,
+      grantId: "g",
+    };
+    const released = applySessionRelease(grant, 1000);
+    expect(released.ok).toBe(true);
+    if (released.ok) {
+      expect(released.grant.recentCallAtMs).toEqual([2000]);
+      expect(released.grant.callCount).toBe(1);
+    }
+  });
+});
+
+describe("AppSec PR #82 re-review Lead 5 — scheduleBackground throw", () => {
+  it("does not fail paid response when scheduleBackground throws", async () => {
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: AUD,
+      signingKey: PAYMENT_KEY,
+      timeoutMs: 5_000,
+      scheduleBackground: () => {
+        throw new Error("waitUntil unavailable");
+      },
+      fetchImpl: mockPrimeServer([]),
+    });
+
+    const res = await forwarder.forward(
+      {
+        requestId: "r-l5",
+        kind: "mcp",
+        slug: "btc-insights",
+        gatewayPath: "/registry/btc-insights/",
+        idpAccessToken: "kc",
+      },
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(wasPaidHopDispatched(res)).toBe(true);
   });
 });

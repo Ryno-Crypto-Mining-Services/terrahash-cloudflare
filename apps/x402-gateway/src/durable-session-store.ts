@@ -124,6 +124,7 @@ export class FailClosedSessionStore implements SessionStore {
 
   async release(
     _jti: string,
+    _reservedAtMs?: number,
   ): Promise<
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "empty" }
@@ -221,11 +222,12 @@ export class DurableSessionStore implements SessionStore {
 
   async release(
     jti: string,
+    reservedAtMs?: number,
   ): Promise<
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "empty" }
   > {
-    return this.rpc({ op: "release", jti });
+    return this.rpc({ op: "release", jti, reservedAtMs });
   }
 
   async revoke(jti: string): Promise<boolean> {

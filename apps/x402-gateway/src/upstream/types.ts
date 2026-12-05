@@ -37,6 +37,27 @@ export type UpstreamForwardContext = {
   };
 };
 
+/**
+ * Internal marker: tools/call (or sole upstream hop) was dispatched.
+ * Session handler keeps the reserved call unit when set (AppSec Lead 2).
+ */
+export const PAID_HOP_DISPATCHED = Symbol.for(
+  "terrahash.x402.paidHopDispatched",
+);
+
+export type ResponseWithPaidHop = Response & {
+  [PAID_HOP_DISPATCHED]?: boolean;
+};
+
+export function markPaidHopDispatched(response: Response): Response {
+  (response as ResponseWithPaidHop)[PAID_HOP_DISPATCHED] = true;
+  return response;
+}
+
+export function wasPaidHopDispatched(response: Response): boolean {
+  return (response as ResponseWithPaidHop)[PAID_HOP_DISPATCHED] === true;
+}
+
 export type UpstreamForwarder = {
   forward(ctx: UpstreamForwardContext, request: Request): Promise<Response>;
 };

@@ -71,11 +71,13 @@ export function applySessionIncrement(
 }
 
 /**
- * Undo one reserved call unit (AppSec PR #82 A/B): decrement callCount and
- * drop the newest rate-window stamp. Used when upstream fails after reserve.
+ * Undo one reserved call unit (AppSec PR #82 A/B + Lead 4): decrement
+ * callCount and remove the matching reserve timestamp when provided; otherwise
+ * drop the newest stamp (legacy / best-effort).
  */
 export function applySessionRelease(
   grant: SessionGrant | null | undefined,
+  reservedAtMs?: number,
 ): ReleaseResult {
   if (!grant) {
     return { ok: false, reason: "missing" };
@@ -83,7 +85,20 @@ export function applySessionRelease(
   if (grant.callCount <= 0) {
     return { ok: false, reason: "empty" };
   }
-  const recent = grant.recentCallAtMs.slice(0, -1);
+  let recent: number[];
+  if (reservedAtMs !== undefined) {
+    const idx = grant.recentCallAtMs.lastIndexOf(reservedAtMs);
+    if (idx >= 0) {
+      recent = [
+        ...grant.recentCallAtMs.slice(0, idx),
+        ...grant.recentCallAtMs.slice(idx + 1),
+      ];
+    } else {
+      recent = grant.recentCallAtMs.slice(0, -1);
+    }
+  } else {
+    recent = grant.recentCallAtMs.slice(0, -1);
+  }
   return {
     ok: true,
     grant: {

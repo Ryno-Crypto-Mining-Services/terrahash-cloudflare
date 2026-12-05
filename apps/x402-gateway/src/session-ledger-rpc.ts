@@ -39,8 +39,32 @@ export type SessionLedgerOp =
     }
   | { op: "put"; input: SessionPutInput; nowMs?: number }
   | { op: "increment"; jti: string; nowMs: number }
-  | { op: "release"; jti: string }
+  | { op: "release"; jti: string; reservedAtMs?: number }
   | { op: "revoke"; jti: string };
+
+/** Serialize ledger RMW across awaits (shim + DO isolate; AppSec Lead 1). */
+const ledgerLocks = new WeakMap<object, Promise<void>>();
+
+async function withLedgerLock<T>(
+  kv: object,
+  run: () => Promise<T>,
+): Promise<T> {
+  const previous = ledgerLocks.get(kv) ?? Promise.resolve();
+  let releaseLock!: () => void;
+  const held = new Promise<void>((resolve) => {
+    releaseLock = resolve;
+  });
+  ledgerLocks.set(
+    kv,
+    previous.then(() => held).catch(() => held),
+  );
+  await previous.catch(() => undefined);
+  try {
+    return await run();
+  } finally {
+    releaseLock();
+  }
+}
 
 function grantKey(jti: string): string {
   return `grant:${jti}`;
@@ -176,7 +200,7 @@ export async function executeSessionLedgerOp(
     }
     case "release": {
       const grant = await readGrant(kv, body.jti);
-      const result = applySessionRelease(grant);
+      const result = applySessionRelease(grant, body.reservedAtMs);
       if (result.ok) {
         await writeGrant(kv, result.grant);
         return { ok: true as const, grant: cloneGrant(result.grant) };
@@ -249,7 +273,9 @@ export async function handleSessionLedgerRpc(
     return Response.json({ error: "invalid_op" }, { status: 400 });
   }
   try {
-    const result = await executeSessionLedgerOp(kv, body);
+    const result = await withLedgerLock(kv, () =>
+      executeSessionLedgerOp(kv, body),
+    );
     return Response.json({ ok: true, result });
   } catch {
     return Response.json({ error: "ledger_unavailable" }, { status: 503 });

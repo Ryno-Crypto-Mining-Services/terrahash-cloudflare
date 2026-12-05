@@ -89,6 +89,12 @@ async function scheduleExpiryAlarm(
 export class SessionLedgerDO {
   readonly #kv: SessionLedgerKv;
   readonly #storage: SessionLedgerDurableStorage;
+  /**
+   * Serialize fetch handlers across awaits (AppSec Lead 1). Prefer
+   * `blockConcurrencyWhile` when this class subclasses cloudflare:workers
+   * DurableObject; until then an instance chain prevents RMW races.
+   */
+  #fetchChain: Promise<unknown> = Promise.resolve();
 
   constructor(state: SessionLedgerDurableState, _env?: unknown) {
     this.#storage = state.storage;
@@ -96,27 +102,35 @@ export class SessionLedgerDO {
   }
 
   async fetch(request: Request): Promise<Response> {
-    // Clone before RPC consumes the body so we can arm an expiry alarm.
-    const alarmProbe = request.method === "POST" ? request.clone() : null;
-    const response = await handleSessionLedgerRpc(request, this.#kv);
-    if (response.ok && alarmProbe) {
-      try {
-        const body = (await alarmProbe.json()) as {
-          op?: string;
-          input?: { expiresAtMs?: number };
-        };
-        if (
-          body?.op === "put" &&
-          typeof body.input?.expiresAtMs === "number" &&
-          Number.isFinite(body.input.expiresAtMs)
-        ) {
-          await scheduleExpiryAlarm(this.#storage, body.input.expiresAtMs);
+    const run = async (): Promise<Response> => {
+      // Clone before RPC consumes the body so we can arm an expiry alarm.
+      const alarmProbe = request.method === "POST" ? request.clone() : null;
+      const response = await handleSessionLedgerRpc(request, this.#kv);
+      if (response.ok && alarmProbe) {
+        try {
+          const body = (await alarmProbe.json()) as {
+            op?: string;
+            input?: { expiresAtMs?: number };
+          };
+          if (
+            body?.op === "put" &&
+            typeof body.input?.expiresAtMs === "number" &&
+            Number.isFinite(body.input.expiresAtMs)
+          ) {
+            await scheduleExpiryAlarm(this.#storage, body.input.expiresAtMs);
+          }
+        } catch {
+          // Ignore alarm scheduling failures — lazy purge still applies.
         }
-      } catch {
-        // Ignore alarm scheduling failures — lazy purge still applies.
       }
-    }
-    return response;
+      return response;
+    };
+    const result = this.#fetchChain.then(run, run);
+    this.#fetchChain = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
   }
 
   /** Cloudflare DO alarm hook — compact spent grants (keep idem) when listing works. */

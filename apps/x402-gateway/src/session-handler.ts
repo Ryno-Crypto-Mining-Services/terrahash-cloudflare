@@ -4,9 +4,10 @@
  * Enforcement order per ADR. Layer B JWT never forwarded upstream.
  * Keycloak mint failure / upstream ≥400 / timeout → cancel settle (5xx).
  * JSON-RPC errors as HTTP 200 inside a paid session count against cap (no refund).
- * Call-cap is reserved (increment) before forward and released on non-2xx /
- * streaming reject so prime/upstream failures do not burn a unit, and
- * concurrent callers cannot over-serve a callCap (AppSec PR #82 A/B).
+ * Call-cap is reserved (increment) before forward. Release only on pre-send
+ * failures (prime / hop never dispatched). Once tools/call is sent, keep the
+ * unit even on timeout/5xx (AppSec PR #82 Lead 2). Concurrent callers cannot
+ * over-serve a callCap (A/B); durable ledger RMW is serialized (Lead 1).
  */
 
 import {
@@ -53,7 +54,7 @@ import {
   SESSION_TOKEN_HEADER,
   SIGNED_PAYMENT_HEADER,
 } from "./upstream/headers";
-import type { UpstreamForwarder } from "./upstream/types";
+import { wasPaidHopDispatched, type UpstreamForwarder } from "./upstream/types";
 
 export type SessionPaymentProof = {
   /** CAIP-10 payer (e.g. eip155:84532:0x…). */
@@ -274,13 +275,14 @@ function passUpstreamOrRejectStream(
   return withHeaders(upstream, requestId, sessionToken);
 }
 
-/** Best-effort refund of a reserved call unit after upstream failure. */
+/** Best-effort refund of a reserved call unit after a pre-send failure. */
 async function releaseReservedCall(
   store: SessionStore,
   jti: string,
+  reservedAtMs?: number,
 ): Promise<void> {
   try {
-    await store.release(jti);
+    await store.release(jti, reservedAtMs);
   } catch {
     // Ledger outage on refund: leave the reservation (over-count) rather than
     // converting an upstream_error into a misleading 503.
@@ -288,24 +290,32 @@ async function releaseReservedCall(
 }
 
 /**
- * After a reserved forward: release on ≥400 / streaming; keep reservation on
- * non-streaming 2xx (including JSON-RPC tool errors as HTTP 200).
+ * After a reserved forward: keep the unit once the paid hop was dispatched
+ * (Lead 2). Otherwise release on ≥400 / streaming. Non-streaming 2xx always
+ * keeps the reservation (including JSON-RPC tool errors as HTTP 200).
  */
 async function finishReservedPaidUpstream(
   store: SessionStore,
   jti: string,
+  reservedAtMs: number,
   upstream: Response,
   requestId: string,
   sessionToken: string | undefined,
   upstreamError: Response,
 ): Promise<Response> {
+  const hopSent = wasPaidHopDispatched(upstream);
   if (upstream.status >= 400) {
-    await releaseReservedCall(store, jti);
+    if (!hopSent) {
+      await releaseReservedCall(store, jti, reservedAtMs);
+    }
     return upstreamError;
   }
   if (isStreamingUpstreamContentType(upstream.headers.get("content-type"))) {
     cancelUpstreamBody(upstream);
-    await releaseReservedCall(store, jti);
+    // Streaming reject is after a dispatched hop — keep the unit (Lead 2).
+    if (!hopSent) {
+      await releaseReservedCall(store, jti, reservedAtMs);
+    }
     return upstreamError;
   }
   return withHeaders(upstream, requestId, sessionToken);
@@ -460,7 +470,7 @@ export async function handlePaidSessionRequest(
       return challenge402(row, requestId);
     }
     // Reserve call unit before forward (closes concurrent over-serve + ledger
-    // throw after paid work). Release on non-2xx / streaming.
+    // throw before paid work). Release only if the paid hop never dispatched.
     const reserved = await deps.store.increment(verified.claims.jti, nowMs);
     if (!reserved.ok) {
       return challenge402(row, requestId);
@@ -473,12 +483,15 @@ export async function handlePaidSessionRequest(
         sessionExp: verified.claims.exp,
       });
     } catch (err) {
-      await releaseReservedCall(deps.store, verified.claims.jti);
+      // Unexpected throw (e.g. scheduleBackground): hop may or may not have
+      // landed — prefer keep unit only when Response carried the marker.
+      await releaseReservedCall(deps.store, verified.claims.jti, nowMs);
       throw err;
     }
     return finishReservedPaidUpstream(
       deps.store,
       verified.claims.jti,
+      nowMs,
       upstream,
       requestId,
       existingToken,
@@ -668,7 +681,7 @@ export async function handlePaidSessionRequest(
 
   // Reserve before forward so concurrent callers cannot over-serve callCap
   // and ledger failures cannot leave paid work uncounted (AppSec PR #82 A/B).
-  // Release on non-2xx / streaming so prime/upstream failures do not burn a unit.
+  // Release only when the paid hop never dispatched (Lead 2).
   const reserved = await deps.store.increment(grant.jti, nowMs);
   if (!reserved.ok) {
     return challenge402(row, requestId);
@@ -692,7 +705,7 @@ export async function handlePaidSessionRequest(
       request,
     );
   } catch (err) {
-    await releaseReservedCall(deps.store, grant.jti);
+    await releaseReservedCall(deps.store, grant.jti, nowMs);
     throw err;
   }
   // Buyer already paid and grant exists — still return the session token on
@@ -701,6 +714,7 @@ export async function handlePaidSessionRequest(
   return finishReservedPaidUpstream(
     deps.store,
     grant.jti,
+    nowMs,
     upstream,
     requestId,
     sessionJwt,

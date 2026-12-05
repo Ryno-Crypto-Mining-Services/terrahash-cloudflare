@@ -202,12 +202,13 @@ export async function primeRegistryMcpSession(
     );
   } catch {
     // Session id was issued — tear down even when initialized throws/aborts.
+    // Dedicated teardown deadline so an exhausted overall signal cannot skip DELETE.
     await teardownRegistryMcpSession({
       fetchImpl: deps.fetchImpl,
       targetUrl: deps.targetUrl,
       baseHeaders: deps.baseHeaders,
       sessionId,
-      signal: deps.signal,
+      signal: AbortSignal.timeout(2_000),
     });
     return {
       ok: false,
@@ -224,7 +225,7 @@ export async function primeRegistryMcpSession(
       targetUrl: deps.targetUrl,
       baseHeaders: deps.baseHeaders,
       sessionId,
-      signal: deps.signal,
+      signal: AbortSignal.timeout(2_000),
     });
     return {
       ok: false,

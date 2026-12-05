@@ -21,7 +21,11 @@ import {
   shouldPrimeMcpSession,
   teardownRegistryMcpSession,
 } from "./mcp-session";
-import type { UpstreamForwardContext, UpstreamForwarder } from "./types";
+import {
+  markPaidHopDispatched,
+  type UpstreamForwardContext,
+  type UpstreamForwarder,
+} from "./types";
 
 export type RegistryGatewayConfig = {
   /** Absolute https base URL (or http loopback for tests). */
@@ -35,6 +39,8 @@ export type RegistryGatewayConfig = {
   signingKey: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** Dedicated MCP DELETE deadline (Lead 3). Default 2s. */
+  teardownTimeoutMs?: number;
   /**
    * Schedule background work (Cloudflare `ctx.waitUntil`). When set, MCP
    * session DELETE runs after the paid response returns. When omitted, DELETE
@@ -44,6 +50,7 @@ export type RegistryGatewayConfig = {
 };
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_TEARDOWN_TIMEOUT_MS = 2_000;
 
 export function isAllowedRegistryBaseUrl(baseUrl: string): boolean {
   try {
@@ -83,7 +90,11 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
   private readonly config: Required<
     Pick<
       RegistryGatewayConfig,
-      "baseUrl" | "paymentAud" | "signingKey" | "timeoutMs"
+      | "baseUrl"
+      | "paymentAud"
+      | "signingKey"
+      | "timeoutMs"
+      | "teardownTimeoutMs"
     >
   > &
     Pick<RegistryGatewayConfig, "fetchImpl" | "scheduleBackground">;
@@ -101,6 +112,8 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       signingKey: config.signingKey,
       fetchImpl: config.fetchImpl,
       timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      teardownTimeoutMs:
+        config.teardownTimeoutMs ?? DEFAULT_TEARDOWN_TIMEOUT_MS,
       scheduleBackground: config.scheduleBackground,
     };
   }
@@ -109,10 +122,20 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
   private async runTeardown(work: Promise<unknown>): Promise<void> {
     const schedule = this.config.scheduleBackground;
     if (schedule) {
-      schedule(work);
+      try {
+        schedule(work);
+      } catch {
+        // Lead 5: waitUntil must not fail the paid response after work landed.
+        void work;
+      }
       return;
     }
     await work;
+  }
+
+  private teardownSignal(): AbortSignal {
+    // Lead 3: DELETE must not share the exhausted overall deadline.
+    return AbortSignal.timeout(this.config.teardownTimeoutMs);
   }
 
   async forward(
@@ -180,8 +203,11 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       init.duplex = "half";
     }
 
+    // Lead 2: once the post-prime (or sole) hop is dispatched, keep the unit.
+    let paidHopDispatched = false;
     let upstream: Response;
     try {
+      paidHopDispatched = true;
       upstream = await fetchImpl(target.toString(), init);
     } catch {
       if (primedSessionId) {
@@ -191,11 +217,11 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
             targetUrl: target.toString(),
             baseHeaders: headers,
             sessionId: primedSessionId,
-            signal: overallSignal,
+            signal: this.teardownSignal(),
           }),
         );
       }
-      return new Response(
+      const unavailable = new Response(
         JSON.stringify({
           error: "upstream_unavailable",
           message: "Registry gateway request failed.",
@@ -208,22 +234,25 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
           },
         },
       );
+      return paidHopDispatched
+        ? markPaidHopDispatched(unavailable)
+        : unavailable;
     }
 
     if (primedSessionId) {
       // Lead C: when scheduleBackground (waitUntil) is set, return paid
-      // response without waiting on DELETE.
+      // response without waiting on DELETE. Lead 3: dedicated teardown signal.
       await this.runTeardown(
         teardownRegistryMcpSession({
           fetchImpl,
           targetUrl: target.toString(),
           baseHeaders: headers,
           sessionId: primedSessionId,
-          signal: overallSignal,
+          signal: this.teardownSignal(),
         }),
       );
     }
 
-    return upstream;
+    return markPaidHopDispatched(upstream);
   }
 }
