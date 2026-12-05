@@ -890,14 +890,13 @@ export async function handlePaidSessionRequest(
         reservedAtMs,
         reservationId,
       );
-      return jsonResponse(
-        {
-          error: "idp_unavailable",
-          message: "Keycloak service credential mint failed.",
-        },
-        503,
-        requestId,
+      // Grant already persisted after settle — never drop sessionJwt (Copilot
+      // #86). Same contract as forward throw / upstream_error: buyer can retry
+      // with the Layer B token without re-paying.
+      console.warn(
+        `[x402-session] event=force_refresh_fail request_id=${requestId} session_issued=true`,
       );
+      return paidUpstreamErrorResponse(requestId, sessionJwt);
     }
     idpAccessToken = reminted.accessToken;
   }

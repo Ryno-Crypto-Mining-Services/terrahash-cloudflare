@@ -1361,6 +1361,77 @@ describe("session handler acceptance", () => {
     expect(body.upstream_status).toBeUndefined();
   });
 
+  it("keeps sessionJwt when post-settle forceRefresh fails (Copilot #86)", async () => {
+    let tokenHits = 0;
+    let forwarded = 0;
+    const store = new InMemorySessionStore();
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-refresh-fail",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-refresh-fail",
+      {
+        rows: [enabledRow()],
+        store,
+        forwarder: mockForwarder(() => {
+          forwarded += 1;
+          return new Response("ok");
+        }),
+        idpFor: () =>
+          new KeycloakClientCredentials({
+            tokenUrl: "http://127.0.0.1:9/token",
+            kind: "mcp",
+            scope: "mcp-servers-restricted/dummy-fixture",
+            clientSecret: "dummy",
+            fetchImpl: async () => {
+              tokenHits += 1;
+              if (tokenHits === 1) {
+                return new Response(
+                  JSON.stringify({
+                    access_token: "kc-probe",
+                    expires_in: 300,
+                  }),
+                  { status: 200 },
+                );
+              }
+              return new Response("no", { status: 500 });
+            },
+          }),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    // Grant already persisted after settle — never drop sessionJwt on remint fail.
+    expect(res?.status).toBe(502);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect(forwarded).toBe(0);
+    expect(tokenHits).toBe(2);
+    const body = (await res?.json()) as {
+      error?: string;
+      session_issued?: boolean;
+    };
+    expect(body.error).toBe("upstream_error");
+    expect(body.session_issued).toBe(true);
+    const token = res!.headers.get(SESSION_TOKEN_HEADER)!;
+    const verified = await verifyLayerBJwt(token, SIGNING_KEY, {
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+    });
+    expect(verified.ok).toBe(true);
+    if (!verified.ok) {
+      return;
+    }
+    expect(await store.getByJti(verified.claims.jti)).toBeTruthy();
+  });
+
   it("registry forwarder rejects open redirects and attaches Keycloak bearer", async () => {
     let upstreamUrl = "";
     let auth = "";
