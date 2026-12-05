@@ -37,6 +37,7 @@ import {
 } from "../src/upstream/mcp-session";
 import { RegistryGatewayForwarder } from "../src/upstream/registryGateway";
 import {
+  markPaidHopDispatched,
   markPaidHopDispatchedError,
   wasPaidHopDispatched,
 } from "../src/upstream/types";
@@ -164,7 +165,15 @@ describe("AppSec PR #82 post-merge L1 — N2 mark without hand-mark", () => {
           sessionSigningKey: SIGNING_KEY,
         },
       ),
-    ).rejects.toThrow("post-dispatch boom");
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        wasPaidHopDispatched(err) &&
+        err instanceof Error &&
+        err.message === "paid_hop_dispatched" &&
+        (err as Error & { cause?: unknown }).cause instanceof Error &&
+        ((err as Error & { cause?: Error }).cause as Error).message ===
+          "post-dispatch boom",
+    );
 
     const grant = await store.getByIdempotency(
       "idem-l1",
@@ -1084,15 +1093,24 @@ describe("AppSec PR #83 Bugbot — stamps diverge after recent compaction", () =
   });
 });
 
-describe("AppSec PR #83 Copilot — preserve dispatched state for unmarkable errors", () => {
-  it("wraps primitive throws so wasPaidHopDispatched stays true", () => {
+describe("AppSec R1/R2 — dispatched marker hardening (always wrap + WeakSet)", () => {
+  it("R1 always wraps mutable Error (never mutates caller object)", () => {
+    const original = new Error("mutable");
+    const marked = markPaidHopDispatchedError(original);
+    expect(marked).not.toBe(original);
+    expect(wasPaidHopDispatched(marked)).toBe(true);
+    expect(wasPaidHopDispatched(original)).toBe(false);
+    expect((marked as Error & { cause?: unknown }).cause).toBe(original);
+  });
+
+  it("R1 wraps primitive throws so wasPaidHopDispatched stays true", () => {
     const marked = markPaidHopDispatchedError("boom");
     expect(wasPaidHopDispatched(marked)).toBe(true);
     expect(marked).toBeInstanceOf(Error);
     expect((marked as Error & { cause?: unknown }).cause).toBe("boom");
   });
 
-  it("wraps frozen Error objects that reject Symbol assignment", () => {
+  it("R1 wraps frozen Error objects", () => {
     const frozen = Object.freeze(new Error("frozen"));
     const marked = markPaidHopDispatchedError(frozen);
     expect(wasPaidHopDispatched(marked)).toBe(true);
@@ -1100,7 +1118,146 @@ describe("AppSec PR #83 Copilot — preserve dispatched state for unmarkable err
     expect((marked as Error & { cause?: unknown }).cause).toBe(frozen);
   });
 
-  it("post-dispatch primitive throw keeps callCount (handler path)", async () => {
+  it("R1 stateful Proxy cannot fool marker — always wrap keeps charge", () => {
+    // Mutate-first + read-back would see true once, then later get lies.
+    let allowMarkerRead = true;
+    const target = new Error("proxy-fool");
+    const proxy = new Proxy(target, {
+      set(obj, prop, value) {
+        Reflect.set(obj, prop, value);
+        return true;
+      },
+      get(obj, prop, receiver) {
+        if (
+          typeof prop === "symbol" &&
+          prop.description === "terrahash.x402.paidHopDispatched"
+        ) {
+          if (!allowMarkerRead) {
+            return undefined;
+          }
+          allowMarkerRead = false;
+          return true;
+        }
+        return Reflect.get(obj, prop, receiver);
+      },
+    });
+
+    const marked = markPaidHopDispatchedError(proxy);
+    allowMarkerRead = false;
+    expect(marked).not.toBe(proxy);
+    expect(wasPaidHopDispatched(marked)).toBe(true);
+    expect(wasPaidHopDispatched(proxy)).toBe(false);
+  });
+
+  it("R2 Response mark is WeakSet identity (no own Symbol prop)", () => {
+    const upstream = new Response("ok", { status: 200 });
+    markPaidHopDispatched(upstream);
+    expect(wasPaidHopDispatched(upstream)).toBe(true);
+    expect(
+      Object.getOwnPropertySymbols(upstream).some(
+        (s) => s.description === "terrahash.x402.paidHopDispatched",
+      ),
+    ).toBe(false);
+    const clone = new Response(upstream.body, {
+      status: upstream.status,
+      statusText: upstream.statusText,
+      headers: upstream.headers,
+    });
+    expect(wasPaidHopDispatched(clone)).toBe(false);
+    expect(wasPaidHopDispatched(new Response("other"))).toBe(false);
+  });
+
+  it("R1 post-dispatch Proxy throw keeps callCount (handler path)", async () => {
+    resetFreeRateWindowForTests();
+    const store = new InMemorySessionStore();
+    let allowMarkerRead = true;
+    const target = new Error("proxy-teardown");
+    const proxy = new Proxy(target, {
+      set(obj, prop, value) {
+        Reflect.set(obj, prop, value);
+        return true;
+      },
+      get(obj, prop, receiver) {
+        if (
+          typeof prop === "symbol" &&
+          prop.description === "terrahash.x402.paidHopDispatched"
+        ) {
+          if (!allowMarkerRead) {
+            return undefined;
+          }
+          allowMarkerRead = false;
+          return true;
+        }
+        return Reflect.get(obj, prop, receiver);
+      },
+    });
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: AUD,
+      signingKey: PAYMENT_KEY,
+      timeoutMs: 5_000,
+      fetchImpl: primeThen(
+        async () =>
+          new Response(
+            JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    });
+    (
+      forwarder as unknown as {
+        runTeardown: (work: Promise<unknown>) => Promise<void>;
+      }
+    ).runTeardown = async () => {
+      throw proxy;
+    };
+
+    await expect(
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment":
+              "eip155:84532:0xabc|tx:2222222222222222222222222222222222222222222222222222222222222222|idem-proxy",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+          }),
+        }),
+        "rid-proxy",
+        {
+          rows: [enabledRow({ sessionCallCap: 3 })],
+          store,
+          forwarder,
+          idpFor: () => mockIdp(),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+        },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        wasPaidHopDispatched(err) &&
+        err instanceof Error &&
+        (err as Error & { cause?: unknown }).cause === proxy,
+    );
+
+    // After mark, further Proxy reads would lie — charge must still stick.
+    allowMarkerRead = false;
+    const grant = await store.getByIdempotency(
+      "idem-proxy",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(grant!.callCount).toBe(1);
+  });
+
+  it("R1 post-dispatch primitive throw keeps callCount (handler path)", async () => {
     resetFreeRateWindowForTests();
     const store = new InMemorySessionStore();
     const forwarder = new RegistryGatewayForwarder({
