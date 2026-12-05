@@ -257,10 +257,13 @@ describe("PR #81 Lead 2 — upstream_status disclosure", () => {
       const forwarder = mockForwarder(() => {
         upstreamCalls += 1;
         if (upstreamCalls === 1) {
-          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
+          return new Response(
+            JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }),
+            {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            },
+          );
         }
         return new Response(JSON.stringify({ error: "denied" }), {
           status,
@@ -275,8 +278,7 @@ describe("PR #81 Lead 2 — upstream_status disclosure", () => {
             "content-type": "application/json",
             Accept: "application/json",
             "Mcp-Method": "tools/call",
-            "X-Mock-Payment":
-              `eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-reuse-${status}`,
+            "X-Mock-Payment": `eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-reuse-${status}`,
           },
           body: rpc("tools/call"),
         }),
