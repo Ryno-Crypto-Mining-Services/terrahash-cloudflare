@@ -230,6 +230,13 @@ export default {
           // registry proxy (AppSec medium on TA-303).
           allowFreeForward: !enableBtcInsights,
           ...(onGrantCreated ? { onGrantCreated } : {}),
+          ...(ctx
+            ? {
+                scheduleBackground: (work: Promise<unknown>) => {
+                  ctx.waitUntil(work);
+                },
+              }
+            : {}),
         });
         if (response) {
           return response;

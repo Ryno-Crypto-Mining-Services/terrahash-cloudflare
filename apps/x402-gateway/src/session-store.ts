@@ -15,6 +15,7 @@
 import type { PaidRouteKind } from "./paid-routes";
 import { buildSessionIdempotencyKey } from "./session-idempotency";
 import {
+  applySessionClearReservation,
   applySessionIncrement,
   applySessionRelease,
   applySessionRevoke,
@@ -92,13 +93,24 @@ export type SessionStore = {
   /**
    * Refund one reserved call unit after pre-send upstream failure.
    * Pass `reservedAtMs` from the matching increment to drop that stamp.
+   * When stamp is unknown (N-1 timeout), pass `reservationId` alone.
    */
   release(
     jti: string,
     reservedAtMs?: number,
+    reservationId?: string,
   ): Promise<
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "empty" }
+  >;
+  /**
+   * Drop an open reconcile id after the paid unit is kept (PR #83 N-3).
+   */
+  clearReservation(
+    jti: string,
+    reservationId: string,
+  ): Promise<
+    { ok: true; grant: SessionGrant } | { ok: false; reason: "missing" }
   >;
   revoke(jti: string): Promise<boolean>;
 };
@@ -181,11 +193,32 @@ export class InMemorySessionStore implements SessionStore {
   async release(
     jti: string,
     reservedAtMs?: number,
+    reservationId?: string,
   ): Promise<
     | { ok: true; grant: SessionGrant }
     | { ok: false; reason: "missing" | "empty" }
   > {
-    const result = applySessionRelease(this.byJti.get(jti), reservedAtMs);
+    const result = applySessionRelease(
+      this.byJti.get(jti),
+      reservedAtMs,
+      reservationId,
+    );
+    if (result.ok) {
+      this.byJti.set(jti, result.grant);
+    }
+    return result;
+  }
+
+  async clearReservation(
+    jti: string,
+    reservationId: string,
+  ): Promise<
+    { ok: true; grant: SessionGrant } | { ok: false; reason: "missing" }
+  > {
+    const result = applySessionClearReservation(
+      this.byJti.get(jti),
+      reservationId,
+    );
     if (result.ok) {
       this.byJti.set(jti, result.grant);
     }

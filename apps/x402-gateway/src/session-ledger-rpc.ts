@@ -11,6 +11,7 @@
 
 import { buildSessionIdempotencyKey } from "./session-idempotency";
 import {
+  applySessionClearReservation,
   applySessionIncrement,
   applySessionRelease,
   applySessionRevoke,
@@ -39,7 +40,13 @@ export type SessionLedgerOp =
     }
   | { op: "put"; input: SessionPutInput; nowMs?: number }
   | { op: "increment"; jti: string; nowMs: number; reservationId?: string }
-  | { op: "release"; jti: string; reservedAtMs?: number }
+  | {
+      op: "release";
+      jti: string;
+      reservedAtMs?: number;
+      reservationId?: string;
+    }
+  | { op: "clearReservation"; jti: string; reservationId: string }
   | { op: "revoke"; jti: string };
 
 /** Serialize ledger RMW across awaits (shim + DO isolate; AppSec Lead 1). */
@@ -208,7 +215,20 @@ export async function executeSessionLedgerOp(
     }
     case "release": {
       const grant = await readGrant(kv, body.jti);
-      const result = applySessionRelease(grant, body.reservedAtMs);
+      const result = applySessionRelease(
+        grant,
+        body.reservedAtMs,
+        body.reservationId,
+      );
+      if (result.ok) {
+        await writeGrant(kv, result.grant);
+        return { ok: true as const, grant: cloneGrant(result.grant) };
+      }
+      return result;
+    }
+    case "clearReservation": {
+      const grant = await readGrant(kv, body.jti);
+      const result = applySessionClearReservation(grant, body.reservationId);
       if (result.ok) {
         await writeGrant(kv, result.grant);
         return { ok: true as const, grant: cloneGrant(result.grant) };

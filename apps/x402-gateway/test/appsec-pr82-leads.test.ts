@@ -684,7 +684,10 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
       getByIdempotency: (...args) => inner.getByIdempotency(...args),
       put: (input) => inner.put(input),
       revoke: (jti) => inner.revoke(jti),
-      release: (jti) => inner.release(jti),
+      release: (jti, reservedAtMs, reservationId) =>
+        inner.release(jti, reservedAtMs, reservationId),
+      clearReservation: (jti, reservationId) =>
+        inner.clearReservation(jti, reservationId),
       increment: async (jti, nowMs, reservationId) => {
         if (failIncrement) {
           failIncrement = false;

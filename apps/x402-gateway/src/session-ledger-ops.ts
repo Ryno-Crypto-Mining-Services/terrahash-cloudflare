@@ -13,6 +13,19 @@ export type ReleaseResult =
   | { ok: true; grant: SessionGrant }
   | { ok: false; reason: "missing" | "empty" };
 
+export type ClearReservationResult =
+  { ok: true; grant: SessionGrant } | { ok: false; reason: "missing" };
+
+/**
+ * Open reconcile-id TTL (PR #83 N-3). Shorter than the 60s rate window so a
+ * finished/abandoned id cannot skip cap/rate for a full minute; longer than
+ * two RPC timeouts (~10s) so Lead-2 idempotent reconcile still hits.
+ */
+export const OPEN_RESERVATION_TTL_MS = 15_000;
+
+/** Rate-limit sliding window for recentCallAtMs. */
+export const RATE_LIMIT_WINDOW_MS = 60_000;
+
 /**
  * Build a grant record for persistence.
  *
@@ -56,25 +69,30 @@ export function applySessionIncrement(
     return { ok: false, reason: "expired" };
   }
   const open = { ...(grant.openReservations ?? {}) };
+  const openCutoff = nowMs - OPEN_RESERVATION_TTL_MS;
+  for (const [id, atMs] of Object.entries(open)) {
+    if (atMs < openCutoff) {
+      delete open[id];
+    }
+  }
   if (reservationId) {
     const existing = open[reservationId];
     if (existing !== undefined) {
       // Idempotent retry after RPC timeout-after-commit (PR #83 Lead 2).
-      return { ok: true, grant, reservedAtMs: existing };
+      return {
+        ok: true,
+        grant: { ...grant, openReservations: open },
+        reservedAtMs: existing,
+      };
     }
   }
   if (grant.callCount >= grant.callCap) {
     return { ok: false, reason: "cap" };
   }
-  const windowStart = nowMs - 60_000;
+  const windowStart = nowMs - RATE_LIMIT_WINDOW_MS;
   const recent = grant.recentCallAtMs.filter((t) => t >= windowStart);
   if (recent.length >= grant.rateLimit) {
     return { ok: false, reason: "rate" };
-  }
-  for (const [id, atMs] of Object.entries(open)) {
-    if (atMs < windowStart) {
-      delete open[id];
-    }
   }
   // N4 residual: same-ms concurrent reserves must not share a stamp, or a
   // later release can pop the wrong reservation via lastIndexOf.
@@ -100,10 +118,12 @@ export function applySessionIncrement(
  * callCount and remove the matching reserve timestamp when provided.
  * Unknown reservedAtMs is idempotent (no decrement / no newest-stamp fallback).
  * Legacy callers that omit reservedAtMs still pop the newest stamp.
+ * When `reservationId` is set and stamp omitted, look up the open map (N-1).
  */
 export function applySessionRelease(
   grant: SessionGrant | null | undefined,
   reservedAtMs?: number,
+  reservationId?: string,
 ): ReleaseResult {
   if (!grant) {
     return { ok: false, reason: "missing" };
@@ -114,6 +134,12 @@ export function applySessionRelease(
   let recent: number[];
   let stamp = reservedAtMs;
   const open = { ...(grant.openReservations ?? {}) };
+  if (stamp === undefined && reservationId) {
+    stamp = open[reservationId];
+    if (stamp === undefined) {
+      return { ok: false, reason: "empty" };
+    }
+  }
   if (stamp !== undefined) {
     const idx = grant.recentCallAtMs.lastIndexOf(stamp);
     if (idx < 0) {
@@ -135,6 +161,9 @@ export function applySessionRelease(
       }
     }
   }
+  if (reservationId) {
+    delete open[reservationId];
+  }
   return {
     ok: true,
     grant: {
@@ -144,6 +173,25 @@ export function applySessionRelease(
       openReservations: open,
     },
   };
+}
+
+/**
+ * Drop an open reconcile id after the paid unit is kept (PR #83 N-3).
+ * Does not change callCount — only prevents idempotent reuse of the id.
+ */
+export function applySessionClearReservation(
+  grant: SessionGrant | null | undefined,
+  reservationId: string,
+): ClearReservationResult {
+  if (!grant) {
+    return { ok: false, reason: "missing" };
+  }
+  const open = { ...(grant.openReservations ?? {}) };
+  if (!(reservationId in open)) {
+    return { ok: true, grant };
+  }
+  delete open[reservationId];
+  return { ok: true, grant: { ...grant, openReservations: open } };
 }
 
 export function applySessionRevoke(

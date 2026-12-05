@@ -42,6 +42,7 @@ import {
   type PaidRouteRow,
 } from "./paid-routes";
 import { jsonResponse, textResponse } from "./response";
+import { SessionStoreUnavailableError } from "./durable-session-store";
 import {
   InMemorySessionStore,
   type SessionGrant,
@@ -113,6 +114,11 @@ export type SessionHandlerDeps = {
     price: string;
     jti: string;
   }) => Promise<{ ok: boolean; reason?: string }>;
+  /**
+   * Schedule background work (Worker `ctx.waitUntil`). Used for N-1 orphan
+   * reservation release after a ledger stall that may have committed.
+   */
+  scheduleBackground?: (work: Promise<unknown>) => void;
 };
 
 /**
@@ -280,29 +286,96 @@ function passUpstreamOrRejectStream(
   return withHeaders(upstream, requestId, sessionToken);
 }
 
-/** Best-effort refund of a reserved call unit after a pre-send failure. */
+/** Server-generated reconcile id — never reuse client requestId (PR #83 N-3). */
+function newReservationId(): string {
+  return crypto.randomUUID();
+}
+
+function warnSessionRefund(message: string, err: unknown): void {
+  const detail = err instanceof Error ? err.message : String(err);
+  console.warn(`[x402-session] ${message}: ${detail}`);
+}
+
+/**
+ * Best-effort refund of a reserved call unit after a pre-send failure.
+ * N-2: log + one retry by stamp before giving up (avoid silent orphans).
+ */
 async function releaseReservedCall(
   store: SessionStore,
   jti: string,
   reservedAtMs?: number,
+  reservationId?: string,
 ): Promise<void> {
   try {
-    await store.release(jti, reservedAtMs);
-  } catch {
-    // Ledger outage on refund: leave the reservation (over-count) rather than
-    // converting an upstream_error into a misleading 503.
+    await store.release(jti, reservedAtMs, reservationId);
+  } catch (err) {
+    warnSessionRefund("release failed; retrying once", err);
+    try {
+      await store.release(jti, reservedAtMs, reservationId);
+    } catch (retryErr) {
+      warnSessionRefund("release retry failed; leaving over-count", retryErr);
+    }
   }
+}
+
+/** N-1: refund by open reconcile id when stamp was never observed. */
+async function releaseReservedCallById(
+  store: SessionStore,
+  jti: string,
+  reservationId: string,
+): Promise<void> {
+  await releaseReservedCall(store, jti, undefined, reservationId);
+}
+
+async function clearKeptReservation(
+  store: SessionStore,
+  jti: string,
+  reservationId: string,
+): Promise<void> {
+  try {
+    await store.clearReservation(jti, reservationId);
+  } catch (err) {
+    warnSessionRefund("clearReservation failed; retrying once", err);
+    try {
+      await store.clearReservation(jti, reservationId);
+    } catch (retryErr) {
+      warnSessionRefund(
+        "clearReservation retry failed; open id may linger until TTL",
+        retryErr,
+      );
+    }
+  }
+}
+
+function scheduleOrphanRelease(
+  deps: SessionHandlerDeps,
+  jti: string,
+  reservationId: string,
+): void {
+  const work = releaseReservedCallById(deps.store, jti, reservationId);
+  if (deps.scheduleBackground) {
+    try {
+      deps.scheduleBackground(work);
+      return;
+    } catch {
+      // Fall through to awaited release when waitUntil wiring throws.
+    }
+  }
+  // No waitUntil available (unit harness): still attempt the refund.
+  void work;
 }
 
 /**
  * After a reserved forward: keep the unit once the paid hop was dispatched
  * (Lead 2). Otherwise release on ≥400 / streaming. Non-streaming 2xx always
  * keeps the reservation (including JSON-RPC tool errors as HTTP 200).
+ * N-3: clear open reconcile id whenever the unit is kept.
  */
 async function finishReservedPaidUpstream(
   store: SessionStore,
   jti: string,
   reservedAtMs: number,
+  reservationId: string,
   upstream: Response,
   requestId: string,
   sessionToken: string | undefined,
@@ -311,7 +384,9 @@ async function finishReservedPaidUpstream(
   const hopSent = wasPaidHopDispatched(upstream);
   if (upstream.status >= 400) {
     if (!hopSent) {
-      await releaseReservedCall(store, jti, reservedAtMs);
+      await releaseReservedCall(store, jti, reservedAtMs, reservationId);
+    } else {
+      await clearKeptReservation(store, jti, reservationId);
     }
     return upstreamError;
   }
@@ -319,10 +394,13 @@ async function finishReservedPaidUpstream(
     cancelUpstreamBody(upstream);
     // Streaming reject is after a dispatched hop — keep the unit (Lead 2).
     if (!hopSent) {
-      await releaseReservedCall(store, jti, reservedAtMs);
+      await releaseReservedCall(store, jti, reservedAtMs, reservationId);
+    } else {
+      await clearKeptReservation(store, jti, reservationId);
     }
     return upstreamError;
   }
+  await clearKeptReservation(store, jti, reservationId);
   return withHeaders(upstream, requestId, sessionToken);
 }
 
@@ -476,11 +554,21 @@ export async function handlePaidSessionRequest(
     }
     // Reserve call unit before forward (closes concurrent over-serve + ledger
     // throw before paid work). Release only if the paid hop never dispatched.
-    const reserved = await deps.store.increment(
-      verified.claims.jti,
-      nowMs,
-      requestId,
-    );
+    const reservationId = newReservationId();
+    let reserved: Awaited<ReturnType<SessionStore["increment"]>>;
+    try {
+      reserved = await deps.store.increment(
+        verified.claims.jti,
+        nowMs,
+        reservationId,
+      );
+    } catch (err) {
+      // N-1: ledger stall may have committed — waitUntil release by id.
+      if (err instanceof SessionStoreUnavailableError) {
+        scheduleOrphanRelease(deps, verified.claims.jti, reservationId);
+      }
+      throw err;
+    }
     if (!reserved.ok) {
       return challenge402(row, requestId);
     }
@@ -499,6 +587,13 @@ export async function handlePaidSessionRequest(
           deps.store,
           verified.claims.jti,
           reservedAtMs,
+          reservationId,
+        );
+      } else {
+        await clearKeptReservation(
+          deps.store,
+          verified.claims.jti,
+          reservationId,
         );
       }
       throw err;
@@ -507,6 +602,7 @@ export async function handlePaidSessionRequest(
       deps.store,
       verified.claims.jti,
       reservedAtMs,
+      reservationId,
       upstream,
       requestId,
       existingToken,
@@ -697,7 +793,17 @@ export async function handlePaidSessionRequest(
   // Reserve before forward so concurrent callers cannot over-serve callCap
   // and ledger failures cannot leave paid work uncounted (AppSec PR #82 A/B).
   // Release only when the paid hop never dispatched (Lead 2).
-  const reserved = await deps.store.increment(grant.jti, nowMs, requestId);
+  const reservationId = newReservationId();
+  let reserved: Awaited<ReturnType<SessionStore["increment"]>>;
+  try {
+    reserved = await deps.store.increment(grant.jti, nowMs, reservationId);
+  } catch (err) {
+    // N-1: ledger stall may have committed — waitUntil release by id.
+    if (err instanceof SessionStoreUnavailableError) {
+      scheduleOrphanRelease(deps, grant.jti, reservationId);
+    }
+    throw err;
+  }
   if (!reserved.ok) {
     return challenge402(row, requestId);
   }
@@ -722,7 +828,14 @@ export async function handlePaidSessionRequest(
     );
   } catch (err) {
     if (shouldReleaseAfterForwardThrow(err)) {
-      await releaseReservedCall(deps.store, grant.jti, reservedAtMs);
+      await releaseReservedCall(
+        deps.store,
+        grant.jti,
+        reservedAtMs,
+        reservationId,
+      );
+    } else {
+      await clearKeptReservation(deps.store, grant.jti, reservationId);
     }
     throw err;
   }
@@ -733,6 +846,7 @@ export async function handlePaidSessionRequest(
     deps.store,
     grant.jti,
     reservedAtMs,
+    reservationId,
     upstream,
     requestId,
     sessionJwt,
