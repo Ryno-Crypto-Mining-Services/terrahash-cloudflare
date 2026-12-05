@@ -35,6 +35,13 @@ export type UpstreamForwardContext = {
     settleRef: string;
     sessionExp: number;
   };
+  /**
+   * Registry rejected the Worker bearer (HTTP 401/403). Session handler
+   * clears the isolate IdP cache. Required for MCP prime: registry auth
+   * rejects are normalized to Worker 502, so outer status checks alone miss
+   * them (Security Review #87 / Lead 2).
+   */
+  onBearerRejected?: () => void;
 };
 
 /**

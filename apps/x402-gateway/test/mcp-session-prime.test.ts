@@ -366,6 +366,113 @@ describe("MCP session prime (post-#81 tools/call 400)", () => {
     expect(toolsCallSeen).toBe(true);
   });
 
+  it("notifies onBearerRejected when initialize returns 401 (Security #87)", async () => {
+    let bearerRejected = 0;
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: "aud",
+      signingKey: PAYMENT_KEY,
+      fetchImpl: async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        const httpMethod = (init?.method ?? "POST").toUpperCase();
+        if (httpMethod === "DELETE") {
+          return new Response(null, { status: 200 });
+        }
+        if (headers.get("Mcp-Method") === "initialize") {
+          return new Response("unauthorized", { status: 401 });
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+    });
+
+    const res = await forwarder.forward(
+      {
+        requestId: "r-prime-401",
+        kind: "mcp",
+        slug: "btc-insights",
+        gatewayPath: "/registry/btc-insights/",
+        idpAccessToken: "kc-rejected",
+        onBearerRejected: () => {
+          bearerRejected += 1;
+        },
+      },
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as {
+      upstream_stage?: string;
+      reason?: string;
+    };
+    expect(body.upstream_stage).toBe("mcp_session_prime");
+    // 401 responses usually omit mcp-session-id; prime prefers that message.
+    expect(body.reason).toMatch(/mcp-session-id|initialize rejected/i);
+    // Prime maps registry 401 → Worker 502; eviction must still fire.
+    expect(bearerRejected).toBe(1);
+  });
+
+  it("notifies onBearerRejected when initialize returns 403 (Security #87)", async () => {
+    let bearerRejected = 0;
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: "aud",
+      signingKey: PAYMENT_KEY,
+      fetchImpl: async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        if ((init?.method ?? "POST").toUpperCase() === "DELETE") {
+          return new Response(null, { status: 200 });
+        }
+        if (headers.get("Mcp-Method") === "initialize") {
+          return new Response("forbidden", { status: 403 });
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+    });
+
+    const res = await forwarder.forward(
+      {
+        requestId: "r-prime-403",
+        kind: "mcp",
+        slug: "btc-insights",
+        gatewayPath: "/registry/btc-insights/",
+        idpAccessToken: "kc-rejected",
+        onBearerRejected: () => {
+          bearerRejected += 1;
+        },
+      },
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(502);
+    expect(bearerRejected).toBe(1);
+  });
+
   it("maps missing upstream mcp-session-id (FastMCP 400 class) to 502", async () => {
     const methods: string[] = [];
     const forwarder = new RegistryGatewayForwarder({
