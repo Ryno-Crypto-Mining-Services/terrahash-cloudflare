@@ -1,7 +1,9 @@
 # Handoff: Phase 2 edge-gateway forwarder task list
 
 **Spec only — do not implement in MVP.**  
-`apps/edge-gateway` is intentionally unchanged by the registry session MVP.
+`apps/edge-gateway` is intentionally unchanged by the registry session MVP
+(and remains unchanged by the post-#86 AppSec L1/L2/L3 follow-up — x402 still
+forwards directly to the allowlisted registry gateway).
 
 ## Target chain
 

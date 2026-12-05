@@ -550,8 +550,25 @@ export async function handlePaidSessionRequest(
     // forceRefresh mints a live Keycloak hop so the same-host registry
     // initialize is not the first subrequest after CDP/intake idle.
     const forceRefresh = shouldPrimeMcpSession(row.kind, parsed.method);
-    const token = await idp.getAccessToken(mintScope, { forceRefresh });
+    let token = await idp.getAccessToken(mintScope, { forceRefresh });
+    // AppSec L1: forceRefresh failure must fall back to an unexpired isolate
+    // cache entry (prior successful mint) before fail-closed.
+    if (!token.ok && forceRefresh) {
+      token = await idp.getAccessToken(mintScope);
+      if (token.ok) {
+        console.warn(
+          `[x402-session] event=force_refresh_fallback request_id=${requestId}`,
+        );
+      }
+    }
     if (!token.ok) {
+      // Paid path: throw so the reservation is kept against rate limit (L2)
+      // rather than releasing via finishReservedPaidUpstream on a 503 Response.
+      if (payment) {
+        throw Object.assign(new Error("idp_unavailable"), {
+          name: "IdpUnavailableError",
+        });
+      }
       return jsonResponse(
         {
           error: "idp_unavailable",
@@ -638,8 +655,10 @@ export async function handlePaidSessionRequest(
         sessionExp: verified.claims.exp,
       });
     } catch (err) {
-      // N2: release only when the paid hop was never marked dispatched.
-      if (shouldReleaseAfterForwardThrow(err)) {
+      // AppSec L2: IdP mint failures keep the rate-limit unit.
+      const idpFail =
+        err instanceof Error && err.name === "IdpUnavailableError";
+      if (!idpFail && shouldReleaseAfterForwardThrow(err)) {
         await releaseReservedCall(
           deps.store,
           verified.claims.jti,
@@ -657,7 +676,7 @@ export async function handlePaidSessionRequest(
       // failures after a session exists are 502 upstream_error + session,
       // not a rethrow (outer catch maps unrethrown ledger errors to 503).
       console.warn(
-        `[x402-session] event=forward_throw request_id=${requestId} session_issued=true`,
+        `[x402-session] event=${idpFail ? "idp_unavailable" : "forward_throw"} request_id=${requestId} session_issued=true`,
       );
       return paidUpstreamErrorResponse(requestId, existingToken);
     }
@@ -884,21 +903,26 @@ export async function handlePaidSessionRequest(
       forceRefresh: true,
     });
     if (!reminted.ok) {
-      await releaseReservedCall(
-        deps.store,
-        grant.jti,
-        reservedAtMs,
-        reservationId,
-      );
-      // Grant already persisted after settle — never drop sessionJwt (Copilot
-      // #86). Same contract as forward throw / upstream_error: buyer can retry
-      // with the Layer B token without re-paying.
-      console.warn(
-        `[x402-session] event=force_refresh_fail request_id=${requestId} session_issued=true`,
-      );
-      return paidUpstreamErrorResponse(requestId, sessionJwt);
+      // AppSec L1: fall back to unexpired probe/cache token before failing.
+      const fallback = await idpProbe.getAccessToken(mintScope);
+      if (fallback.ok) {
+        console.warn(
+          `[x402-session] event=force_refresh_fallback request_id=${requestId}`,
+        );
+        idpAccessToken = fallback.accessToken;
+      } else {
+        // AppSec L2: keep the reserved unit so IdP failures consume rate
+        // limit (do not release — a KC outage must not mint unboundedly).
+        await clearKeptReservation(deps.store, grant.jti, reservationId);
+        // Grant already persisted after settle — never drop sessionJwt.
+        console.warn(
+          `[x402-session] event=force_refresh_fail request_id=${requestId} session_issued=true`,
+        );
+        return paidUpstreamErrorResponse(requestId, sessionJwt);
+      }
+    } else {
+      idpAccessToken = reminted.accessToken;
     }
-    idpAccessToken = reminted.accessToken;
   }
 
   let upstream: Response;
