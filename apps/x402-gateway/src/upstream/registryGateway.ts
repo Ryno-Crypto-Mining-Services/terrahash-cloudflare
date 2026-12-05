@@ -10,9 +10,9 @@
 import {
   REQUEST_ID_HEADER,
   SIGNED_PAYMENT_HEADER,
-  applyRegistryUpstreamAccept,
+  applyOutboundConnectionClose,
   buildSignedPaymentHeader,
-  stripCallerIdentityHeaders,
+  createRegistryOutboundHeaders,
 } from "./headers";
 import {
   mcpSessionPrimeFailureResponse,
@@ -152,11 +152,11 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       return new Response("Bad Gateway", { status: 502 });
     }
 
-    const headers = stripCallerIdentityHeaders(request.headers);
-    applyRegistryUpstreamAccept(headers);
+    // Worker-authored headers only (Gate 2 v12): never clone public client /
+    // edge hop-by-hop or cf-* onto the registry subrequest.
+    const headers = createRegistryOutboundHeaders(ctx.requestId);
     headers.set("Authorization", `Bearer ${ctx.idpAccessToken}`);
-    headers.set(REQUEST_ID_HEADER, ctx.requestId);
-    headers.delete("host");
+    applyOutboundConnectionClose(headers);
 
     if (ctx.payment) {
       const signed = await buildSignedPaymentHeader({
@@ -174,7 +174,7 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
     // One overall deadline for prime + tools/call (not stacked per-hop 15s).
     const overallSignal = AbortSignal.timeout(this.config.timeoutMs);
     const mcpMethod = await resolveMcpMethodForPrime(request);
-    if (mcpMethod && !request.headers.get("Mcp-Method")?.trim()) {
+    if (mcpMethod) {
       headers.set("Mcp-Method", mcpMethod);
     }
 
@@ -207,6 +207,15 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
         // gzip payload intact would desync upstream parsers.
         headers.delete("content-length");
         headers.delete("transfer-encoding");
+      }
+
+      // Preserve caller Content-Encoding only when forwarding the original
+      // body (L4). Prime hops use fresh JSON and must not inherit gzip.
+      const contentEncoding = request.headers.get("content-encoding");
+      if (contentEncoding) {
+        headers.set("content-encoding", contentEncoding);
+      } else {
+        headers.delete("content-encoding");
       }
 
       const init: RequestInit = {

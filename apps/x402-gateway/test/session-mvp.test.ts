@@ -34,7 +34,9 @@ import { InMemorySessionStore } from "../src/session-store";
 import {
   sanitizeUpstreamResponseHeaders,
   stripCallerIdentityHeaders,
+  createRegistryOutboundHeaders,
   REGISTRY_UPSTREAM_ACCEPT,
+  REQUEST_ID_HEADER,
   SIGNED_PAYMENT_HEADER,
   SESSION_TOKEN_HEADER,
   buildSignedPaymentHeader,
@@ -331,6 +333,10 @@ describe("upstream headers + allowlist", () => {
       "X-Autopilot-Tenant": "evil",
       "PAYMENT-CONTEXT": "jwt",
       "CF-Access-Client-Id": "x",
+      "CF-Ray": "a656343b3802d61c",
+      "CF-Connecting-IP": "1.2.3.4",
+      Connection: "Keep-Alive",
+      "Accept-Encoding": "gzip, br",
       "X-Forwarded-User": "evil",
       "X-Forwarded-Email": "evil@example.com",
       "X-Forwarded-Preferred-Username": "evil",
@@ -351,6 +357,10 @@ describe("upstream headers + allowlist", () => {
     expect(stripped.get("authorization")).toBeNull();
     expect(stripped.get("x-autopilot-tenant")).toBeNull();
     expect(stripped.get("payment-context")).toBeNull();
+    expect(stripped.get("cf-ray")).toBeNull();
+    expect(stripped.get("cf-connecting-ip")).toBeNull();
+    expect(stripped.get("connection")).toBeNull();
+    expect(stripped.get("accept-encoding")).toBeNull();
     expect(stripped.get("x-forwarded-user")).toBeNull();
     expect(stripped.get("x-forwarded-email")).toBeNull();
     expect(stripped.get("x-forwarded-preferred-username")).toBeNull();
@@ -366,6 +376,16 @@ describe("upstream headers + allowlist", () => {
     expect(stripped.get("x-scope")).toBeNull();
     expect(stripped.get("content-type")).toBe("application/json");
     expect(stripped.get(SIGNED_PAYMENT_HEADER.toLowerCase())).toBeNull();
+  });
+
+  it("builds Worker-authored registry outbound headers with Connection close", () => {
+    const headers = createRegistryOutboundHeaders("rid-outbound");
+    expect(headers.get("accept")).toBe(REGISTRY_UPSTREAM_ACCEPT);
+    expect(headers.get("connection")).toBe("close");
+    expect(headers.get("content-type")).toBe("application/json");
+    expect(headers.get(REQUEST_ID_HEADER)).toBe("rid-outbound");
+    expect(headers.get("authorization")).toBeNull();
+    expect(headers.get("user-agent")).toBeNull();
   });
 
   it("sanitizes upstream response cookies/CORS/Access headers", () => {

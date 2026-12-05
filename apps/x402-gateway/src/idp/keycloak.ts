@@ -223,6 +223,9 @@ export class KeycloakClientCredentials {
         headers: {
           "content-type": "application/x-www-form-urlencoded",
           accept: "application/json",
+          // Same-host as REGISTRY_GATEWAY_BASE_URL — close so MCP prime does
+          // not reuse a half-closed keep-alive (Gate 2 v9–v12).
+          connection: "close",
         },
         body: body.toString(),
         redirect: "manual",

@@ -38,9 +38,28 @@ const STRIP_EXACT = new Set([
   "x-terrahash-session-token",
   "payment-signature",
   "x-payment",
+  // Hop-by-hop / connection reuse (Gate 2 v12): never forward onto registry
+  // subrequests. A stale keep-alive after Keycloak→same-host MCP prime was
+  // observed as fetch throw ("unavailable") with zero zone registry hits.
+  "connection",
+  "keep-alive",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "proxy-connection",
+  "host",
+  "content-length",
+  "accept-encoding",
 ]);
 
-const STRIP_PREFIXES = ["x-autopilot-", "cf-access-", "x-forwarded-"] as const;
+const STRIP_PREFIXES = [
+  "x-autopilot-",
+  "cf-access-",
+  "x-forwarded-",
+  // All Cloudflare edge headers are reserved on Worker subrequests.
+  "cf-",
+] as const;
 
 /** Upstream response headers that must never reach the public x402 host. */
 const RESPONSE_DROP_EXACT = new Set(["set-cookie", "mcp-session-id"]);
@@ -76,6 +95,30 @@ export function stripCallerIdentityHeaders(source: Headers): Headers {
 /** Force registry Accept to the MCP Streamable HTTP dual media type. */
 export function applyRegistryUpstreamAccept(headers: Headers): void {
   headers.set("Accept", REGISTRY_UPSTREAM_ACCEPT);
+}
+
+/**
+ * Disable HTTP keep-alive on Worker→registry / Worker→Keycloak hops that share
+ * `mcp-gateway.rynocrypto.com`. Successive same-host fetches after a long CDP
+ * settle were throwing before the registry edge saw a request (Gate 2 v9–v12).
+ */
+export function applyOutboundConnectionClose(headers: Headers): void {
+  headers.set("Connection", "close");
+  headers.delete("keep-alive");
+}
+
+/**
+ * Worker-authored registry request headers only — do not clone the public
+ * client request. Callers attach Authorization, payment, session, and MCP
+ * method/protocol as needed.
+ */
+export function createRegistryOutboundHeaders(requestId: string): Headers {
+  const headers = new Headers();
+  applyRegistryUpstreamAccept(headers);
+  applyOutboundConnectionClose(headers);
+  headers.set("content-type", "application/json");
+  headers.set(REQUEST_ID_HEADER, requestId);
+  return headers;
 }
 
 /**

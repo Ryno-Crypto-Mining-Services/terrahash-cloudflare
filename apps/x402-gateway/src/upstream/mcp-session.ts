@@ -20,6 +20,7 @@ import {
   REGISTRY_UPSTREAM_ACCEPT,
   REQUEST_ID_HEADER,
   SIGNED_PAYMENT_HEADER,
+  applyOutboundConnectionClose,
   cancelUpstreamBody,
 } from "./headers";
 import { markWorkerAuthoredUpstreamError } from "./types";
@@ -172,6 +173,7 @@ export function registryHopHeaders(
   headers.set("Accept", REGISTRY_UPSTREAM_ACCEPT);
   headers.set("content-type", "application/json");
   headers.set("Mcp-Method", mcpMethod);
+  applyOutboundConnectionClose(headers);
   if (options?.includePayment === false) {
     headers.delete(SIGNED_PAYMENT_HEADER);
   }
@@ -190,6 +192,26 @@ export function registryHopHeaders(
     headers.delete(PROTOCOL_VERSION_HEADER);
   }
   return headers;
+}
+
+/** Safe, fixed-string class for ops logs — never echo error.message (URLs/tokens). */
+export type PrimeFetchErrorClass =
+  "AbortError" | "TypeError" | "Error" | "unknown";
+
+export function classifyPrimeFetchError(err: unknown): PrimeFetchErrorClass {
+  if (err && typeof err === "object" && "name" in err) {
+    const name = String((err as { name?: unknown }).name);
+    if (name === "AbortError") {
+      return "AbortError";
+    }
+    if (name === "TypeError") {
+      return "TypeError";
+    }
+    if (name === "Error") {
+      return "Error";
+    }
+  }
+  return "unknown";
 }
 
 function parseNegotiatedProtocolVersion(body: unknown): string | undefined {
@@ -261,21 +283,45 @@ export async function primeRegistryMcpSession(
     };
   }
 
+  const initHeaders = registryHopHeaders(deps.baseHeaders, "initialize", {
+    includePayment: false,
+  });
+  const initBody = jsonRpcInitializeBody();
   let initResponse: Response;
   try {
-    initResponse = await postJson(
-      deps,
-      registryHopHeaders(deps.baseHeaders, "initialize", {
-        includePayment: false,
-      }),
-      jsonRpcInitializeBody(),
-    );
-  } catch {
-    return {
-      ok: false,
-      status: 502,
-      message: "MCP initialize upstream unavailable.",
-    };
+    initResponse = await postJson(deps, initHeaders, initBody);
+  } catch (firstErr) {
+    const firstClass = classifyPrimeFetchError(firstErr);
+    if (firstClass === "AbortError" || deps.signal.aborted) {
+      return {
+        ok: false,
+        status: 502,
+        message: "MCP session prime aborted by overall deadline.",
+      };
+    }
+    // One retry on transport TypeError (stale keep-alive after Keycloak).
+    try {
+      initResponse = await postJson(
+        deps,
+        registryHopHeaders(deps.baseHeaders, "initialize", {
+          includePayment: false,
+        }),
+        initBody,
+      );
+    } catch (retryErr) {
+      const errorClass = classifyPrimeFetchError(retryErr);
+      console.warn(
+        `[x402-mcp-prime] event=prime_fetch_throw request_id=${deps.requestId} stage=initialize error_class=${errorClass} retried=1`,
+      );
+      return {
+        ok: false,
+        status: 502,
+        message:
+          errorClass === "AbortError"
+            ? "MCP session prime aborted by overall deadline."
+            : "MCP initialize upstream unavailable.",
+      };
+    }
   }
 
   const sessionId = initResponse.headers.get(SESSION_HEADER)?.trim() ?? "";
@@ -312,13 +358,20 @@ export async function primeRegistryMcpSession(
       }),
       jsonRpcInitializedBody(),
     );
-  } catch {
+  } catch (err) {
     // Session id was issued — tear down even when initialized throws/aborts.
+    const errorClass = classifyPrimeFetchError(err);
+    console.warn(
+      `[x402-mcp-prime] event=prime_fetch_throw request_id=${deps.requestId} stage=initialized error_class=${errorClass} retried=0`,
+    );
     await runPrimeTeardown(deps, sessionId, protocolVersion);
     return {
       ok: false,
       status: 502,
-      message: "MCP initialized notification upstream unavailable.",
+      message:
+        errorClass === "AbortError"
+          ? "MCP session prime aborted by overall deadline."
+          : "MCP initialized notification upstream unavailable.",
     };
   }
 
