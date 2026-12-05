@@ -55,19 +55,22 @@
           loading="lazy"
         />
       </figure>
-      <form class="ask" data-beta-form action="/beta" method="get">
+      <form class="ask" data-beta-form action="/beta" method="post">
         <label for="who">Who you are</label>
         <input id="who" name="who" autocomplete="organization" required />
         <label for="note">What you mine or host</label>
         <textarea id="note" name="note" rows="4"></textarea>
         <button type="submit">Request private-beta access</button>
-        <p class="ask-status" data-beta-status></p>
+        <p
+          class="ask-status"
+          data-beta-status
+          role="status"
+          aria-live="polite"
+        ></p>
       </form>
     </main>
     <script src="/scrollcraft.js"></script>
-    <script src="/refuse.js"></script>
-    <script>
-      ScrollCraft.mount(document.body);
-    </script>
+    <script src="/form.js"></script>
+    <script src="/mount.js"></script>
   </body>
 </html>

@@ -411,10 +411,10 @@ html {
 
 @media (max-width: 820px) {
   .folio {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: 1fr;
   }
   .folio ol {
-    display: none;
+    display: flex;
   }
   .spread {
     grid-template-columns: 1fr;

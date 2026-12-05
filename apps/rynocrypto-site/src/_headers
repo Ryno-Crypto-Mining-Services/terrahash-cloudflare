@@ -13,6 +13,12 @@
 /scrollcraft.js
   Cache-Control: public, max-age=3600
 
+/mount.js
+  Cache-Control: public, max-age=3600
+
+/form.js
+  Cache-Control: public, max-age=3600
+
 /scrollcraft.css
   Cache-Control: public, max-age=3600
 

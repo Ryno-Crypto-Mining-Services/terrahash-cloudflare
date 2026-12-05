@@ -1,6 +1,6 @@
 # BRIEF.md — rynocrypto.com / TerraHash Autopilot
 
-Status: authored proposal. Stop for approval. Do not build until this file is accepted.
+Status: accepted for the shipped Autopilot marketing Worker. Founder copy brief (planning available now, operator-governed control in private beta) supersedes the earlier stop-before-build gate and the advisory-only peak in this document. Keep this file as design history. Do not treat leftover Phase 1 wording here as live site copy.
 
 Creative authority: not "use your judgment" and not a full interview. Answers already in the request are quoted. Remaining design choices are labeled **authored proposal needing approval**. Claims are labeled **from my docs/assets** or **placeholder needing my input**.
 

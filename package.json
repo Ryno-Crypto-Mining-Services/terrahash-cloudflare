@@ -13,7 +13,7 @@
     "format:check": "prettier --check .",
     "lint": "eslint scripts",
     "typecheck": "npm run typecheck -w @terrahash/edge-gateway && npm run typecheck -w @terrahash/x402-gateway",
-    "test": "npm run test -w @terrahash/edge-gateway && npm run test -w @terrahash/x402-gateway && npm run test:scripts",
+    "test": "npm run test -w @terrahash/edge-gateway && npm run test -w @terrahash/x402-gateway && npm run test:scripts && npm run test -w @terrahash/rynocrypto-site",
     "test:scripts": "node --test scripts/*.test.mjs",
     "build": "npm run build -w @terrahash/edge-gateway && npm run build -w @terrahash/x402-gateway",
     "validate:config": "node scripts/validate-config.mjs && node scripts/validate-x402-config.mjs",
@@ -22,7 +22,7 @@
     "skills:check": "node scripts/validate-skills.mjs",
     "skills:sync": "node scripts/sync-cloudflare-skills.mjs",
     "skills:update:stage": "node scripts/stage-skills-update.mjs",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build && npm run validate:config && npm run validate:workflows && npm run validate:copilot && npm run skills:check"
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build && npm run verify -w @terrahash/rynocrypto-site && npm run validate:config && npm run validate:workflows && npm run validate:copilot && npm run skills:check"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.9.2",

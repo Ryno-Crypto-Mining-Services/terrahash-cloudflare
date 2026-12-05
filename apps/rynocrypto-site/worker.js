@@ -12,6 +12,16 @@ export default {
         },
       });
     }
+    if (request.method === "POST" && url.pathname === "/beta") {
+      return new Response(null, {
+        status: 303,
+        headers: {
+          Location: "/beta",
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "strict-origin-when-cross-origin",
+        },
+      });
+    }
     return env.ASSETS.fetch(request);
   },
 };
