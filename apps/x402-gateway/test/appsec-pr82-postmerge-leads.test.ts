@@ -7,6 +7,7 @@
 
 import { describe, expect, it, beforeEach } from "vitest";
 import {
+  createInMemoryDurableSessionStore,
   DurableSessionStore,
   SESSION_LEDGER_RPC_TIMEOUT_MS,
   SessionStoreUnavailableError,
@@ -28,7 +29,6 @@ import {
   MCP_PROTOCOL_VERSION,
 } from "../src/upstream/mcp-session";
 import { RegistryGatewayForwarder } from "../src/upstream/registryGateway";
-import { wasPaidHopDispatched } from "../src/upstream/types";
 import type { PaidRouteRow } from "../src/paid-routes";
 
 const PAYMENT_KEY = "test-payment-context-signing-key-32b!!";
@@ -166,12 +166,14 @@ describe("AppSec PR #82 post-merge L1 — N2 mark without hand-mark", () => {
   });
 });
 
-describe("AppSec PR #82 post-merge L2 — async connection refuse refunds", () => {
+describe("AppSec PR #82 post-merge L2 — async reject policy (charge on Promise)", () => {
   beforeEach(() => {
     resetFreeRateWindowForTests();
   });
 
-  it("async TypeError after Promise return does not charge", async () => {
+  it("async TypeError after Promise return stays charged (policy)", async () => {
+    // Fetch rejections are not a reliable pre-byte signal. Once fetchImpl
+    // returns a Promise, keep the unit even for refuse/DNS-shaped TypeErrors.
     const store = new InMemorySessionStore();
     const forwarder = new RegistryGatewayForwarder({
       baseUrl: "http://127.0.0.1:9",
@@ -210,7 +212,8 @@ describe("AppSec PR #82 post-merge L2 — async connection refuse refunds", () =
     );
 
     expect(res?.status).toBe(502);
-    expect(wasPaidHopDispatched(res!)).toBe(false);
+    // Handler rewrites ≥400 to an unmarked upstream_error body; metering is
+    // driven by the forwarder's mark before that swap.
     const grant = await store.getByIdempotency(
       "idem-l2",
       "eip155:84532:0xabc",
@@ -218,7 +221,7 @@ describe("AppSec PR #82 post-merge L2 — async connection refuse refunds", () =
       "dummy-fixture",
       "$0.01",
     );
-    expect(grant!.callCount).toBe(0);
+    expect(grant!.callCount).toBe(1);
   });
 });
 
@@ -398,6 +401,43 @@ describe("AppSec PR #82 post-merge L5 — ledger RPC timeout", () => {
 });
 
 describe("AppSec PR #82 post-merge N4 — unique reservation stamps", () => {
+  it("durable RPC forwards reservedAtMs (not just in-memory ops)", async () => {
+    const store = createInMemoryDurableSessionStore();
+    await store.put({
+      jti: "jti-rpc-n4",
+      token: "tok",
+      settleRef: "tx:rpc",
+      payer: "eip155:84532:0xabc",
+      slug: "dummy-fixture",
+      kind: "mcp",
+      price: "$0.01",
+      idempotencyKey: "idem-rpc-n4",
+      expiresAtMs: Date.now() + 60_000,
+      callCap: 5,
+      rateLimit: 10,
+      grantId: "g-rpc",
+    });
+    const now = 1_700_000_000_000;
+    const a = await store.increment("jti-rpc-n4", now);
+    const b = await store.increment("jti-rpc-n4", now);
+    expect(a.ok).toBe(true);
+    expect(b.ok).toBe(true);
+    if (!a.ok || !b.ok) {
+      throw new Error("expected ok");
+    }
+    expect(a.reservedAtMs).toBe(now);
+    expect(b.reservedAtMs).toBe(now + 1);
+    expect(typeof a.reservedAtMs).toBe("number");
+
+    const released = await store.release("jti-rpc-n4", a.reservedAtMs);
+    expect(released.ok).toBe(true);
+    if (!released.ok) {
+      throw new Error("expected ok");
+    }
+    expect(released.grant.callCount).toBe(1);
+    expect(released.grant.recentCallAtMs).toEqual([now + 1]);
+  });
+
   it("same-ms increments get distinct stamps; release targets the right one", () => {
     const base = {
       jti: "j",

@@ -194,7 +194,11 @@ export async function executeSessionLedgerOp(
       const result = applySessionIncrement(grant, body.nowMs);
       if (result.ok) {
         await writeGrant(kv, result.grant);
-        return { ok: true as const, grant: cloneGrant(result.grant) };
+        return {
+          ok: true as const,
+          grant: cloneGrant(result.grant),
+          reservedAtMs: result.reservedAtMs,
+        };
       }
       return result;
     }

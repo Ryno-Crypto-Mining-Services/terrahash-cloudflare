@@ -29,31 +29,6 @@ import {
   type UpstreamForwarder,
 } from "./types";
 
-/**
- * N1 residual (L2): async DNS/refuse rejects after fetchImpl returns a
- * Promise but before any request byte is usefully attributable. Treat as
- * not dispatched. AbortError / mid-flight failures stay charged.
- */
-function isPreByteConnectionFailure(err: unknown): boolean {
-  if (!(err instanceof Error)) {
-    return false;
-  }
-  if (err.name === "AbortError") {
-    return false;
-  }
-  if (err.name === "TypeError") {
-    return true;
-  }
-  const msg = err.message.toLowerCase();
-  return (
-    msg.includes("econnrefused") ||
-    msg.includes("enotfound") ||
-    msg.includes("getaddrinfo") ||
-    msg.includes("fetch failed") ||
-    msg.includes("failed to fetch")
-  );
-}
-
 export type RegistryGatewayConfig = {
   /** Absolute https base URL (or http loopback for tests). */
   baseUrl: string;
@@ -245,10 +220,11 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
         init.duplex = "half";
       }
 
-      // Lead 2 / N1: mark dispatched only after fetchImpl is successfully
-      // invoked. If the overall deadline was already aborted (prime burned the
-      // budget) or fetchImpl throws before returning a promise, do not charge.
-      // L2: async DNS/refuse after Promise return also stays unmarked.
+      // Lead 2 / N1: mark dispatched only after fetchImpl returns a Promise.
+      // Sync throw / pre-invoke abort → unmarked → refund. Once a Promise
+      // exists, keep the unit on later rejection (timeout, refuse, DNS,
+      // reset): fetch errors are not a reliable pre-byte signal, so L2
+      // residual policy is charge-on-Promise-return rather than guessing.
       let upstream: Response;
       try {
         if (overallSignal.aborted) {
@@ -257,10 +233,7 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
         const pending = fetchImpl(target.toString(), init);
         paidHopDispatched = true;
         upstream = await pending;
-      } catch (err) {
-        if (paidHopDispatched && isPreByteConnectionFailure(err)) {
-          paidHopDispatched = false;
-        }
+      } catch {
         if (primedSessionId) {
           await this.runTeardown(
             teardownRegistryMcpSession({

@@ -147,10 +147,12 @@ describe("in-memory durable shim SessionStore", () => {
     );
     expect(differentPrice).toBeNull();
 
-    const bumped = await store.increment("jti-1", Date.now());
+    const bumpedAt = Date.now();
+    const bumped = await store.increment("jti-1", bumpedAt);
     expect(bumped.ok).toBe(true);
     if (bumped.ok) {
       expect(bumped.grant.callCount).toBe(1);
+      expect(bumped.reservedAtMs).toBe(bumpedAt);
     }
     const released = await store.release("jti-1");
     expect(released.ok).toBe(true);
