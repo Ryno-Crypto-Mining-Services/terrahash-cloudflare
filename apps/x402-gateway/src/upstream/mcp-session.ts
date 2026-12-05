@@ -93,6 +93,13 @@ export type McpSessionPrimeDeps = {
   requestId: string;
   /** Overall deadline for initialize + initialized (shared with tools/call). */
   signal: AbortSignal;
+  /** Dedicated DELETE deadline (matches RegistryGatewayForwarder.teardownTimeoutMs). */
+  teardownTimeoutMs?: number;
+  /**
+   * When set (Worker `ctx.waitUntil`), prime-failure DELETE is scheduled in
+   * the background so the paid 502 is not delayed by a slow teardown.
+   */
+  scheduleBackground?: (work: Promise<unknown>) => void;
 };
 
 export type McpSessionTeardownDeps = {
@@ -189,6 +196,31 @@ async function postJson(
   });
 }
 
+async function runPrimeTeardown(
+  deps: McpSessionPrimeDeps,
+  sessionId: string,
+  protocolVersion: string,
+): Promise<void> {
+  const work = teardownRegistryMcpSession({
+    fetchImpl: deps.fetchImpl,
+    targetUrl: deps.targetUrl,
+    baseHeaders: deps.baseHeaders,
+    sessionId,
+    signal: AbortSignal.timeout(deps.teardownTimeoutMs ?? 2_000),
+    protocolVersion,
+  });
+  const schedule = deps.scheduleBackground;
+  if (schedule) {
+    try {
+      schedule(work);
+    } catch {
+      void work;
+    }
+    return;
+  }
+  await work;
+}
+
 /**
  * Open a one-hop upstream MCP session: initialize → notifications/initialized.
  * Caller attaches the returned id to the subsequent tools/call only.
@@ -256,15 +288,7 @@ export async function primeRegistryMcpSession(
     );
   } catch {
     // Session id was issued — tear down even when initialized throws/aborts.
-    // Dedicated teardown deadline so an exhausted overall signal cannot skip DELETE.
-    await teardownRegistryMcpSession({
-      fetchImpl: deps.fetchImpl,
-      targetUrl: deps.targetUrl,
-      baseHeaders: deps.baseHeaders,
-      sessionId,
-      signal: AbortSignal.timeout(2_000),
-      protocolVersion,
-    });
+    await runPrimeTeardown(deps, sessionId, protocolVersion);
     return {
       ok: false,
       status: 502,
@@ -275,14 +299,7 @@ export async function primeRegistryMcpSession(
   cancelUpstreamBody(readyResponse);
   // notifications/initialized is often 202/204/200; treat only hard failures.
   if (readyResponse.status >= 400) {
-    await teardownRegistryMcpSession({
-      fetchImpl: deps.fetchImpl,
-      targetUrl: deps.targetUrl,
-      baseHeaders: deps.baseHeaders,
-      sessionId,
-      signal: AbortSignal.timeout(2_000),
-      protocolVersion,
-    });
+    await runPrimeTeardown(deps, sessionId, protocolVersion);
     return {
       ok: false,
       status: readyResponse.status,

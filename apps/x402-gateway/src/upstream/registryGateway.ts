@@ -184,6 +184,8 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
         baseHeaders: headers,
         requestId: ctx.requestId,
         signal: overallSignal,
+        teardownTimeoutMs: this.config.teardownTimeoutMs,
+        scheduleBackground: this.config.scheduleBackground,
       });
       if (!primed.ok) {
         return mcpSessionPrimeFailureResponse(primed, ctx.requestId);
