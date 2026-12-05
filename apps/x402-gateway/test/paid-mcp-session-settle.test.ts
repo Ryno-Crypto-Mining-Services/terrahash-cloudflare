@@ -39,6 +39,8 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
   let verifyCalls = 0;
   let intakePosts = 0;
   let registryHits = 0;
+  /** Ordered outbound hops seen by workerd/Miniflare global fetch mock. */
+  let hopLog: string[] = [];
 
   beforeAll(() => {
     globalThis.fetch = (async (
@@ -46,24 +48,31 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       init?: RequestInit,
     ): Promise<Response> => {
       const url = String(input instanceof Request ? input.url : input);
+      const headers = new Headers(init?.headers);
 
       if (url === TOKEN_URL || url.startsWith("http://127.0.0.1:9/realms/")) {
+        // Workers ignore Connection; assert we do not pretend otherwise.
+        expect(headers.get("connection")).toBeNull();
+        hopLog.push("keycloak-token");
         return Response.json({
-          access_token: "test-kc-access-token",
+          access_token: `test-kc-access-token-${hopLog.filter((h) => h === "keycloak-token").length}`,
           expires_in: 300,
           token_type: "Bearer",
         });
       }
 
       if (url.includes("/platform/v2/x402/supported")) {
+        hopLog.push("cdp-supported");
         return Response.json(CDP_SUPPORTED);
       }
       if (url.includes("/platform/v2/x402/verify")) {
         verifyCalls += 1;
+        hopLog.push("cdp-verify");
         return Response.json({ isValid: true, payer: PAYER });
       }
       if (url.includes("/platform/v2/x402/settle")) {
         settleCalls += 1;
+        hopLog.push("cdp-settle");
         return Response.json({
           success: true,
           transaction: TX,
@@ -78,9 +87,15 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
         url.includes("/registry/btc-insights")
       ) {
         registryHits += 1;
-        const headers = new Headers(init?.headers);
+        expect(headers.get("connection")).toBeNull();
         const mcpMethod = headers.get("Mcp-Method") ?? "";
+        const httpMethod = (init?.method ?? "POST").toUpperCase();
+        if (httpMethod === "DELETE") {
+          hopLog.push("registry-delete");
+          return new Response(null, { status: 200 });
+        }
         if (mcpMethod === "initialize") {
+          hopLog.push("registry-initialize");
           return Response.json(
             { jsonrpc: "2.0", id: "x402-mcp-init", result: { ok: true } },
             {
@@ -90,8 +105,10 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
           );
         }
         if (mcpMethod === "notifications/initialized") {
+          hopLog.push("registry-initialized");
           return new Response(null, { status: 202 });
         }
+        hopLog.push("registry-tools-call");
         return Response.json(
           { jsonrpc: "2.0", id: 1, result: { ok: true } },
           { status: 200 },
@@ -100,6 +117,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
 
       if (url === INTAKE_URL) {
         intakePosts += 1;
+        hopLog.push("entitlement-intake");
         return Response.json({
           kind: "granted",
           payment_id: `cdp:eip155:84532:settle:tx:${TX}`,
@@ -117,6 +135,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     verifyCalls = 0;
     intakePosts = 0;
     registryHits = 0;
+    hopLog = [];
     resetKeycloakClientCacheForTests();
     resetSessionCdpServerCacheForTests();
   });
@@ -220,6 +239,25 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     // initialize + notifications/initialized + tools/call + DELETE teardown
     expect(registryHits).toBe(4);
     expect(intakePosts).toBe(1);
+    // Workers-supported mitigation: forceRefresh Keycloak remint immediately
+    // before registry initialize (Connection: close is ignored by Workers).
+    const tokenIdx = hopLog
+      .map((h, i) => (h === "keycloak-token" ? i : -1))
+      .filter((i) => i >= 0);
+    expect(tokenIdx.length).toBeGreaterThanOrEqual(2);
+    const lastToken = tokenIdx[tokenIdx.length - 1]!;
+    const initIdx = hopLog.indexOf("registry-initialize");
+    const intakeIdx = hopLog.indexOf("entitlement-intake");
+    expect(initIdx).toBeGreaterThan(-1);
+    expect(intakeIdx).toBeGreaterThan(-1);
+    expect(lastToken).toBeGreaterThan(intakeIdx);
+    expect(initIdx).toBe(lastToken + 1);
+    expect(hopLog.slice(initIdx, initIdx + 4)).toEqual([
+      "registry-initialize",
+      "registry-initialized",
+      "registry-tools-call",
+      "registry-delete",
+    ]);
   });
 
   it("keeps free initialize closed under settle arm (no registry)", async () => {

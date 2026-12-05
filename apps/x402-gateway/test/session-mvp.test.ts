@@ -34,7 +34,12 @@ import { InMemorySessionStore } from "../src/session-store";
 import {
   sanitizeUpstreamResponseHeaders,
   stripCallerIdentityHeaders,
+  createRegistryOutboundHeaders,
+  A2A_PROTOCOL_VERSION,
+  A2A_VERSION_HEADER,
+  REGISTRY_AGENT_ACCEPT,
   REGISTRY_UPSTREAM_ACCEPT,
+  REQUEST_ID_HEADER,
   SIGNED_PAYMENT_HEADER,
   SESSION_TOKEN_HEADER,
   buildSignedPaymentHeader,
@@ -290,6 +295,7 @@ describe("Keycloak client", () => {
     const privateKeyPem = `-----BEGIN PRIVATE KEY-----\n${lines.join("\n")}\n-----END PRIVATE KEY-----`;
 
     let body = "";
+    let tokenHeaders: Headers | null = null;
     const client = new KeycloakClientCredentials({
       tokenUrl: "http://127.0.0.1:9/token",
       issuer: "https://example.test/realms/mcp-gateway",
@@ -299,6 +305,7 @@ describe("Keycloak client", () => {
       clientSecret: "should-not-send",
       fetchImpl: async (_url, init) => {
         body = String(init?.body ?? "");
+        tokenHeaders = new Headers(init?.headers);
         return new Response(
           JSON.stringify({ access_token: "t", expires_in: 60 }),
           { status: 200 },
@@ -310,6 +317,41 @@ describe("Keycloak client", () => {
     expect(body).toContain("client_assertion=");
     expect(body).toContain("client_assertion_type=");
     expect(body).not.toContain("client_secret=");
+    // Workers ignore outbound Connection — do not set it as mitigation.
+    expect(tokenHeaders).not.toBeNull();
+    expect(tokenHeaders!.get("connection")).toBeNull();
+  });
+
+  it("forceRefresh bypasses isolate token cache", async () => {
+    let hits = 0;
+    const client = new KeycloakClientCredentials({
+      tokenUrl: "http://127.0.0.1:9/token",
+      kind: "mcp",
+      scope: "mcp-servers-restricted/x",
+      clientSecret: "local-test-secret",
+      fetchImpl: async () => {
+        hits += 1;
+        return new Response(
+          JSON.stringify({
+            access_token: `t-${hits}`,
+            expires_in: 300,
+          }),
+          { status: 200 },
+        );
+      },
+    });
+    const first = await client.getAccessToken();
+    const cached = await client.getAccessToken();
+    const refreshed = await client.getAccessToken(undefined, {
+      forceRefresh: true,
+    });
+    expect(first.ok && cached.ok && refreshed.ok).toBe(true);
+    if (!first.ok || !cached.ok || !refreshed.ok) {
+      return;
+    }
+    expect(hits).toBe(2);
+    expect(cached.accessToken).toBe(first.accessToken);
+    expect(refreshed.accessToken).toBe("t-2");
   });
 
   it("fails closed when credentials missing", async () => {
@@ -331,6 +373,10 @@ describe("upstream headers + allowlist", () => {
       "X-Autopilot-Tenant": "evil",
       "PAYMENT-CONTEXT": "jwt",
       "CF-Access-Client-Id": "x",
+      "CF-Ray": "a656343b3802d61c",
+      "CF-Connecting-IP": "1.2.3.4",
+      Connection: "Keep-Alive",
+      "Accept-Encoding": "gzip, br",
       "X-Forwarded-User": "evil",
       "X-Forwarded-Email": "evil@example.com",
       "X-Forwarded-Preferred-Username": "evil",
@@ -351,6 +397,10 @@ describe("upstream headers + allowlist", () => {
     expect(stripped.get("authorization")).toBeNull();
     expect(stripped.get("x-autopilot-tenant")).toBeNull();
     expect(stripped.get("payment-context")).toBeNull();
+    expect(stripped.get("cf-ray")).toBeNull();
+    expect(stripped.get("cf-connecting-ip")).toBeNull();
+    expect(stripped.get("connection")).toBeNull();
+    expect(stripped.get("accept-encoding")).toBeNull();
     expect(stripped.get("x-forwarded-user")).toBeNull();
     expect(stripped.get("x-forwarded-email")).toBeNull();
     expect(stripped.get("x-forwarded-preferred-username")).toBeNull();
@@ -366,6 +416,85 @@ describe("upstream headers + allowlist", () => {
     expect(stripped.get("x-scope")).toBeNull();
     expect(stripped.get("content-type")).toBe("application/json");
     expect(stripped.get(SIGNED_PAYMENT_HEADER.toLowerCase())).toBeNull();
+  });
+
+  it("builds Worker-authored MCP registry outbound headers without Connection", () => {
+    const headers = createRegistryOutboundHeaders("rid-outbound", "mcp");
+    expect(headers.get("accept")).toBe(REGISTRY_UPSTREAM_ACCEPT);
+    expect(headers.get("connection")).toBeNull();
+    expect(headers.get("content-type")).toBe("application/json");
+    expect(headers.get(REQUEST_ID_HEADER)).toBe("rid-outbound");
+    expect(headers.get("authorization")).toBeNull();
+    expect(headers.get("user-agent")).toBeNull();
+    expect(headers.get(A2A_VERSION_HEADER)).toBeNull();
+  });
+
+  it("builds Worker-authored agent outbound headers with A2A-Version (AppSec L1)", () => {
+    const headers = createRegistryOutboundHeaders("rid-agent", "agent");
+    expect(headers.get("accept")).toBe(REGISTRY_AGENT_ACCEPT);
+    expect(headers.get("content-type")).toBe("application/json");
+    expect(headers.get(A2A_VERSION_HEADER)).toBe(A2A_PROTOCOL_VERSION);
+    expect(headers.get("connection")).toBeNull();
+    expect(headers.get(REQUEST_ID_HEADER)).toBe("rid-agent");
+  });
+
+  it("agent forward attaches A2A-Version and JSON Accept (not MCP dual)", async () => {
+    let seenAccept: string | null = null;
+    let seenA2a: string | null = null;
+    let seenClientA2a: string | null = "sentinel";
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: "aud",
+      signingKey: "payment-context-signing-key-for-tests!!",
+      fetchImpl: async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        seenAccept = headers.get("accept");
+        seenA2a = headers.get(A2A_VERSION_HEADER);
+        seenClientA2a = headers.get("x-client-a2a");
+        return new Response("{}", { status: 200 });
+      },
+    });
+    await forwarder.forward(
+      {
+        requestId: "rid-agent-fwd",
+        kind: "agent",
+        slug: "dummy-fixture",
+        gatewayPath: "/agents/dummy-fixture/",
+        idpAccessToken: "kc",
+      },
+      new Request("https://worker.test/v1/paid/agent/dummy-fixture", {
+        method: "POST",
+        headers: {
+          Accept: "application/a2a+json",
+          "A2A-Version": "1.0",
+          "content-type": "application/json",
+          "x-client-a2a": "client-should-not-leak",
+          "Mcp-Method": "message/send",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "message/send",
+          params: {},
+        }),
+      }),
+    );
+    expect(seenAccept).toBe(REGISTRY_AGENT_ACCEPT);
+    expect(seenA2a).toBe(A2A_PROTOCOL_VERSION);
+    expect(seenClientA2a).toBeNull();
+  });
+
+  it("strips client A2A-Version from identity strip path", () => {
+    const stripped = stripCallerIdentityHeaders(
+      new Headers({
+        "A2A-Version": "1.0",
+        "A2A-Extensions": "https://evil.example/x",
+        "Content-Type": "application/json",
+      }),
+    );
+    expect(stripped.get("a2a-version")).toBeNull();
+    expect(stripped.get("a2a-extensions")).toBeNull();
+    expect(stripped.get("content-type")).toBe("application/json");
   });
 
   it("sanitizes upstream response cookies/CORS/Access headers", () => {
@@ -1230,6 +1359,77 @@ describe("session handler acceptance", () => {
     expect(body.error).toBe("upstream_error");
     expect(body.session_issued).toBe(true);
     expect(body.upstream_status).toBeUndefined();
+  });
+
+  it("keeps sessionJwt when post-settle forceRefresh fails (Copilot #86)", async () => {
+    let tokenHits = 0;
+    let forwarded = 0;
+    const store = new InMemorySessionStore();
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-refresh-fail",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-refresh-fail",
+      {
+        rows: [enabledRow()],
+        store,
+        forwarder: mockForwarder(() => {
+          forwarded += 1;
+          return new Response("ok");
+        }),
+        idpFor: () =>
+          new KeycloakClientCredentials({
+            tokenUrl: "http://127.0.0.1:9/token",
+            kind: "mcp",
+            scope: "mcp-servers-restricted/dummy-fixture",
+            clientSecret: "dummy",
+            fetchImpl: async () => {
+              tokenHits += 1;
+              if (tokenHits === 1) {
+                return new Response(
+                  JSON.stringify({
+                    access_token: "kc-probe",
+                    expires_in: 300,
+                  }),
+                  { status: 200 },
+                );
+              }
+              return new Response("no", { status: 500 });
+            },
+          }),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    // Grant already persisted after settle — never drop sessionJwt on remint fail.
+    expect(res?.status).toBe(502);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect(forwarded).toBe(0);
+    expect(tokenHits).toBe(2);
+    const body = (await res?.json()) as {
+      error?: string;
+      session_issued?: boolean;
+    };
+    expect(body.error).toBe("upstream_error");
+    expect(body.session_issued).toBe(true);
+    const token = res!.headers.get(SESSION_TOKEN_HEADER)!;
+    const verified = await verifyLayerBJwt(token, SIGNING_KEY, {
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+    });
+    expect(verified.ok).toBe(true);
+    if (!verified.ok) {
+      return;
+    }
+    expect(await store.getByJti(verified.claims.jti)).toBeTruthy();
   });
 
   it("registry forwarder rejects open redirects and attaches Keycloak bearer", async () => {

@@ -55,6 +55,7 @@ import {
   SESSION_TOKEN_HEADER,
   SIGNED_PAYMENT_HEADER,
 } from "./upstream/headers";
+import { shouldPrimeMcpSession } from "./upstream/mcp-session";
 import {
   isWorkerAuthoredUpstreamError,
   wasPaidHopDispatched,
@@ -545,7 +546,11 @@ export async function handlePaidSessionRequest(
   }): Promise<Response> => {
     const mintScope = assembleKeycloakMintScope(row.requiredScope, row.kind);
     const idp = deps.idpFor(row.kind, mintScope);
-    const token = await idp.getAccessToken(mintScope);
+    // Workers ignore outbound Connection/Keep-Alive. Before MCP prime,
+    // forceRefresh mints a live Keycloak hop so the same-host registry
+    // initialize is not the first subrequest after CDP/intake idle.
+    const forceRefresh = shouldPrimeMcpSession(row.kind, parsed.method);
+    const token = await idp.getAccessToken(mintScope, { forceRefresh });
     if (!token.ok) {
       return jsonResponse(
         {
@@ -867,6 +872,35 @@ export async function handlePaidSessionRequest(
   }
   const reservedAtMs = reserved.reservedAtMs;
 
+  // Pre-payment probe only proves IdP availability. After CDP settle +
+  // entitlement intake idle, remint with forceRefresh immediately before
+  // registry MCP prime. Workers ignore outbound Connection headers
+  // (developers.cloudflare.com/workers/runtime-apis/nodejs/http/:
+  // "Connection headers are not used"); a network mint is the supported
+  // same-host warm path.
+  let idpAccessToken = probe.accessToken;
+  if (shouldPrimeMcpSession(row.kind, parsed.method)) {
+    const reminted = await idpProbe.getAccessToken(mintScope, {
+      forceRefresh: true,
+    });
+    if (!reminted.ok) {
+      await releaseReservedCall(
+        deps.store,
+        grant.jti,
+        reservedAtMs,
+        reservationId,
+      );
+      // Grant already persisted after settle — never drop sessionJwt (Copilot
+      // #86). Same contract as forward throw / upstream_error: buyer can retry
+      // with the Layer B token without re-paying.
+      console.warn(
+        `[x402-session] event=force_refresh_fail request_id=${requestId} session_issued=true`,
+      );
+      return paidUpstreamErrorResponse(requestId, sessionJwt);
+    }
+    idpAccessToken = reminted.accessToken;
+  }
+
   let upstream: Response;
   try {
     upstream = await deps.forwarder.forward(
@@ -875,7 +909,7 @@ export async function handlePaidSessionRequest(
         kind: row.kind,
         slug: row.slug,
         gatewayPath: row.gatewayPath,
-        idpAccessToken: probe.accessToken,
+        idpAccessToken,
         payment: {
           payer: grant.payer,
           settleRef: grant.settleRef,

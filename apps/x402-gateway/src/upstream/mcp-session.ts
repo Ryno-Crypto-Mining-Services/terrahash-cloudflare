@@ -169,6 +169,9 @@ export function registryHopHeaders(
   for (const name of BODY_FRAMING_HEADERS) {
     headers.delete(name);
   }
+  // Workers ignore outbound Connection/Keep-Alive; never forward them.
+  headers.delete("connection");
+  headers.delete("keep-alive");
   headers.set("Accept", REGISTRY_UPSTREAM_ACCEPT);
   headers.set("content-type", "application/json");
   headers.set("Mcp-Method", mcpMethod);
@@ -190,6 +193,39 @@ export function registryHopHeaders(
     headers.delete(PROTOCOL_VERSION_HEADER);
   }
   return headers;
+}
+
+/** Safe, fixed-string class for ops logs — never echo error.message (URLs/tokens). */
+export type PrimeFetchErrorClass =
+  "AbortError" | "TypeError" | "Error" | "unknown";
+
+/**
+ * Classify a prime-hop fetch throw. `AbortSignal.timeout` rejects with
+ * `TimeoutError` (not `AbortError`); both are deadline aborts and must not be
+ * reported as upstream unavailable.
+ */
+export function classifyPrimeFetchError(err: unknown): PrimeFetchErrorClass {
+  if (err && typeof err === "object" && "name" in err) {
+    const name = String((err as { name?: unknown }).name);
+    if (name === "AbortError" || name === "TimeoutError") {
+      return "AbortError";
+    }
+    if (name === "TypeError") {
+      return "TypeError";
+    }
+    if (name === "Error") {
+      return "Error";
+    }
+  }
+  return "unknown";
+}
+
+/** True when the overall prime deadline fired (name and/or signal.aborted). */
+export function isPrimeDeadlineAbort(
+  err: unknown,
+  signal: AbortSignal,
+): boolean {
+  return signal.aborted || classifyPrimeFetchError(err) === "AbortError";
 }
 
 function parseNegotiatedProtocolVersion(body: unknown): string | undefined {
@@ -261,16 +297,29 @@ export async function primeRegistryMcpSession(
     };
   }
 
+  const initHeaders = registryHopHeaders(deps.baseHeaders, "initialize", {
+    includePayment: false,
+  });
+  const initBody = jsonRpcInitializeBody();
   let initResponse: Response;
   try {
-    initResponse = await postJson(
-      deps,
-      registryHopHeaders(deps.baseHeaders, "initialize", {
-        includePayment: false,
-      }),
-      jsonRpcInitializeBody(),
+    initResponse = await postJson(deps, initHeaders, initBody);
+  } catch (firstErr) {
+    // AppSec #86 C1: TypeError is not a pre-byte signal. Retrying initialize
+    // after a throw can orphan an upstream session that already accepted the
+    // first hop (no mcp-session-id to DELETE). Do not retry — Keycloak
+    // forceRefresh remint before prime is the Workers-supported mitigation.
+    if (isPrimeDeadlineAbort(firstErr, deps.signal)) {
+      return {
+        ok: false,
+        status: 502,
+        message: "MCP session prime aborted by overall deadline.",
+      };
+    }
+    const firstClass = classifyPrimeFetchError(firstErr);
+    console.warn(
+      `[x402-mcp-prime] event=prime_fetch_throw request_id=${deps.requestId} stage=initialize error_class=${firstClass} retried=0`,
     );
-  } catch {
     return {
       ok: false,
       status: 502,
@@ -312,13 +361,19 @@ export async function primeRegistryMcpSession(
       }),
       jsonRpcInitializedBody(),
     );
-  } catch {
+  } catch (err) {
     // Session id was issued — tear down even when initialized throws/aborts.
+    const errorClass = classifyPrimeFetchError(err);
+    console.warn(
+      `[x402-mcp-prime] event=prime_fetch_throw request_id=${deps.requestId} stage=initialized error_class=${errorClass} retried=0`,
+    );
     await runPrimeTeardown(deps, sessionId, protocolVersion);
     return {
       ok: false,
       status: 502,
-      message: "MCP initialized notification upstream unavailable.",
+      message: isPrimeDeadlineAbort(err, deps.signal)
+        ? "MCP session prime aborted by overall deadline."
+        : "MCP initialized notification upstream unavailable.",
     };
   }
 
