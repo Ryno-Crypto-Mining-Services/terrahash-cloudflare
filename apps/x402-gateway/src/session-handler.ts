@@ -727,11 +727,15 @@ export async function handlePaidSessionRequest(
         gatewayPath: row.gatewayPath,
         idpAccessToken: token.accessToken,
         payment,
+        // Prime maps registry 401/403 → Worker 502; forwarder invokes this
+        // before normalization so Lead 2 eviction still runs (Security #87).
+        onBearerRejected: () => {
+          idp.clearCache();
+        },
       },
       request,
     );
-    // AppSec #87 Lead 2: registry rejected the bearer — drop isolate cache
-    // on 401/403 (any paid hop, including initialize) so the next remints.
+    // Defense in depth for mock / non-prime forwarders that surface raw 401/403.
     if (upstream.status === 401 || upstream.status === 403) {
       idp.clearCache();
     }
@@ -1130,6 +1134,9 @@ export async function handlePaidSessionRequest(
           settleRef: grant.settleRef,
           sessionExp: Math.floor(grant.expiresAtMs / 1000),
         },
+        onBearerRejected: () => {
+          idpProbe.clearCache();
+        },
       },
       request,
     );
@@ -1150,7 +1157,7 @@ export async function handlePaidSessionRequest(
     );
     return paidUpstreamErrorResponse(requestId, sessionJwt);
   }
-  // AppSec #87 Lead 2: registry 401/403 invalidates the isolate IdP cache.
+  // Defense in depth for mock / non-prime forwarders that surface raw 401/403.
   if (upstream.status === 401 || upstream.status === 403) {
     idpProbe.clearCache();
   }

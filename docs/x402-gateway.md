@@ -212,8 +212,10 @@ sessionJwt and the buyer unit is released. When buyer `increment` returns
 `402`, any remint slot taken for that attempt is released — a rate-limit burst
 may therefore shed as `402` rather than remint `429` (info). Registry/upstream
 `401` or `403` clears the isolate Keycloak cache so the next hop remints
-(Lead 2). These IdP release/remint rules apply on any paid
-`forwardWithKeycloak` hop (not only MCP `tools/call` forceRefresh). Agent registry hops use
+(Lead 2), including when MCP session prime normalizes a registry auth reject
+to Worker `502` (`onBearerRejected` before the status rewrite). These IdP
+release/remint rules apply on any paid `forwardWithKeycloak` hop (not only
+MCP `tools/call` forceRefresh). Agent registry hops use
 Worker-authored `A2A-Version: 0.3` (Autopilot protocol-lock A2A 0.3.0) —
 client `A2A-Version` / `a2a+json` Accept are stripped, not forwarded.
 Outbound `Connection` / `Keep-Alive` remain ignored by the Workers runtime;

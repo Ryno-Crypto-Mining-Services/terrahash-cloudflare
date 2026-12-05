@@ -29,6 +29,16 @@ import {
   type UpstreamForwarder,
 } from "./types";
 
+/** Lead 2: registry auth reject — fire before mapping prime 401/403 → 502. */
+function notifyBearerRejected(
+  ctx: UpstreamForwardContext,
+  status: number,
+): void {
+  if (status === 401 || status === 403) {
+    ctx.onBearerRejected?.();
+  }
+}
+
 export type RegistryGatewayConfig = {
   /** Absolute https base URL (or http loopback for tests). */
   baseUrl: string;
@@ -192,6 +202,7 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
           scheduleBackground: this.config.scheduleBackground,
         });
         if (!primed.ok) {
+          notifyBearerRejected(ctx, primed.status);
           return mcpSessionPrimeFailureResponse(primed, ctx.requestId);
         }
         primedSessionId = primed.sessionId;
@@ -291,6 +302,7 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
         );
       }
 
+      notifyBearerRejected(ctx, upstream.status);
       return markPaidHopDispatched(upstream);
     } catch (err) {
       // L1 / N2: unexpected throw after the paid hop was dispatched (e.g.

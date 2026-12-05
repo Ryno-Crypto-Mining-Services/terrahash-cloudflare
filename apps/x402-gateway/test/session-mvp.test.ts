@@ -4,6 +4,7 @@ import {
   KeycloakClientCredentials,
   KEYCLOAK_CLIENT_AGENT,
   KEYCLOAK_CLIENT_MCP,
+  assembleKeycloakMintScope,
 } from "../src/idp/keycloak";
 import {
   buildLayerBClaims,
@@ -2276,6 +2277,78 @@ describe("session handler acceptance", () => {
     // Cache cleared on 401 → retry forceRefresh must mint a new bearer.
     expect(tokenHits).toBeGreaterThan(hitsAfterOpen);
     expect(lastForwardedToken).toBe(`kc-${tokenHits}`);
+  });
+
+  it("evicts Keycloak cache when MCP prime maps registry 401 to 502 (Security #87)", async () => {
+    const store = new InMemorySessionStore();
+    let tokenHits = 0;
+    const idp = new KeycloakClientCredentials({
+      tokenUrl: "http://127.0.0.1:9/token",
+      kind: "mcp",
+      scope: "mcp-servers-restricted/dummy-fixture",
+      clientSecret: "dummy",
+      fetchImpl: async () => {
+        tokenHits += 1;
+        return new Response(
+          JSON.stringify({
+            access_token: `kc-prime-${tokenHits}`,
+            expires_in: 300,
+          }),
+          { status: 200 },
+        );
+      },
+    });
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: "aud",
+      signingKey: PAYMENT_KEY,
+      fetchImpl: async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        if ((init?.method ?? "POST").toUpperCase() === "DELETE") {
+          return new Response(null, { status: 200 });
+        }
+        if (headers.get("Mcp-Method") === "initialize") {
+          return new Response("unauthorized", { status: 401 });
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+    });
+    const row = enabledRow();
+    const mintScope = assembleKeycloakMintScope(row.requiredScope, row.kind);
+
+    const openRes = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|idem-prime-401-evict",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-prime-401-open",
+      {
+        rows: [row],
+        store,
+        forwarder,
+        idpFor: () => idp,
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(openRes?.status).toBe(502);
+    expect(openRes?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    const body = (await openRes!.clone().json()) as {
+      upstream_stage?: string;
+    };
+    // Paid path normalizes Worker-authored prime failure; stage may be
+    // stripped from client body — status alone is the public signal.
+    expect(openRes?.status).toBe(502);
+    void body;
+    expect(tokenHits).toBeGreaterThanOrEqual(1);
+    // Rejected bearer must not remain peekable after prime→502 normalization.
+    expect(idp.peekCachedAccessToken(mintScope).ok).toBe(false);
   });
 
   it("registry forwarder rejects open redirects and attaches Keycloak bearer", async () => {
