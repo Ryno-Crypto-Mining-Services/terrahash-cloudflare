@@ -89,7 +89,7 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 | `CF_ACCESS_CLIENT_ID`                    | Optional Access service-token Client ID for intake behind Cloudflare Access (`origin.api`). Pair with secret — both or neither               |
 | `CF_ACCESS_CLIENT_SECRET`                | Optional Access service-token Client Secret → `CF-Access-Client-Secret`. Required with Client ID for Access-gated intake                     |
 | `REGISTRY_GATEWAY_BASE_URL`              | Allowlisted registry gateway base (session forward). Not `ORIGIN_BASE_URL`.                                                                  |
-| `REGISTRY_GATEWAY` (service binding)     | Optional Fetcher for registry hops (TA-345). Default-off; not committed armed. Isolates MCP prime from Keycloak public fetch.                |
+| `REGISTRY_GATEWAY` (service binding)     | Optional same-account Worker Fetcher for registry hops (TA-345). Default-off; not committed armed. Cannot target an external hostname.       |
 | `KEYCLOAK_TOKEN_URL` / `KEYCLOAK_ISSUER` | Keycloak token/issuer URLs (bindings; do not hardcode host)                                                                                  |
 | `X402_IDP_PRIVATE_KEY_MCP`               | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-mcp` (required for live client-jwt)                                               |
 | `X402_IDP_PRIVATE_KEY_AGENT`             | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-agent`                                                                            |
@@ -241,15 +241,22 @@ doc does not authorize DNS/Tunnel/wrangler apply. `apps/edge-gateway` is
 **not** refreshed by this path — Phase 2 handoff still applies
 (`docs/handoff/x402-registry-phase2-edge-gateway.md`).
 
-**TA-345 wrangler sketch (default-off — Elvis yes required before apply):**
+**TA-345 ops levers (default-off — Elvis yes required before apply):**
+
+1. **Hostname split (external registry):** set `REGISTRY_GATEWAY_BASE_URL` to a
+   host distinct from `KEYCLOAK_TOKEN_URL` (Tunnel/DNS). Prefer this when the
+   registry origin is not another Worker in the same Cloudflare account.
+2. **Same-account Worker service binding (optional):** only when a Worker in
+   the **same account** fronts registry hops. HTTP service bindings cannot
+   point at an arbitrary external hostname.
 
 ```jsonc
 {
-  // Prefer a registry hostname distinct from KEYCLOAK_TOKEN_URL's host, and/or:
+  // Example only — Elvis-named same-account Worker script; not an external URL.
   "services": [
     {
       "binding": "REGISTRY_GATEWAY",
-      "service": "/* Elvis-named Worker or external service target */",
+      "service": "terrahash-registry-gateway-proxy-staging",
     },
   ],
 }

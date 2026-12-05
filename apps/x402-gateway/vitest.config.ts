@@ -278,6 +278,78 @@ export default defineConfig({
           include: ["test/paid-mcp-session-settle-same-host.test.ts"],
         },
       },
+      {
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.json",
+            },
+            miniflare: {
+              bindings: {
+                X402_SETTLE_MODE: "cdp",
+                MONETIZATION_GATEWAY_MODE: "stub",
+                SERVICE_NAME: "x402-gateway",
+                X402_NETWORK: "eip155:84532",
+                X402_PRICE: "$0.001",
+                X402_PRODUCT_PRICE: "$0.01",
+                X402_MAINNET_OPT_IN: "false",
+                X402_PRODUCT_ENABLED: "false",
+                X402_PRODUCT_DELIVERY_READY: "false",
+                X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+                X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
+                // Same public host — isolation comes only from REGISTRY_GATEWAY.
+                REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",
+                KEYCLOAK_TOKEN_URL:
+                  "http://127.0.0.1:9/realms/mcp-gateway/protocol/openid-connect/token",
+                X402_SESSION_SIGNING_KEY: "test-session-signing-key-not-secret",
+                X402_PAYMENT_CONTEXT_SIGNING_KEY:
+                  "test-payment-context-key-not-secret",
+                X402_IDP_CLIENT_SECRET_MCP: "dummy-local-test-secret",
+                CDP_API_KEY: "organizations/test/apiKeys/test-key-id",
+                CDP_API_SECRET: dummyCdpSecret,
+                PAY_TO_ADDRESS: dummyPayTo,
+                X402_ENTITLEMENT_REPORT_ENABLED: "true",
+                X402_ENTITLEMENT_INTAKE_URL:
+                  "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
+                X402_ENTITLEMENT_SHARED_SECRET: "test-hmac-secret-not-live",
+              },
+              // Same-account Worker Fetcher stand-in (not an external hostname).
+              serviceBindings: {
+                REGISTRY_GATEWAY: async (request: Request) => {
+                  const mcpMethod = request.headers.get("Mcp-Method") ?? "";
+                  if (request.method.toUpperCase() === "DELETE") {
+                    return new Response(null, { status: 200 });
+                  }
+                  if (mcpMethod === "initialize") {
+                    return Response.json(
+                      {
+                        jsonrpc: "2.0",
+                        id: "x402-mcp-init",
+                        result: { ok: true },
+                      },
+                      {
+                        status: 200,
+                        headers: { "mcp-session-id": "test-mcp-session" },
+                      },
+                    );
+                  }
+                  if (mcpMethod === "notifications/initialized") {
+                    return new Response(null, { status: 202 });
+                  }
+                  return Response.json(
+                    { jsonrpc: "2.0", id: 1, result: { ok: true } },
+                    { status: 200 },
+                  );
+                },
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "paid-mcp-session-settle-binding",
+          include: ["test/paid-mcp-session-settle-binding.test.ts"],
+        },
+      },
     ],
   },
 });

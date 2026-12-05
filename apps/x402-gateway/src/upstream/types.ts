@@ -1,17 +1,21 @@
 /**
  * Upstream forwarder seam + Phase 2 internal payment context.
  *
- * MVP wires RegistryGatewayForwarder. Phase 2 swaps in an edge-gateway
- * service-binding forwarder without changing pricing/session code.
+ * MVP wires RegistryGatewayForwarder (HTTPS allowlist). TA-345 may inject an
+ * optional same-account `REGISTRY_GATEWAY` Fetcher for registry hops only
+ * (transport isolation from Keycloak) — not Phase 2 edge-gateway ownership.
+ * Phase 2 still swaps in an InternalPaymentContext + edge-gateway forwarder
+ * without changing pricing/session code.
  */
 
 import type { PaidRouteKind } from "../paid-routes";
 
 /**
  * Phase 2 signed context claims (asymmetric; short TTL).
- * Defined here so both Workers share the contract shape; MVP does not wire
- * a service binding to edge-gateway. Distinct from Layer B session JWT
- * (Layer B never leaves the Worker↔client boundary).
+ * Defined here so both Workers share the contract shape. MVP does not mint
+ * or forward this context to edge-gateway (TA-345 `REGISTRY_GATEWAY` is a
+ * transport Fetcher only). Distinct from Layer B session JWT (Layer B never
+ * leaves the Worker↔client boundary).
  */
 export type InternalPaymentContext = {
   slug: string;
