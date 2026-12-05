@@ -17,7 +17,9 @@ import {
 import {
   mcpSessionPrimeFailureResponse,
   primeRegistryMcpSession,
+  resolveMcpMethodForPrime,
   shouldPrimeMcpSession,
+  teardownRegistryMcpSession,
 } from "./mcp-session";
 import type { UpstreamForwardContext, UpstreamForwarder } from "./types";
 
@@ -126,18 +128,26 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
     }
 
     const fetchImpl = this.config.fetchImpl ?? fetch;
-    const mcpMethod = request.headers.get("Mcp-Method");
+    // One overall deadline for prime + tools/call (not stacked per-hop 15s).
+    const overallSignal = AbortSignal.timeout(this.config.timeoutMs);
+    const mcpMethod = await resolveMcpMethodForPrime(request);
+    if (mcpMethod && !request.headers.get("Mcp-Method")?.trim()) {
+      headers.set("Mcp-Method", mcpMethod);
+    }
+
+    let primedSessionId: string | undefined;
     if (shouldPrimeMcpSession(ctx.kind, mcpMethod)) {
       const primed = await primeRegistryMcpSession({
         fetchImpl,
         targetUrl: target.toString(),
         baseHeaders: headers,
         requestId: ctx.requestId,
-        timeoutMs: this.config.timeoutMs,
+        signal: overallSignal,
       });
       if (!primed.ok) {
         return mcpSessionPrimeFailureResponse(primed, ctx.requestId);
       }
+      primedSessionId = primed.sessionId;
       headers.set("mcp-session-id", primed.sessionId);
     }
 
@@ -145,7 +155,7 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       method: request.method,
       headers,
       redirect: "manual",
-      signal: AbortSignal.timeout(this.config.timeoutMs),
+      signal: overallSignal,
     };
     if (request.method !== "GET" && request.method !== "HEAD") {
       init.body = request.body;
@@ -153,9 +163,19 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       init.duplex = "half";
     }
 
+    let upstream: Response;
     try {
-      return await fetchImpl(target.toString(), init);
+      upstream = await fetchImpl(target.toString(), init);
     } catch {
+      if (primedSessionId) {
+        await teardownRegistryMcpSession({
+          fetchImpl,
+          targetUrl: target.toString(),
+          baseHeaders: headers,
+          sessionId: primedSessionId,
+          signal: overallSignal,
+        });
+      }
       return new Response(
         JSON.stringify({
           error: "upstream_unavailable",
@@ -170,5 +190,17 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
         },
       );
     }
+
+    if (primedSessionId) {
+      await teardownRegistryMcpSession({
+        fetchImpl,
+        targetUrl: target.toString(),
+        baseHeaders: headers,
+        sessionId: primedSessionId,
+        signal: overallSignal,
+      });
+    }
+
+    return upstream;
   }
 }

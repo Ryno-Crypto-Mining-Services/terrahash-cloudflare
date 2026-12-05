@@ -228,6 +228,10 @@ describe("OBO subject token only sent to allowlisted registry host", () => {
       signingKey: PAYMENT_KEY,
       fetchImpl: async (url, init) => {
         const headers = new Headers(init?.headers);
+        const httpMethod = (init?.method ?? "POST").toUpperCase();
+        if (httpMethod === "DELETE") {
+          return new Response(null, { status: 200 });
+        }
         const method = headers.get("Mcp-Method") ?? "";
         seen.push({
           url: String(url),

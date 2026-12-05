@@ -217,8 +217,8 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(paid.headers.get("mcp-session-id")).toBeNull();
     expect(verifyCalls).toBeGreaterThanOrEqual(1);
     expect(settleCalls).toBeGreaterThanOrEqual(1);
-    // initialize + notifications/initialized + tools/call
-    expect(registryHits).toBe(3);
+    // initialize + notifications/initialized + tools/call + DELETE teardown
+    expect(registryHits).toBe(4);
     expect(intakePosts).toBe(1);
   });
 

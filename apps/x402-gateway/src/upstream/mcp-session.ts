@@ -5,11 +5,17 @@
  * under the shared Keycloak machine credential). FastMCP btc-insights still
  * runs session-bearing HTTP, so a bare paid `tools/call` returns 400 after
  * settle unless the Worker opens an upstream session for that hop only.
+ *
+ * Handshake hops (initialize / notifications/initialized) must NOT carry
+ * X-TerraHash-Payment-Context: that header's jti is single-use for registry
+ * consumers (see createJtiReplayGuard). Payment context stays on tools/call.
  */
 
+import { parseJsonRpcBody } from "../mcp-method";
 import {
   REGISTRY_UPSTREAM_ACCEPT,
   REQUEST_ID_HEADER,
+  SIGNED_PAYMENT_HEADER,
   cancelUpstreamBody,
 } from "./headers";
 
@@ -29,6 +35,26 @@ export function shouldPrimeMcpSession(
   return kind === "mcp" && (mcpMethod?.trim() ?? "") === "tools/call";
 }
 
+/**
+ * Prefer Mcp-Method header; if absent, read JSON-RPC body.method from a clone
+ * so the original request body remains readable for the tools/call forward.
+ */
+export async function resolveMcpMethodForPrime(
+  request: Request,
+): Promise<string | null> {
+  const header = request.headers.get("Mcp-Method")?.trim() ?? "";
+  if (header.length > 0) {
+    return header;
+  }
+  try {
+    const raw: unknown = await request.clone().json();
+    const parsed = parseJsonRpcBody(raw);
+    return parsed.ok ? parsed.method : null;
+  } catch {
+    return null;
+  }
+}
+
 export type McpSessionPrimeOk = { ok: true; sessionId: string };
 export type McpSessionPrimeErr = {
   ok: false;
@@ -43,7 +69,16 @@ export type McpSessionPrimeDeps = {
   /** Headers already rewritten for registry (Accept, Authorization, …). */
   baseHeaders: Headers;
   requestId: string;
-  timeoutMs: number;
+  /** Overall deadline for initialize + initialized (shared with tools/call). */
+  signal: AbortSignal;
+};
+
+export type McpSessionTeardownDeps = {
+  fetchImpl: typeof fetch;
+  targetUrl: string;
+  baseHeaders: Headers;
+  sessionId: string;
+  signal: AbortSignal;
 };
 
 function jsonRpcInitializeBody(): string {
@@ -66,15 +101,23 @@ function jsonRpcInitializedBody(): string {
   });
 }
 
-function registryHeaders(
+/**
+ * Build registry hop headers. Handshake hops strip payment context so a
+ * durable jti replay guard does not reject the paid tools/call.
+ */
+export function registryHopHeaders(
   base: Headers,
   mcpMethod: string,
-  sessionId?: string,
+  options?: { sessionId?: string; includePayment?: boolean },
 ): Headers {
   const headers = new Headers(base);
   headers.set("Accept", REGISTRY_UPSTREAM_ACCEPT);
   headers.set("content-type", "application/json");
   headers.set("Mcp-Method", mcpMethod);
+  if (options?.includePayment === false) {
+    headers.delete(SIGNED_PAYMENT_HEADER);
+  }
+  const sessionId = options?.sessionId;
   if (sessionId) {
     headers.set(SESSION_HEADER, sessionId);
   } else {
@@ -84,7 +127,7 @@ function registryHeaders(
 }
 
 async function postJson(
-  deps: McpSessionPrimeDeps,
+  deps: Pick<McpSessionPrimeDeps, "fetchImpl" | "targetUrl" | "signal">,
   headers: Headers,
   body: string,
 ): Promise<Response> {
@@ -93,7 +136,7 @@ async function postJson(
     headers,
     body,
     redirect: "manual",
-    signal: AbortSignal.timeout(deps.timeoutMs),
+    signal: deps.signal,
   });
 }
 
@@ -104,11 +147,21 @@ async function postJson(
 export async function primeRegistryMcpSession(
   deps: McpSessionPrimeDeps,
 ): Promise<McpSessionPrimeResult> {
+  if (deps.signal.aborted) {
+    return {
+      ok: false,
+      status: 502,
+      message: "MCP session prime aborted by overall deadline.",
+    };
+  }
+
   let initResponse: Response;
   try {
     initResponse = await postJson(
       deps,
-      registryHeaders(deps.baseHeaders, "initialize"),
+      registryHopHeaders(deps.baseHeaders, "initialize", {
+        includePayment: false,
+      }),
       jsonRpcInitializeBody(),
     );
   } catch {
@@ -137,7 +190,10 @@ export async function primeRegistryMcpSession(
   try {
     readyResponse = await postJson(
       deps,
-      registryHeaders(deps.baseHeaders, "notifications/initialized", sessionId),
+      registryHopHeaders(deps.baseHeaders, "notifications/initialized", {
+        sessionId,
+        includePayment: false,
+      }),
       jsonRpcInitializedBody(),
     );
   } catch {
@@ -159,6 +215,34 @@ export async function primeRegistryMcpSession(
   }
 
   return { ok: true, sessionId };
+}
+
+/**
+ * Best-effort Streamable HTTP session DELETE. Failures are ignored by caller.
+ */
+export async function teardownRegistryMcpSession(
+  deps: McpSessionTeardownDeps,
+): Promise<void> {
+  if (deps.signal.aborted) {
+    return;
+  }
+  const headers = registryHopHeaders(deps.baseHeaders, "tools/call", {
+    sessionId: deps.sessionId,
+    includePayment: false,
+  });
+  headers.delete("Mcp-Method");
+  headers.delete("content-type");
+  try {
+    const response = await deps.fetchImpl(deps.targetUrl, {
+      method: "DELETE",
+      headers,
+      redirect: "manual",
+      signal: deps.signal,
+    });
+    cancelUpstreamBody(response);
+  } catch {
+    // Best-effort only.
+  }
 }
 
 export function mcpSessionPrimeFailureResponse(

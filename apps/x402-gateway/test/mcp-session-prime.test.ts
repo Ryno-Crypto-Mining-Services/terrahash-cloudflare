@@ -33,6 +33,10 @@ describe("MCP session prime (post-#81 tools/call 400)", () => {
       signingKey: PAYMENT_KEY,
       fetchImpl: async (_url, init) => {
         const headers = new Headers(init?.headers);
+        const httpMethod = (init?.method ?? "POST").toUpperCase();
+        if (httpMethod === "DELETE") {
+          return new Response(null, { status: 200 });
+        }
         const method = headers.get("Mcp-Method") ?? "";
         methods.push(method);
         sessionHeaders.push(headers.get("mcp-session-id"));
@@ -131,6 +135,10 @@ describe("MCP session prime (post-#81 tools/call 400)", () => {
       signingKey: PAYMENT_KEY,
       fetchImpl: async (_url, init) => {
         const headers = new Headers(init?.headers);
+        const httpMethod = (init?.method ?? "POST").toUpperCase();
+        if (httpMethod === "DELETE") {
+          return new Response(null, { status: 200 });
+        }
         const method = headers.get("Mcp-Method") ?? "";
         methods.push(method);
         if (method === "initialize") {
@@ -179,7 +187,7 @@ describe("MCP session prime (post-#81 tools/call 400)", () => {
     expect(methods).toEqual(["initialize"]);
   });
 
-  it("does not prime when Mcp-Method is absent (non-tools/call forward)", async () => {
+  it("does not prime when body is not tools/call and header is absent", async () => {
     let hits = 0;
     const forwarder = new RegistryGatewayForwarder({
       baseUrl: "http://127.0.0.1:9",
@@ -204,10 +212,66 @@ describe("MCP session prime (post-#81 tools/call 400)", () => {
           Accept: "application/json",
           "content-type": "application/json",
         },
-        body: "{}",
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "ping",
+        }),
       }),
     );
     expect(res.status).toBe(200);
     expect(hits).toBe(1);
+  });
+
+  it("primes from JSON-RPC body.method when Mcp-Method header is absent", async () => {
+    const methods: string[] = [];
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: "aud",
+      signingKey: PAYMENT_KEY,
+      fetchImpl: async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        const httpMethod = (init?.method ?? "POST").toUpperCase();
+        if (httpMethod === "DELETE") {
+          return new Response(null, { status: 200 });
+        }
+        methods.push(headers.get("Mcp-Method") ?? "");
+        if (headers.get("Mcp-Method") === "initialize") {
+          return new Response("{}", {
+            status: 200,
+            headers: { "mcp-session-id": "sess-body" },
+          });
+        }
+        if (headers.get("Mcp-Method") === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
+        return new Response("{}", { status: 200 });
+      },
+    });
+    const res = await forwarder.forward(
+      {
+        requestId: "r-body-prime",
+        kind: "mcp",
+        slug: "btc-insights",
+        gatewayPath: "/registry/btc-insights/",
+        idpAccessToken: "kc",
+      },
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(methods[0]).toBe("initialize");
+    expect(methods).toContain("tools/call");
   });
 });
