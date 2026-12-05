@@ -159,6 +159,31 @@ export class KeycloakClientCredentials {
   }
 
   /**
+   * Cache-only lookup — never hits the token URL. Used after a failed
+   * `forceRefresh` so AppSec L1 can reuse an unexpired isolate entry without
+   * adding a second mint during an IdP outage.
+   */
+  peekCachedAccessToken(
+    scope: string = this.config.scope,
+  ): KeycloakTokenResult {
+    const now = (this.config.nowMs ?? Date.now)();
+    const clientId = this.clientId();
+    if (
+      this.cache &&
+      this.cache.scope === scope &&
+      this.cache.clientId === clientId &&
+      this.cache.expiresAtMs - SKEW_MS > now
+    ) {
+      return {
+        ok: true,
+        accessToken: this.cache.accessToken,
+        expiresAtMs: this.cache.expiresAtMs,
+      };
+    }
+    return { ok: false, reason: "keycloak_cache_miss" };
+  }
+
+  /**
    * Mint (or return cached) client_credentials access token.
    *
    * `forceRefresh: true` bypasses the isolate cache and always hits the token
@@ -174,18 +199,11 @@ export class KeycloakClientCredentials {
     const now = (this.config.nowMs ?? Date.now)();
     const clientId = this.clientId();
     const forceRefresh = options?.forceRefresh === true;
-    if (
-      !forceRefresh &&
-      this.cache &&
-      this.cache.scope === scope &&
-      this.cache.clientId === clientId &&
-      this.cache.expiresAtMs - SKEW_MS > now
-    ) {
-      return {
-        ok: true,
-        accessToken: this.cache.accessToken,
-        expiresAtMs: this.cache.expiresAtMs,
-      };
+    if (!forceRefresh) {
+      const cached = this.peekCachedAccessToken(scope);
+      if (cached.ok) {
+        return cached;
+      }
     }
 
     if (!isAllowedKeycloakTokenUrl(this.config.tokenUrl)) {

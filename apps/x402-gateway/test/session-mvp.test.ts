@@ -354,6 +354,35 @@ describe("Keycloak client", () => {
     expect(refreshed.accessToken).toBe("t-2");
   });
 
+  it("peekCachedAccessToken is cache-only (no network)", async () => {
+    let hits = 0;
+    const client = new KeycloakClientCredentials({
+      tokenUrl: "http://127.0.0.1:9/token",
+      kind: "mcp",
+      scope: "mcp-servers-restricted/x",
+      clientSecret: "local-test-secret",
+      fetchImpl: async () => {
+        hits += 1;
+        return new Response(
+          JSON.stringify({ access_token: "cached-t", expires_in: 300 }),
+          { status: 200 },
+        );
+      },
+    });
+    expect(client.peekCachedAccessToken().ok).toBe(false);
+    const minted = await client.getAccessToken();
+    expect(minted.ok).toBe(true);
+    const peeked = client.peekCachedAccessToken();
+    expect(peeked.ok).toBe(true);
+    if (peeked.ok) {
+      expect(peeked.accessToken).toBe("cached-t");
+    }
+    expect(hits).toBe(1);
+    client.clearCache();
+    expect(client.peekCachedAccessToken().ok).toBe(false);
+    expect(hits).toBe(1);
+  });
+
   it("fails closed when credentials missing", async () => {
     const client = new KeycloakClientCredentials({
       tokenUrl: "http://127.0.0.1:9/token",
@@ -1416,31 +1445,36 @@ describe("session handler acceptance", () => {
     expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
   });
 
-  it("keeps sessionJwt when remint and cache fallback both fail (Copilot #86 / AppSec L1)", async () => {
-    let forwarded = 0;
-    const idpNoCache = new KeycloakClientCredentials({
+  it("reuses probe token when post-settle forceRefresh fails (Copilot #87 / AppSec L1)", async () => {
+    let tokenHits = 0;
+    let forwardedToken = "";
+    const idp = new KeycloakClientCredentials({
       tokenUrl: "http://127.0.0.1:9/token",
       kind: "mcp",
       scope: "mcp-servers-restricted/dummy-fixture",
       clientSecret: "dummy",
       fetchImpl: async () => {
-        // Always 500 after we clear — probe uses a one-shot success below.
+        tokenHits += 1;
+        if (tokenHits === 1) {
+          return new Response(
+            JSON.stringify({
+              access_token: "kc-probe-ephemeral",
+              expires_in: 300,
+            }),
+            { status: 200 },
+          );
+        }
         return new Response("no", { status: 500 });
       },
     });
-    let probeDone = false;
-    const orig = idpNoCache.getAccessToken.bind(idpNoCache);
-    idpNoCache.getAccessToken = async (scope, options) => {
-      if (!probeDone && options?.forceRefresh !== true) {
-        // First non-refresh call is the pre-pay probe — succeed once, no cache.
-        probeDone = true;
-        return {
-          ok: true as const,
-          accessToken: "kc-probe-ephemeral",
-          expiresAtMs: Date.now() + 300_000,
-        };
-      }
+    // Drop isolate cache after probe so remint fail cannot peek — must reuse
+    // the in-request probe token (not another getAccessToken / network mint).
+    const orig = idp.getAccessToken.bind(idp);
+    idp.getAccessToken = async (scope, options) => {
       const result = await orig(scope, options);
+      if (result.ok && options?.forceRefresh !== true) {
+        idp.clearCache();
+      }
       return result;
     };
 
@@ -1459,24 +1493,85 @@ describe("session handler acceptance", () => {
       {
         rows: [enabledRow()],
         store: new InMemorySessionStore(),
-        forwarder: mockForwarder(() => {
-          forwarded += 1;
+        forwarder: mockForwarder((ctx) => {
+          forwardedToken =
+            (ctx as { idpAccessToken?: string }).idpAccessToken ?? "";
           return new Response("ok");
         }),
-        idpFor: () => idpNoCache,
+        idpFor: () => idp,
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(200);
+    expect(forwardedToken).toBe("kc-probe-ephemeral");
+    // Probe + one forceRefresh failure — no third Keycloak request.
+    expect(tokenHits).toBe(2);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+  });
+
+  it("session reuse: forceRefresh fail with empty cache is 502 without second mint (Copilot #87)", async () => {
+    const store = new InMemorySessionStore();
+    const openRes = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-cache-only-open",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-cache-only-open",
+      {
+        rows: [enabledRow()],
+        store,
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp("kc-open"),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(openRes?.status).toBe(200);
+    const session = openRes!.headers.get(SESSION_TOKEN_HEADER)!;
+
+    let networkMints = 0;
+    const emptyCacheIdp = new KeycloakClientCredentials({
+      tokenUrl: "http://127.0.0.1:9/token",
+      kind: "mcp",
+      scope: "mcp-servers-restricted/dummy-fixture",
+      clientSecret: "dummy",
+      fetchImpl: async () => {
+        networkMints += 1;
+        return new Response("down", { status: 500 });
+      },
+    });
+
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          [SESSION_TOKEN_HEADER]: session,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-cache-only-fail",
+      {
+        rows: [enabledRow()],
+        store,
+        forwarder: mockForwarder(() => new Response("should-not-forward")),
+        idpFor: () => emptyCacheIdp,
         paymentGate: createHeaderMockPaymentGate(),
         sessionSigningKey: SIGNING_KEY,
       },
     );
     expect(res?.status).toBe(502);
-    expect(forwarded).toBe(0);
+    // One forceRefresh attempt only — peekCachedAccessToken must not mint.
+    expect(networkMints).toBe(1);
     expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
-    const body = (await res?.json()) as {
-      error?: string;
-      session_issued?: boolean;
-    };
-    expect(body.error).toBe("upstream_error");
-    expect(body.session_issued).toBe(true);
   });
 
   it("counts IdP remint failures against session rate limit (AppSec L2)", async () => {

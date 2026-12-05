@@ -551,10 +551,10 @@ export async function handlePaidSessionRequest(
     // initialize is not the first subrequest after CDP/intake idle.
     const forceRefresh = shouldPrimeMcpSession(row.kind, parsed.method);
     let token = await idp.getAccessToken(mintScope, { forceRefresh });
-    // AppSec L1: forceRefresh failure must fall back to an unexpired isolate
-    // cache entry (prior successful mint) before fail-closed.
+    // AppSec L1: forceRefresh failure falls back cache-only (never a second
+    // network mint during an IdP outage).
     if (!token.ok && forceRefresh) {
-      token = await idp.getAccessToken(mintScope);
+      token = idp.peekCachedAccessToken(mintScope);
       if (token.ok) {
         console.warn(
           `[x402-session] event=force_refresh_fallback request_id=${requestId}`,
@@ -903,23 +903,13 @@ export async function handlePaidSessionRequest(
       forceRefresh: true,
     });
     if (!reminted.ok) {
-      // AppSec L1: fall back to unexpired probe/cache token before failing.
-      const fallback = await idpProbe.getAccessToken(mintScope);
-      if (fallback.ok) {
-        console.warn(
-          `[x402-session] event=force_refresh_fallback request_id=${requestId}`,
-        );
-        idpAccessToken = fallback.accessToken;
-      } else {
-        // AppSec L2: keep the reserved unit so IdP failures consume rate
-        // limit (do not release — a KC outage must not mint unboundedly).
-        await clearKeptReservation(deps.store, grant.jti, reservationId);
-        // Grant already persisted after settle — never drop sessionJwt.
-        console.warn(
-          `[x402-session] event=force_refresh_fail request_id=${requestId} session_issued=true`,
-        );
-        return paidUpstreamErrorResponse(requestId, sessionJwt);
-      }
+      // AppSec L1: reuse this request's already-validated probe token — do
+      // not call getAccessToken again (that can mint a second time or miss
+      // the probe cache after concurrent scope use).
+      console.warn(
+        `[x402-session] event=force_refresh_fallback request_id=${requestId}`,
+      );
+      idpAccessToken = probe.accessToken;
     } else {
       idpAccessToken = reminted.accessToken;
     }
