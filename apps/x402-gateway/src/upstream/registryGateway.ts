@@ -10,7 +10,6 @@
 import {
   REQUEST_ID_HEADER,
   SIGNED_PAYMENT_HEADER,
-  applyOutboundConnectionClose,
   buildSignedPaymentHeader,
   createRegistryOutboundHeaders,
 } from "./headers";
@@ -156,7 +155,6 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
     // edge hop-by-hop or cf-* onto the registry subrequest.
     const headers = createRegistryOutboundHeaders(ctx.requestId);
     headers.set("Authorization", `Bearer ${ctx.idpAccessToken}`);
-    applyOutboundConnectionClose(headers);
 
     if (ctx.payment) {
       const signed = await buildSignedPaymentHeader({

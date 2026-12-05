@@ -98,24 +98,20 @@ export function applyRegistryUpstreamAccept(headers: Headers): void {
 }
 
 /**
- * Disable HTTP keep-alive on Worker→registry / Worker→Keycloak hops that share
- * `mcp-gateway.rynocrypto.com`. Successive same-host fetches after a long CDP
- * settle were throwing before the registry edge saw a request (Gate 2 v9–v12).
- */
-export function applyOutboundConnectionClose(headers: Headers): void {
-  headers.set("Connection", "close");
-  headers.delete("keep-alive");
-}
-
-/**
  * Worker-authored registry request headers only — do not clone the public
  * client request. Callers attach Authorization, payment, session, and MCP
  * method/protocol as needed.
+ *
+ * Note: do NOT set `Connection: close`. Cloudflare Workers ignore outbound
+ * hop-by-hop Connection/Keep-Alive (`node:http` docs: "Connection headers are
+ * not used. Workers will manage connections automatically."). Same-host
+ * Keycloak→registry transport mitigation is force-refresh mint immediately
+ * before MCP prime (see KeycloakClientCredentials.getAccessToken forceRefresh)
+ * plus TypeError-bounded initialize retry.
  */
 export function createRegistryOutboundHeaders(requestId: string): Headers {
   const headers = new Headers();
   applyRegistryUpstreamAccept(headers);
-  applyOutboundConnectionClose(headers);
   headers.set("content-type", "application/json");
   headers.set(REQUEST_ID_HEADER, requestId);
   return headers;

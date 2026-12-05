@@ -158,12 +158,24 @@ export class KeycloakClientCredentials {
     );
   }
 
+  /**
+   * Mint (or return cached) client_credentials access token.
+   *
+   * `forceRefresh: true` bypasses the isolate cache and always hits the token
+   * URL. Gate 2 uses this immediately before same-host registry MCP prime:
+   * Workers ignore outbound `Connection`/`Keep-Alive`, so a network mint is
+   * the supported way to obtain a live subrequest path after CDP/intake idle
+   * (docs: Connection headers are not used; Workers manage connections).
+   */
   async getAccessToken(
     scope: string = this.config.scope,
+    options?: { forceRefresh?: boolean },
   ): Promise<KeycloakTokenResult> {
     const now = (this.config.nowMs ?? Date.now)();
     const clientId = this.clientId();
+    const forceRefresh = options?.forceRefresh === true;
     if (
+      !forceRefresh &&
       this.cache &&
       this.cache.scope === scope &&
       this.cache.clientId === clientId &&
@@ -223,9 +235,6 @@ export class KeycloakClientCredentials {
         headers: {
           "content-type": "application/x-www-form-urlencoded",
           accept: "application/json",
-          // Same-host as REGISTRY_GATEWAY_BASE_URL — close so MCP prime does
-          // not reuse a half-closed keep-alive (Gate 2 v9–v12).
-          connection: "close",
         },
         body: body.toString(),
         redirect: "manual",

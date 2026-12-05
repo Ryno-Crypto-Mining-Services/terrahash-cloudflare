@@ -314,9 +314,41 @@ describe("Keycloak client", () => {
     expect(body).toContain("client_assertion=");
     expect(body).toContain("client_assertion_type=");
     expect(body).not.toContain("client_secret=");
-    // Gate 2 v12: same-host keep-alive must not poison MCP prime.
+    // Workers ignore outbound Connection — do not set it as mitigation.
     expect(tokenHeaders).not.toBeNull();
-    expect(tokenHeaders!.get("connection")).toBe("close");
+    expect(tokenHeaders!.get("connection")).toBeNull();
+  });
+
+  it("forceRefresh bypasses isolate token cache", async () => {
+    let hits = 0;
+    const client = new KeycloakClientCredentials({
+      tokenUrl: "http://127.0.0.1:9/token",
+      kind: "mcp",
+      scope: "mcp-servers-restricted/x",
+      clientSecret: "local-test-secret",
+      fetchImpl: async () => {
+        hits += 1;
+        return new Response(
+          JSON.stringify({
+            access_token: `t-${hits}`,
+            expires_in: 300,
+          }),
+          { status: 200 },
+        );
+      },
+    });
+    const first = await client.getAccessToken();
+    const cached = await client.getAccessToken();
+    const refreshed = await client.getAccessToken(undefined, {
+      forceRefresh: true,
+    });
+    expect(first.ok && cached.ok && refreshed.ok).toBe(true);
+    if (!first.ok || !cached.ok || !refreshed.ok) {
+      return;
+    }
+    expect(hits).toBe(2);
+    expect(cached.accessToken).toBe(first.accessToken);
+    expect(refreshed.accessToken).toBe("t-2");
   });
 
   it("fails closed when credentials missing", async () => {
@@ -383,10 +415,10 @@ describe("upstream headers + allowlist", () => {
     expect(stripped.get(SIGNED_PAYMENT_HEADER.toLowerCase())).toBeNull();
   });
 
-  it("builds Worker-authored registry outbound headers with Connection close", () => {
+  it("builds Worker-authored registry outbound headers without Connection", () => {
     const headers = createRegistryOutboundHeaders("rid-outbound");
     expect(headers.get("accept")).toBe(REGISTRY_UPSTREAM_ACCEPT);
-    expect(headers.get("connection")).toBe("close");
+    expect(headers.get("connection")).toBeNull();
     expect(headers.get("content-type")).toBe("application/json");
     expect(headers.get(REQUEST_ID_HEADER)).toBe("rid-outbound");
     expect(headers.get("authorization")).toBeNull();
