@@ -14,6 +14,11 @@ import {
   buildSignedPaymentHeader,
   stripCallerIdentityHeaders,
 } from "./headers";
+import {
+  mcpSessionPrimeFailureResponse,
+  primeRegistryMcpSession,
+  shouldPrimeMcpSession,
+} from "./mcp-session";
 import type { UpstreamForwardContext, UpstreamForwarder } from "./types";
 
 export type RegistryGatewayConfig = {
@@ -120,6 +125,22 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       headers.set(SIGNED_PAYMENT_HEADER, signed);
     }
 
+    const fetchImpl = this.config.fetchImpl ?? fetch;
+    const mcpMethod = request.headers.get("Mcp-Method");
+    if (shouldPrimeMcpSession(ctx.kind, mcpMethod)) {
+      const primed = await primeRegistryMcpSession({
+        fetchImpl,
+        targetUrl: target.toString(),
+        baseHeaders: headers,
+        requestId: ctx.requestId,
+        timeoutMs: this.config.timeoutMs,
+      });
+      if (!primed.ok) {
+        return mcpSessionPrimeFailureResponse(primed, ctx.requestId);
+      }
+      headers.set("mcp-session-id", primed.sessionId);
+    }
+
     const init: RequestInit = {
       method: request.method,
       headers,
@@ -132,7 +153,6 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
       init.duplex = "half";
     }
 
-    const fetchImpl = this.config.fetchImpl ?? fetch;
     try {
       return await fetchImpl(target.toString(), init);
     } catch {

@@ -221,16 +221,31 @@ describe("OBO subject token only sent to allowlisted registry host", () => {
   });
 
   it("forwards minted Keycloak bearer only to configured allowlisted host", async () => {
-    const seen: { url: string; auth: string }[] = [];
+    const seen: { url: string; auth: string; method: string }[] = [];
     const forwarder = new RegistryGatewayForwarder({
       baseUrl: "http://127.0.0.1:9",
       paymentAud: "aud",
       signingKey: PAYMENT_KEY,
       fetchImpl: async (url, init) => {
+        const headers = new Headers(init?.headers);
+        const method = headers.get("Mcp-Method") ?? "";
         seen.push({
           url: String(url),
-          auth: new Headers(init?.headers).get("authorization") ?? "",
+          auth: headers.get("authorization") ?? "",
+          method,
         });
+        if (method === "initialize") {
+          return new Response(
+            JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }),
+            {
+              status: 200,
+              headers: { "mcp-session-id": "obo-sess-1" },
+            },
+          );
+        }
+        if (method === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
         return new Response(
           JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }),
           { status: 200 },
@@ -284,9 +299,18 @@ describe("OBO subject token only sent to allowlisted registry host", () => {
     );
 
     expect(res?.status).toBe(200);
-    expect(seen.length).toBe(1);
-    expect(seen[0]?.url).toBe("http://127.0.0.1:9/dummy-fixture");
-    expect(seen[0]?.auth).toBe("Bearer kc-obo-subject-token");
+    expect(seen.length).toBe(3);
+    expect(seen.every((s) => s.url === "http://127.0.0.1:9/dummy-fixture")).toBe(
+      true,
+    );
+    expect(seen.every((s) => s.auth === "Bearer kc-obo-subject-token")).toBe(
+      true,
+    );
+    expect(seen.map((s) => s.method)).toEqual([
+      "initialize",
+      "notifications/initialized",
+      "tools/call",
+    ]);
     expect(new URL(seen[0]!.url).hostname).toBe("127.0.0.1");
   });
 

@@ -27,7 +27,8 @@ const STRIP_EXACT = new Set([
   "x-user-id",
   "x-scope",
   // Caller must not pin or replay an upstream MCP session under the
-  // shared Keycloak machine credential.
+  // shared Keycloak machine credential. RegistryGatewayForwarder primes an
+  // ephemeral mcp-session-id for tools/call instead (see mcp-session.ts).
   "mcp-session-id",
   // Client-forged payment / session headers
   "x-terrahash-payment-context",

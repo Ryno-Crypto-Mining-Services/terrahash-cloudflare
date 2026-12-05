@@ -78,6 +78,20 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
         url.includes("/registry/btc-insights")
       ) {
         registryHits += 1;
+        const headers = new Headers(init?.headers);
+        const mcpMethod = headers.get("Mcp-Method") ?? "";
+        if (mcpMethod === "initialize") {
+          return Response.json(
+            { jsonrpc: "2.0", id: "x402-mcp-init", result: { ok: true } },
+            {
+              status: 200,
+              headers: { "mcp-session-id": "test-mcp-session" },
+            },
+          );
+        }
+        if (mcpMethod === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
         return Response.json(
           { jsonrpc: "2.0", id: 1, result: { ok: true } },
           { status: 200 },
@@ -199,9 +213,12 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
 
     expect(paid.status).toBe(200);
     expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    // Upstream mcp-session-id must stay Worker-internal.
+    expect(paid.headers.get("mcp-session-id")).toBeNull();
     expect(verifyCalls).toBeGreaterThanOrEqual(1);
     expect(settleCalls).toBeGreaterThanOrEqual(1);
-    expect(registryHits).toBe(1);
+    // initialize + notifications/initialized + tools/call
+    expect(registryHits).toBe(3);
     expect(intakePosts).toBe(1);
   });
 
