@@ -11,7 +11,12 @@ describe("x402 gateway Worker (cdp mode without secrets)", () => {
       service: "x402-gateway",
       monetization_gateway_mode: "stub",
       x402_settle_mode: "cdp",
+      worker_version: "vitest-cdp-unconfigured-worker-version",
     });
+    expect(response.headers.get("X-TerraHash-Worker-Version")).toBe(
+      "vitest-cdp-unconfigured-worker-version",
+    );
+    expect(response.headers.get("X-TerraHash-Worker-Version-Tag")).toBeNull();
     expect(body).not.toHaveProperty("path_b_armed");
     expect(body).not.toHaveProperty("cdp_credentials_present");
   });

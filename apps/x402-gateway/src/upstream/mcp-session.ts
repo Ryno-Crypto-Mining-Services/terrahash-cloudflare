@@ -22,6 +22,7 @@ import {
   SIGNED_PAYMENT_HEADER,
   cancelUpstreamBody,
 } from "./headers";
+import { markWorkerAuthoredUpstreamError } from "./types";
 
 /**
  * Offered MCP protocol pin (Autopilot / btc-insights artifacts advertise
@@ -369,19 +370,26 @@ export function mcpSessionPrimeFailureResponse(
   requestId: string,
 ): Response {
   void result.status;
-  return new Response(
-    JSON.stringify({
-      error: "upstream_error",
-      message: result.message,
-    }),
-    {
-      // Normalize like other registry/MCP failures — session-handler maps
-      // ≥400 to paid 502 + session_issued after grant.
-      status: 502,
-      headers: {
-        "content-type": "application/json",
-        [REQUEST_ID_HEADER]: requestId,
+  // Fixed-string reason only (never upstream body / status echo).
+  console.warn(
+    `[x402-mcp-prime] event=prime_failed request_id=${requestId} reason=${result.message}`,
+  );
+  return markWorkerAuthoredUpstreamError(
+    new Response(
+      JSON.stringify({
+        error: "upstream_error",
+        upstream_stage: "mcp_session_prime",
+        reason: result.message,
+      }),
+      {
+        // Normalize like other registry/MCP failures — session-handler maps
+        // ≥400 to paid 502 + session_issued after grant.
+        status: 502,
+        headers: {
+          "content-type": "application/json",
+          [REQUEST_ID_HEADER]: requestId,
+        },
       },
-    },
+    ),
   );
 }

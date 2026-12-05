@@ -8,12 +8,18 @@ describe("x402 gateway Worker (stub default)", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body).toEqual({
       status: "ok",
       service: "x402-gateway",
       monetization_gateway_mode: "stub",
       x402_settle_mode: "stub",
+      worker_version: "vitest-default-worker-version",
     });
+    expect(response.headers.get("X-TerraHash-Worker-Version")).toBe(
+      "vitest-default-worker-version",
+    );
+    expect(response.headers.get("X-TerraHash-Worker-Version-Tag")).toBeNull();
     expect(response.headers.get("X-Request-ID")).not.toBe("caller-controlled");
     expect(response.headers.get("X-Request-ID")).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,

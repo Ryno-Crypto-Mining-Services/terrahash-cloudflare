@@ -1469,33 +1469,42 @@ describe("AppSec PR #82 N2 — throw after dispatch keeps unit", () => {
       },
     };
 
-    await expect(
-      handlePaidSessionRequest(
-        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "Mcp-Method": "tools/call",
-            "X-Mock-Payment":
-              "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-n2",
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-          }),
-        }),
-        "rid-n2",
-        {
-          rows: [enabledRow({ sessionCallCap: 3 })],
-          store,
-          forwarder,
-          idpFor: () => mockIdp(),
-          paymentGate: createHeaderMockPaymentGate(),
-          sessionSigningKey: SIGNING_KEY,
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-n2",
         },
-      ),
-    ).rejects.toThrow("post-dispatch boom");
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+      "rid-n2",
+      {
+        rows: [enabledRow({ sessionCallCap: 3 })],
+        store,
+        forwarder,
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+
+    // Gate 2: after grant, forward throws become session-bearing 502 (not
+    // unhandled reject) so Hermes can still see X-TerraHash-Session-Token.
+    expect(res!.status).toBe(502);
+    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeTruthy();
+    const body = (await res!.json()) as {
+      error?: string;
+      session_issued?: boolean;
+    };
+    expect(body.error).toBe("upstream_error");
+    expect(body.session_issued).toBe(true);
 
     const grant = await store.getByIdempotency(
       "idem-n2",

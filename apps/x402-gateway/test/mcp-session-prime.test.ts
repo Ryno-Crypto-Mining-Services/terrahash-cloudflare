@@ -188,9 +188,14 @@ describe("MCP session prime (post-#81 tools/call 400)", () => {
     );
 
     expect(res.status).toBe(502);
-    const body = (await res.json()) as { error?: string; message?: string };
+    const body = (await res.json()) as {
+      error?: string;
+      reason?: string;
+      upstream_stage?: string;
+    };
     expect(body.error).toBe("upstream_error");
-    expect(body.message).toMatch(/mcp-session-id/i);
+    expect(body.upstream_stage).toBe("mcp_session_prime");
+    expect(body.reason).toMatch(/mcp-session-id/i);
     expect(methods).toEqual(["initialize"]);
   });
 
