@@ -476,7 +476,11 @@ export async function handlePaidSessionRequest(
     }
     // Reserve call unit before forward (closes concurrent over-serve + ledger
     // throw before paid work). Release only if the paid hop never dispatched.
-    const reserved = await deps.store.increment(verified.claims.jti, nowMs);
+    const reserved = await deps.store.increment(
+      verified.claims.jti,
+      nowMs,
+      requestId,
+    );
     if (!reserved.ok) {
       return challenge402(row, requestId);
     }
@@ -693,7 +697,7 @@ export async function handlePaidSessionRequest(
   // Reserve before forward so concurrent callers cannot over-serve callCap
   // and ledger failures cannot leave paid work uncounted (AppSec PR #82 A/B).
   // Release only when the paid hop never dispatched (Lead 2).
-  const reserved = await deps.store.increment(grant.jti, nowMs);
+  const reserved = await deps.store.increment(grant.jti, nowMs, requestId);
   if (!reserved.ok) {
     return challenge402(row, requestId);
   }

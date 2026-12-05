@@ -38,7 +38,7 @@ export type SessionLedgerOp =
       nowMs?: number;
     }
   | { op: "put"; input: SessionPutInput; nowMs?: number }
-  | { op: "increment"; jti: string; nowMs: number }
+  | { op: "increment"; jti: string; nowMs: number; reservationId?: string }
   | { op: "release"; jti: string; reservedAtMs?: number }
   | { op: "revoke"; jti: string };
 
@@ -191,7 +191,11 @@ export async function executeSessionLedgerOp(
         await markGrantSpent(kv, grant);
         return { ok: false as const, reason: "expired" as const };
       }
-      const result = applySessionIncrement(grant, body.nowMs);
+      const result = applySessionIncrement(
+        grant,
+        body.nowMs,
+        body.reservationId,
+      );
       if (result.ok) {
         await writeGrant(kv, result.grant);
         return {

@@ -41,6 +41,11 @@ export type SessionGrant = {
   callCount: number;
   rateLimit: number;
   recentCallAtMs: number[];
+  /**
+   * Open reserve ids → stamp (PR #83 Lead 2). Lets increment retry after an
+   * RPC timeout without double-burning a call unit.
+   */
+  openReservations?: Record<string, number>;
   revoked: boolean;
   grantId: string;
 };
@@ -78,6 +83,8 @@ export type SessionStore = {
   increment(
     jti: string,
     nowMs?: number,
+    /** Stable per-request id for timeout-safe retry (PR #83 Lead 2). */
+    reservationId?: string,
   ): Promise<
     | { ok: true; grant: SessionGrant; reservedAtMs: number }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
@@ -157,13 +164,14 @@ export class InMemorySessionStore implements SessionStore {
   async increment(
     jti: string,
     nowMs: number = Date.now(),
+    reservationId?: string,
   ): Promise<
     | { ok: true; grant: SessionGrant; reservedAtMs: number }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   > {
     const current = this.byJti.get(jti);
     // Do not drop idempotency on expiry — remint must stay blocked.
-    const result = applySessionIncrement(current, nowMs);
+    const result = applySessionIncrement(current, nowMs, reservationId);
     if (result.ok) {
       this.byJti.set(jti, result.grant);
     }

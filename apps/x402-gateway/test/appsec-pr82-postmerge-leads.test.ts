@@ -19,6 +19,11 @@ import {
   applySessionRelease,
 } from "../src/session-ledger-ops";
 import {
+  createMemorySessionLedgerKv,
+  executeSessionLedgerOp,
+  type SessionLedgerOp,
+} from "../src/session-ledger-rpc";
+import {
   createHeaderMockPaymentGate,
   handlePaidSessionRequest,
   resetFreeRateWindowForTests,
@@ -166,22 +171,29 @@ describe("AppSec PR #82 post-merge L1 — N2 mark without hand-mark", () => {
   });
 });
 
-describe("AppSec PR #82 post-merge L2 — async reject policy (charge on Promise)", () => {
+describe("AppSec PR #83 Lead 1 — charge-on-Promise after body recorded", () => {
   beforeEach(() => {
     resetFreeRateWindowForTests();
   });
 
-  it("async TypeError after Promise return stays charged (policy)", async () => {
-    // Fetch rejections are not a reliable pre-byte signal. Once fetchImpl
-    // returns a Promise, keep the unit even for refuse/DNS-shaped TypeErrors.
+  it("records body then TypeError Network connection lost → callCount 1", async () => {
+    // Confirms isPreByteConnectionFailure is gone: post-send-shaped TypeError
+    // after fetchImpl returned a Promise must stay charged.
     const store = new InMemorySessionStore();
+    let recordedBody: string | null = null;
     const forwarder = new RegistryGatewayForwarder({
       baseUrl: "http://127.0.0.1:9",
       paymentAud: AUD,
       signingKey: PAYMENT_KEY,
       timeoutMs: 5_000,
-      fetchImpl: primeThen(async () => {
-        throw new TypeError("fetch failed");
+      fetchImpl: primeThen(async (_url, init) => {
+        recordedBody =
+          typeof init?.body === "string"
+            ? init.body
+            : init?.body
+              ? await new Response(init.body).text()
+              : null;
+        throw new TypeError("Network connection lost.");
       }),
     });
 
@@ -198,6 +210,7 @@ describe("AppSec PR #82 post-merge L2 — async reject policy (charge on Promise
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "ping" },
         }),
       }),
       "rid-l2",
@@ -212,8 +225,7 @@ describe("AppSec PR #82 post-merge L2 — async reject policy (charge on Promise
     );
 
     expect(res?.status).toBe(502);
-    // Handler rewrites ≥400 to an unmarked upstream_error body; metering is
-    // driven by the forwarder's mark before that swap.
+    expect(recordedBody).toContain("tools/call");
     const grant = await store.getByIdempotency(
       "idem-l2",
       "eip155:84532:0xabc",
@@ -398,6 +410,99 @@ describe("AppSec PR #82 post-merge L5 — ledger RPC timeout", () => {
       SessionStoreUnavailableError,
     );
   }, 15_000);
+});
+
+describe("AppSec PR #83 Lead 2 — timeout after increment commit", () => {
+  it("idempotent reservationId retry keeps callCount at 1", async () => {
+    const kv = createMemorySessionLedgerKv();
+    await executeSessionLedgerOp(kv, {
+      op: "put",
+      input: {
+        jti: "jti-l2-timeout",
+        token: "tok",
+        settleRef: "tx:l2",
+        payer: "eip155:84532:0xabc",
+        slug: "dummy-fixture",
+        kind: "mcp",
+        price: "$0.01",
+        idempotencyKey: "idem-l2-timeout",
+        expiresAtMs: Date.now() + 60_000,
+        callCap: 5,
+        rateLimit: 10,
+        grantId: "g-l2",
+      },
+    });
+
+    let incrementAttempts = 0;
+    const ns: SessionLedgerNamespace = {
+      idFromName: (name) => ({ toString: () => name }),
+      get: () => ({
+        fetch: async (input: RequestInfo | URL) => {
+          const request =
+            input instanceof Request ? input : new Request(input);
+          const body = (await request.json()) as SessionLedgerOp;
+          const result = await executeSessionLedgerOp(kv, body);
+          if (body.op === "increment") {
+            incrementAttempts += 1;
+            if (incrementAttempts === 1) {
+              // Commit already applied — delay until RPC AbortSignal fires.
+              await new Promise<never>((_resolve, reject) => {
+                const signal = request.signal;
+                if (signal.aborted) {
+                  reject(
+                    new DOMException(
+                      "The operation was aborted.",
+                      "AbortError",
+                    ),
+                  );
+                  return;
+                }
+                signal.addEventListener(
+                  "abort",
+                  () => {
+                    reject(
+                      new DOMException(
+                        "The operation was aborted.",
+                        "AbortError",
+                      ),
+                    );
+                  },
+                  { once: true },
+                );
+              });
+            }
+          }
+          return Response.json({ ok: true, result });
+        },
+      }),
+    };
+
+    const store = new DurableSessionStore(ns, 50);
+    const first = await store.increment(
+      "jti-l2-timeout",
+      Date.now(),
+      "rid-reserve-1",
+    );
+    expect(first.ok).toBe(true);
+    if (!first.ok) {
+      throw new Error("expected ok");
+    }
+    expect(incrementAttempts).toBe(2);
+    expect(first.grant.callCount).toBe(1);
+
+    // Same reservation id must not burn a second unit.
+    const again = await store.increment(
+      "jti-l2-timeout",
+      Date.now(),
+      "rid-reserve-1",
+    );
+    expect(again.ok).toBe(true);
+    if (!again.ok) {
+      throw new Error("expected ok");
+    }
+    expect(again.grant.callCount).toBe(1);
+    expect(again.reservedAtMs).toBe(first.reservedAtMs);
+  });
 });
 
 describe("AppSec PR #82 post-merge N4 — unique reservation stamps", () => {

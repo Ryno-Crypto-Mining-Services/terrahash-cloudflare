@@ -625,7 +625,7 @@ describe("AppSec PR #82 Lead A — reserve before forward (no over-serve)", () =
     grant!.callCount = 0;
     grant!.recentCallAtMs = [];
 
-    const reuse = () =>
+    const reuse = (requestId: string) =>
       handlePaidSessionRequest(
         new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
           method: "POST",
@@ -640,7 +640,7 @@ describe("AppSec PR #82 Lead A — reserve before forward (no over-serve)", () =
             method: "tools/call",
           }),
         }),
-        "rid-a-race",
+        requestId,
         {
           rows: [enabledRow({ sessionCallCap: 1 })],
           store,
@@ -651,7 +651,11 @@ describe("AppSec PR #82 Lead A — reserve before forward (no over-serve)", () =
         },
       );
 
-    const [r1, r2] = await Promise.all([reuse(), reuse()]);
+    // Distinct requestIds — reservation idempotency is per-request, not shared.
+    const [r1, r2] = await Promise.all([
+      reuse("rid-a-race-1"),
+      reuse("rid-a-race-2"),
+    ]);
     const statuses = [r1?.status, r2?.status].sort();
     expect(statuses).toEqual([200, 402]);
     expect(entered).toBe(1);
@@ -681,12 +685,12 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
       put: (input) => inner.put(input),
       revoke: (jti) => inner.revoke(jti),
       release: (jti) => inner.release(jti),
-      increment: async (jti, nowMs) => {
+      increment: async (jti, nowMs, reservationId) => {
         if (failIncrement) {
           failIncrement = false;
           throw new SessionStoreUnavailableError("ledger down");
         }
-        return inner.increment(jti, nowMs);
+        return inner.increment(jti, nowMs, reservationId);
       },
     };
 

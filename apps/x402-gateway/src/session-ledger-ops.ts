@@ -35,6 +35,7 @@ export function createGrantFromPut(input: SessionPutInput): SessionGrant {
     callCount: 0,
     rateLimit: input.rateLimit,
     recentCallAtMs: [],
+    openReservations: {},
     revoked: false,
     grantId: input.grantId,
   };
@@ -43,6 +44,7 @@ export function createGrantFromPut(input: SessionPutInput): SessionGrant {
 export function applySessionIncrement(
   grant: SessionGrant | null | undefined,
   nowMs: number,
+  reservationId?: string,
 ): IncrementResult {
   if (!grant) {
     return { ok: false, reason: "missing" };
@@ -53,6 +55,14 @@ export function applySessionIncrement(
   if (nowMs >= grant.expiresAtMs) {
     return { ok: false, reason: "expired" };
   }
+  const open = { ...(grant.openReservations ?? {}) };
+  if (reservationId) {
+    const existing = open[reservationId];
+    if (existing !== undefined) {
+      // Idempotent retry after RPC timeout-after-commit (PR #83 Lead 2).
+      return { ok: true, grant, reservedAtMs: existing };
+    }
+  }
   if (grant.callCount >= grant.callCap) {
     return { ok: false, reason: "cap" };
   }
@@ -61,6 +71,11 @@ export function applySessionIncrement(
   if (recent.length >= grant.rateLimit) {
     return { ok: false, reason: "rate" };
   }
+  for (const [id, atMs] of Object.entries(open)) {
+    if (atMs < windowStart) {
+      delete open[id];
+    }
+  }
   // N4 residual: same-ms concurrent reserves must not share a stamp, or a
   // later release can pop the wrong reservation via lastIndexOf.
   let reservedAtMs = nowMs;
@@ -68,9 +83,13 @@ export function applySessionIncrement(
     reservedAtMs += 1;
   }
   recent.push(reservedAtMs);
+  if (reservationId) {
+    open[reservationId] = reservedAtMs;
+  }
   const next: SessionGrant = {
     ...grant,
     recentCallAtMs: recent,
+    openReservations: open,
     callCount: grant.callCount + 1,
   };
   return { ok: true, grant: next, reservedAtMs };
@@ -93,8 +112,10 @@ export function applySessionRelease(
     return { ok: false, reason: "empty" };
   }
   let recent: number[];
-  if (reservedAtMs !== undefined) {
-    const idx = grant.recentCallAtMs.lastIndexOf(reservedAtMs);
+  let stamp = reservedAtMs;
+  const open = { ...(grant.openReservations ?? {}) };
+  if (stamp !== undefined) {
+    const idx = grant.recentCallAtMs.lastIndexOf(stamp);
     if (idx < 0) {
       // Idempotent: reservation already released or never recorded.
       return { ok: false, reason: "empty" };
@@ -105,6 +126,14 @@ export function applySessionRelease(
     ];
   } else {
     recent = grant.recentCallAtMs.slice(0, -1);
+    stamp = grant.recentCallAtMs[grant.recentCallAtMs.length - 1];
+  }
+  if (stamp !== undefined) {
+    for (const [id, atMs] of Object.entries(open)) {
+      if (atMs === stamp) {
+        delete open[id];
+      }
+    }
   }
   return {
     ok: true,
@@ -112,6 +141,7 @@ export function applySessionRelease(
       ...grant,
       callCount: grant.callCount - 1,
       recentCallAtMs: recent,
+      openReservations: open,
     },
   };
 }
@@ -129,5 +159,6 @@ export function cloneGrant(grant: SessionGrant): SessionGrant {
   return {
     ...grant,
     recentCallAtMs: [...grant.recentCallAtMs],
+    openReservations: { ...(grant.openReservations ?? {}) },
   };
 }

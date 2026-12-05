@@ -118,6 +118,7 @@ export class FailClosedSessionStore implements SessionStore {
   async increment(
     _jti: string,
     _nowMs?: number,
+    _reservationId?: string,
   ): Promise<
     | { ok: true; grant: SessionGrant; reservedAtMs: number }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
@@ -143,7 +144,11 @@ export class FailClosedSessionStore implements SessionStore {
 type RpcEnvelope = { ok: true; result: unknown } | { error: string };
 
 export class DurableSessionStore implements SessionStore {
-  constructor(private readonly ns: SessionLedgerNamespace) {}
+  constructor(
+    private readonly ns: SessionLedgerNamespace,
+    /** Override for unit tests (default SESSION_LEDGER_RPC_TIMEOUT_MS). */
+    private readonly rpcTimeoutMs: number = SESSION_LEDGER_RPC_TIMEOUT_MS,
+  ) {}
 
   private stub() {
     const id = this.ns.idFromName(SESSION_LEDGER_OBJECT_NAME);
@@ -160,7 +165,7 @@ export class DurableSessionStore implements SessionStore {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(op),
-          signal: AbortSignal.timeout(SESSION_LEDGER_RPC_TIMEOUT_MS),
+          signal: AbortSignal.timeout(this.rpcTimeoutMs),
         }),
       );
     } catch (err) {
@@ -218,11 +223,26 @@ export class DurableSessionStore implements SessionStore {
   async increment(
     jti: string,
     nowMs: number = Date.now(),
+    reservationId?: string,
   ): Promise<
     | { ok: true; grant: SessionGrant; reservedAtMs: number }
     | { ok: false; reason: "missing" | "expired" | "revoked" | "cap" | "rate" }
   > {
-    return this.rpc({ op: "increment", jti, nowMs });
+    const op = {
+      op: "increment" as const,
+      jti,
+      nowMs,
+      reservationId,
+    };
+    try {
+      return await this.rpc(op);
+    } catch (err) {
+      // PR #83 Lead 2: timeout after DO commit — one idempotent reconcile.
+      if (!(err instanceof SessionStoreUnavailableError) || !reservationId) {
+        throw err;
+      }
+      return await this.rpc(op);
+    }
   }
 
   async release(
