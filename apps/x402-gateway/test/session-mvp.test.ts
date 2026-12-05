@@ -292,6 +292,7 @@ describe("Keycloak client", () => {
     const privateKeyPem = `-----BEGIN PRIVATE KEY-----\n${lines.join("\n")}\n-----END PRIVATE KEY-----`;
 
     let body = "";
+    let tokenHeaders: Headers | null = null;
     const client = new KeycloakClientCredentials({
       tokenUrl: "http://127.0.0.1:9/token",
       issuer: "https://example.test/realms/mcp-gateway",
@@ -301,6 +302,7 @@ describe("Keycloak client", () => {
       clientSecret: "should-not-send",
       fetchImpl: async (_url, init) => {
         body = String(init?.body ?? "");
+        tokenHeaders = new Headers(init?.headers);
         return new Response(
           JSON.stringify({ access_token: "t", expires_in: 60 }),
           { status: 200 },
@@ -312,6 +314,9 @@ describe("Keycloak client", () => {
     expect(body).toContain("client_assertion=");
     expect(body).toContain("client_assertion_type=");
     expect(body).not.toContain("client_secret=");
+    // Gate 2 v12: same-host keep-alive must not poison MCP prime.
+    expect(tokenHeaders).not.toBeNull();
+    expect(tokenHeaders!.get("connection")).toBe("close");
   });
 
   it("fails closed when credentials missing", async () => {

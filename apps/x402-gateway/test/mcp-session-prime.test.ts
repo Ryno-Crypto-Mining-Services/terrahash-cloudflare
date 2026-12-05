@@ -182,6 +182,59 @@ describe("MCP session prime (post-#81 tools/call 400)", () => {
     expect(body.reason).toBe("MCP initialize upstream unavailable.");
   });
 
+  it("does not retry initialize on non-TypeError exceptions", async () => {
+    let initAttempts = 0;
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: "aud",
+      signingKey: PAYMENT_KEY,
+      fetchImpl: async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        if ((init?.method ?? "POST").toUpperCase() === "DELETE") {
+          return new Response(null, { status: 200 });
+        }
+        if (headers.get("Mcp-Method") === "initialize") {
+          initAttempts += 1;
+          throw new Error("application boom");
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+    });
+
+    const res = await forwarder.forward(
+      {
+        requestId: "r-no-retry-error",
+        kind: "mcp",
+        slug: "btc-insights",
+        gatewayPath: "/registry/btc-insights/",
+        idpAccessToken: "kc",
+      },
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(502);
+    expect(initAttempts).toBe(1);
+    const body = (await res.json()) as {
+      reason?: string;
+      upstream_stage?: string;
+    };
+    expect(body.upstream_stage).toBe("mcp_session_prime");
+    expect(body.reason).toBe("MCP initialize upstream unavailable.");
+  });
+
   it("opens initialize→initialized then attaches mcp-session-id on tools/call", async () => {
     const methods: string[] = [];
     const sessionHeaders: Array<string | null> = [];

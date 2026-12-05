@@ -299,7 +299,24 @@ export async function primeRegistryMcpSession(
         message: "MCP session prime aborted by overall deadline.",
       };
     }
-    // One retry on transport TypeError (stale keep-alive after Keycloak).
+    // Retry ONLY transport TypeError (stale keep-alive). Other classes must
+    // not issue a second initialize. Residual orphan risk: a TypeError after
+    // the upstream accepted initialize can leave an untracked session (no
+    // mcp-session-id to DELETE). Bound: at most one retry; Connection: close
+    // on Keycloak + registry is the primary mitigation; log for ops monitor.
+    if (firstClass !== "TypeError") {
+      console.warn(
+        `[x402-mcp-prime] event=prime_fetch_throw request_id=${deps.requestId} stage=initialize error_class=${firstClass} retried=0`,
+      );
+      return {
+        ok: false,
+        status: 502,
+        message: "MCP initialize upstream unavailable.",
+      };
+    }
+    console.warn(
+      `[x402-mcp-prime] event=prime_initialize_retry request_id=${deps.requestId} error_class=TypeError orphan_session_risk=1`,
+    );
     try {
       initResponse = await postJson(
         deps,
@@ -311,7 +328,7 @@ export async function primeRegistryMcpSession(
     } catch (retryErr) {
       const errorClass = classifyPrimeFetchError(retryErr);
       console.warn(
-        `[x402-mcp-prime] event=prime_fetch_throw request_id=${deps.requestId} stage=initialize error_class=${errorClass} retried=1`,
+        `[x402-mcp-prime] event=prime_fetch_throw request_id=${deps.requestId} stage=initialize error_class=${errorClass} retried=1 orphan_session_risk=1`,
       );
       return {
         ok: false,
