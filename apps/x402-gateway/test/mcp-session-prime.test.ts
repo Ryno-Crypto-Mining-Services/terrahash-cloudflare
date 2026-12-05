@@ -66,10 +66,17 @@ describe("MCP session prime (post-#81 tools/call 400)", () => {
         }
         if (method === "notifications/initialized") {
           expect(headers.get("mcp-session-id")).toBe("sess-prime-1");
+          expect(headers.get("MCP-Protocol-Version")).toBe(
+            MCP_PROTOCOL_VERSION,
+          );
+          expect(headers.get("content-length")).toBeNull();
           return new Response(null, { status: 202 });
         }
         if (method === "tools/call") {
           expect(headers.get("mcp-session-id")).toBe("sess-prime-1");
+          expect(headers.get("MCP-Protocol-Version")).toBe(
+            MCP_PROTOCOL_VERSION,
+          );
           toolsCallSeen = true;
           return new Response(
             JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }),

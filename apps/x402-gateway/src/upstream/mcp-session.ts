@@ -23,10 +23,23 @@ import {
   cancelUpstreamBody,
 } from "./headers";
 
-/** MCP protocol pin used by Autopilot / btc-insights integration tests. */
+/**
+ * Offered MCP protocol pin (Autopilot / btc-insights artifacts advertise
+ * `2025-06-18`). ADR-x402-registry-gateway-mvp §(g) leaves a possible move to
+ * `2026-07-28` open; until that pin changes upstream we offer 2025-06-18 and
+ * then attach whatever `result.protocolVersion` initialize returns.
+ */
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 
 const SESSION_HEADER = "mcp-session-id";
+const PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version";
+
+/** Body-framing headers must not be cloned onto differently sized hop bodies. */
+const BODY_FRAMING_HEADERS = [
+  "content-length",
+  "transfer-encoding",
+  "content-encoding",
+] as const;
 
 /**
  * Paid Gate 2 settle and Layer B reuse both forward `tools/call` without a
@@ -59,7 +72,12 @@ export async function resolveMcpMethodForPrime(
   }
 }
 
-export type McpSessionPrimeOk = { ok: true; sessionId: string };
+export type McpSessionPrimeOk = {
+  ok: true;
+  sessionId: string;
+  /** Negotiated (or offered) Streamable HTTP protocol version. */
+  protocolVersion: string;
+};
 export type McpSessionPrimeErr = {
   ok: false;
   status: number;
@@ -83,6 +101,7 @@ export type McpSessionTeardownDeps = {
   baseHeaders: Headers;
   sessionId: string;
   signal: AbortSignal;
+  protocolVersion?: string;
 };
 
 function jsonRpcInitializeBody(): string {
@@ -107,14 +126,22 @@ function jsonRpcInitializedBody(): string {
 
 /**
  * Build registry hop headers. Handshake hops strip payment context so a
- * durable jti replay guard does not reject the paid tools/call.
+ * durable jti replay guard does not reject the paid tools/call. Always strip
+ * body-framing metadata so each hop's Content-Length matches its new body.
  */
 export function registryHopHeaders(
   base: Headers,
   mcpMethod: string,
-  options?: { sessionId?: string; includePayment?: boolean },
+  options?: {
+    sessionId?: string;
+    includePayment?: boolean;
+    protocolVersion?: string;
+  },
 ): Headers {
   const headers = new Headers(base);
+  for (const name of BODY_FRAMING_HEADERS) {
+    headers.delete(name);
+  }
   headers.set("Accept", REGISTRY_UPSTREAM_ACCEPT);
   headers.set("content-type", "application/json");
   headers.set("Mcp-Method", mcpMethod);
@@ -127,7 +154,25 @@ export function registryHopHeaders(
   } else {
     headers.delete(SESSION_HEADER);
   }
+  if (options?.protocolVersion) {
+    headers.set(PROTOCOL_VERSION_HEADER, options.protocolVersion);
+  } else {
+    headers.delete(PROTOCOL_VERSION_HEADER);
+  }
   return headers;
+}
+
+function parseNegotiatedProtocolVersion(body: unknown): string | undefined {
+  if (!body || typeof body !== "object") {
+    return undefined;
+  }
+  const result = (body as { result?: { protocolVersion?: unknown } }).result;
+  const version = result?.protocolVersion;
+  if (typeof version !== "string") {
+    return undefined;
+  }
+  const trimmed = version.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 async function postJson(
@@ -177,6 +222,14 @@ export async function primeRegistryMcpSession(
   }
 
   const sessionId = initResponse.headers.get(SESSION_HEADER)?.trim() ?? "";
+  let protocolVersion = MCP_PROTOCOL_VERSION;
+  try {
+    const initJson: unknown = await initResponse.clone().json();
+    protocolVersion =
+      parseNegotiatedProtocolVersion(initJson) ?? MCP_PROTOCOL_VERSION;
+  } catch {
+    // Keep offered pin when initialize body is non-JSON.
+  }
   cancelUpstreamBody(initResponse);
 
   if (initResponse.status >= 400 || sessionId.length === 0) {
@@ -197,6 +250,7 @@ export async function primeRegistryMcpSession(
       registryHopHeaders(deps.baseHeaders, "notifications/initialized", {
         sessionId,
         includePayment: false,
+        protocolVersion,
       }),
       jsonRpcInitializedBody(),
     );
@@ -209,6 +263,7 @@ export async function primeRegistryMcpSession(
       baseHeaders: deps.baseHeaders,
       sessionId,
       signal: AbortSignal.timeout(2_000),
+      protocolVersion,
     });
     return {
       ok: false,
@@ -226,6 +281,7 @@ export async function primeRegistryMcpSession(
       baseHeaders: deps.baseHeaders,
       sessionId,
       signal: AbortSignal.timeout(2_000),
+      protocolVersion,
     });
     return {
       ok: false,
@@ -234,7 +290,7 @@ export async function primeRegistryMcpSession(
     };
   }
 
-  return { ok: true, sessionId };
+  return { ok: true, sessionId, protocolVersion };
 }
 
 /**
@@ -249,6 +305,7 @@ export async function teardownRegistryMcpSession(
   const headers = registryHopHeaders(deps.baseHeaders, "tools/call", {
     sessionId: deps.sessionId,
     includePayment: false,
+    protocolVersion: deps.protocolVersion ?? MCP_PROTOCOL_VERSION,
   });
   headers.delete("Mcp-Method");
   headers.delete("content-type");

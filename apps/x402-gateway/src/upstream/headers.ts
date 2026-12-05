@@ -30,6 +30,9 @@ const STRIP_EXACT = new Set([
   // shared Keycloak machine credential. RegistryGatewayForwarder primes an
   // ephemeral mcp-session-id for tools/call instead (see mcp-session.ts).
   "mcp-session-id",
+  // Protocol version is Worker-authored from initialize negotiation; never
+  // trust a client-supplied MCP-Protocol-Version on the public edge.
+  "mcp-protocol-version",
   // Client-forged payment / session headers
   "x-terrahash-payment-context",
   "x-terrahash-session-token",

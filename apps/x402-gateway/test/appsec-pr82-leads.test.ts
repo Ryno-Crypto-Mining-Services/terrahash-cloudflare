@@ -779,6 +779,82 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
 });
 
 describe("AppSec PR #82 Lead C — DELETE via scheduleBackground", () => {
+  it("WorkerExecutionContext waitUntil wiring matches index.ts contract", async () => {
+    // Mirrors apps/x402-gateway/src/index.ts scheduleBackground → ctx.waitUntil.
+    const waitUntilCalls: Promise<unknown>[] = [];
+    const ctx = {
+      waitUntil(promise: Promise<unknown>): void {
+        waitUntilCalls.push(promise);
+      },
+    };
+    let deleteDelayMs = 80;
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: AUD,
+      signingKey: PAYMENT_KEY,
+      timeoutMs: 5_000,
+      scheduleBackground: (work) => {
+        ctx.waitUntil(work);
+      },
+      fetchImpl: (async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        const http = (init?.method ?? "GET").toUpperCase();
+        const method = headers.get("Mcp-Method") ?? "";
+        if (http === "DELETE") {
+          await new Promise((r) => setTimeout(r, deleteDelayMs));
+          return new Response(null, { status: 200 });
+        }
+        if (method === "initialize") {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: "x402-mcp-init",
+              result: { protocolVersion: "2025-06-18" },
+            }),
+            {
+              status: 200,
+              headers: { "mcp-session-id": "sess-waituntil" },
+            },
+          );
+        }
+        if (method === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch,
+    });
+
+    const t0 = Date.now();
+    const res = await forwarder.forward(
+      {
+        requestId: "r-waituntil",
+        kind: "mcp",
+        slug: "btc-insights",
+        gatewayPath: "/registry/btc-insights/",
+        idpAccessToken: "kc",
+      },
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(Date.now() - t0).toBeLessThan(deleteDelayMs);
+    expect(waitUntilCalls).toHaveLength(1);
+    await Promise.all(waitUntilCalls);
+  });
+
   it("returns paid response before slow DELETE when waitUntil is wired", async () => {
     const deleteDelayMs = 80;
     const background: Promise<unknown>[] = [];
@@ -1087,6 +1163,90 @@ describe("AppSec PR #82 re-review Lead 4 — reservation-scoped release", () => 
       expect(released.grant.recentCallAtMs).toEqual([2000]);
       expect(released.grant.callCount).toBe(1);
     }
+  });
+});
+
+describe("AppSec PR #82 review — protocol version + framing", () => {
+  it("attaches negotiated MCP-Protocol-Version and strips Content-Length", async () => {
+    const versions: Array<string | null> = [];
+    const lengths: Array<string | null> = [];
+    const forwarder = new RegistryGatewayForwarder({
+      baseUrl: "http://127.0.0.1:9",
+      paymentAud: AUD,
+      signingKey: PAYMENT_KEY,
+      timeoutMs: 5_000,
+      fetchImpl: (async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        const http = (init?.method ?? "GET").toUpperCase();
+        const method = headers.get("Mcp-Method") ?? "";
+        if (http === "DELETE") {
+          versions.push(headers.get("MCP-Protocol-Version"));
+          return new Response(null, { status: 200 });
+        }
+        versions.push(headers.get("MCP-Protocol-Version"));
+        lengths.push(headers.get("content-length"));
+        if (method === "initialize") {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: "x402-mcp-init",
+              result: { protocolVersion: "2025-06-18" },
+            }),
+            {
+              status: 200,
+              headers: {
+                "content-type": "application/json",
+                "mcp-session-id": "sess-proto",
+              },
+            },
+          );
+        }
+        if (method === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch,
+    });
+
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+    });
+    const res = await forwarder.forward(
+      {
+        requestId: "r-proto",
+        kind: "mcp",
+        slug: "btc-insights",
+        gatewayPath: "/registry/btc-insights/",
+        idpAccessToken: "kc",
+      },
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          // Stale client value must be discarded (stripCallerIdentityHeaders).
+          "MCP-Protocol-Version": "1999-01-01",
+          "Content-Length": String(body.length),
+        },
+        body,
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    // initialize has no negotiated version yet; subsequent hops carry it.
+    expect(versions[0]).toBeNull();
+    expect(versions.slice(1)).toEqual([
+      "2025-06-18",
+      "2025-06-18",
+      "2025-06-18",
+    ]);
+    // initialize/initialized/tools/call must not inherit client Content-Length.
+    expect(lengths.every((v) => v === null)).toBe(true);
   });
 });
 

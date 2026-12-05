@@ -176,6 +176,7 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
     }
 
     let primedSessionId: string | undefined;
+    let primedProtocolVersion: string | undefined;
     if (shouldPrimeMcpSession(ctx.kind, mcpMethod)) {
       const primed = await primeRegistryMcpSession({
         fetchImpl,
@@ -188,7 +189,13 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
         return mcpSessionPrimeFailureResponse(primed, ctx.requestId);
       }
       primedSessionId = primed.sessionId;
+      primedProtocolVersion = primed.protocolVersion;
       headers.set("mcp-session-id", primed.sessionId);
+      headers.set("MCP-Protocol-Version", primed.protocolVersion);
+      // tools/call body may differ from the original Content-Length.
+      headers.delete("content-length");
+      headers.delete("transfer-encoding");
+      headers.delete("content-encoding");
     }
 
     const init: RequestInit = {
@@ -218,6 +225,7 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
             baseHeaders: headers,
             sessionId: primedSessionId,
             signal: this.teardownSignal(),
+            protocolVersion: primedProtocolVersion,
           }),
         );
       }
@@ -249,6 +257,7 @@ export class RegistryGatewayForwarder implements UpstreamForwarder {
           baseHeaders: headers,
           sessionId: primedSessionId,
           signal: this.teardownSignal(),
+          protocolVersion: primedProtocolVersion,
         }),
       );
     }
