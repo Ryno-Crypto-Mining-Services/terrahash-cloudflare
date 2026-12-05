@@ -13,7 +13,10 @@ import {
   type SessionLedgerNamespace,
 } from "../src/durable-session-store";
 import { KeycloakClientCredentials } from "../src/idp/keycloak";
-import { applySessionIncrement, applySessionRelease } from "../src/session-ledger-ops";
+import {
+  applySessionIncrement,
+  applySessionRelease,
+} from "../src/session-ledger-ops";
 import {
   createHeaderMockPaymentGate,
   handlePaidSessionRequest,
@@ -63,10 +66,7 @@ function mockIdp(): KeycloakClientCredentials {
 }
 
 function primeThen(
-  toolsCall: (
-    url: string,
-    init?: RequestInit,
-  ) => Response | Promise<Response>,
+  toolsCall: (url: string, init?: RequestInit) => Response | Promise<Response>,
 ): typeof fetch {
   return (async (url, init) => {
     const headers = new Headers(init?.headers);

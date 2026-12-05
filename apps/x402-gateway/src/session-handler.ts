@@ -491,7 +491,11 @@ export async function handlePaidSessionRequest(
     } catch (err) {
       // N2: release only when the paid hop was never marked dispatched.
       if (shouldReleaseAfterForwardThrow(err)) {
-        await releaseReservedCall(deps.store, verified.claims.jti, reservedAtMs);
+        await releaseReservedCall(
+          deps.store,
+          verified.claims.jti,
+          reservedAtMs,
+        );
       }
       throw err;
     }

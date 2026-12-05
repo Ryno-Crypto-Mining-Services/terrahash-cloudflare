@@ -42,9 +42,7 @@ const PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version";
  * strings (CRLF / NUL / free text) must not reach Headers.set after prime —
  * that throw orphans the upstream session without DELETE (AppSec L3).
  */
-export function normalizeMcpProtocolVersion(
-  value: string | undefined,
-): string {
+export function normalizeMcpProtocolVersion(value: string | undefined): string {
   if (!value) {
     return MCP_PROTOCOL_VERSION;
   }
