@@ -52,8 +52,7 @@ export const REQUEST_ID_HEADER = "X-Request-ID";
  * rejects client-requested SSE). Rewrite on the registry hop so a paid
  * tools/call is not fail-closed with upstream 406 after settle.
  */
-export const REGISTRY_UPSTREAM_ACCEPT =
-  "application/json, text/event-stream";
+export const REGISTRY_UPSTREAM_ACCEPT = "application/json, text/event-stream";
 
 export function stripCallerIdentityHeaders(source: Headers): Headers {
   const headers = new Headers();
