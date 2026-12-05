@@ -75,6 +75,33 @@ export function applyRegistryUpstreamAccept(headers: Headers): void {
 }
 
 /**
+ * True when registry Content-Type is SSE / NDJSON. Dual Accept is required for
+ * FastMCP negotiation, but the public Worker must not pass streaming bodies to
+ * clients that were refused `streaming_not_supported` (or sent JSON-only).
+ */
+export function isStreamingUpstreamContentType(
+  contentType: string | null,
+): boolean {
+  if (!contentType) {
+    return false;
+  }
+  const lower = contentType.toLowerCase();
+  return (
+    lower.includes("text/event-stream") ||
+    lower.includes("application/x-ndjson")
+  );
+}
+
+/** Best-effort cancel so a rejected SSE body does not keep the subrequest open. */
+export function cancelUpstreamBody(response: Response): void {
+  try {
+    void response.body?.cancel();
+  } catch {
+    // Ignore cancel failures; response is already discarded.
+  }
+}
+
+/**
  * Drop Set-Cookie, cf-access-*, and Access-Control-* from registry/Access
  * responses so the public Worker host does not inherit CORS or cookies.
  */

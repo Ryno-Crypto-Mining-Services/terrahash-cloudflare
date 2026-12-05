@@ -1229,7 +1229,7 @@ describe("session handler acceptance", () => {
     };
     expect(body.error).toBe("upstream_error");
     expect(body.session_issued).toBe(true);
-    expect(body.upstream_status).toBe(503);
+    expect(body.upstream_status).toBeUndefined();
   });
 
   it("registry forwarder rejects open redirects and attaches Keycloak bearer", async () => {

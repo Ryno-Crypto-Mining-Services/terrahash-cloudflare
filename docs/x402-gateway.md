@@ -184,9 +184,12 @@ the store and stay unaffected.
 often send `Accept: application/json` only. Before registry forward, the Worker
 sets `Accept: application/json, text/event-stream` so FastMCP Streamable HTTP
 (btc-insights) does not answer `406 Not Acceptable` after a successful CDP
-settle. Upstream non-2xx after grant still returns HTTP `502` with
-`X-TerraHash-Session-Token` and JSON `session_issued: true` (not
-`entitlement_ledger_unavailable`, which is `503` when intake fails).
+settle. If the registry still replies with `text/event-stream` /
+`application/x-ndjson`, the Worker **fail-closes** to JSON `502 upstream_error`
+(and cancels the upstream body) instead of proxying SSE to the public client.
+Upstream non-2xx after grant still returns HTTP `502` with
+`X-TerraHash-Session-Token` and JSON `session_issued: true` (no
+`upstream_status` echo). Intake failure remains `503 entitlement_ledger_unavailable`.
 
 **How to enable (Elvis yes only — this doc does not authorize deploy):**
 
