@@ -704,10 +704,11 @@ export async function handlePaidSessionRequest(
     if (!grant || grant.revoked || grant.price !== row.price) {
       return challenge402(row, requestId);
     }
-    // AppSec #87 Lead 1: remint failures are capped separately so a Keycloak
-    // outage cannot burn buyer call/rate units. Gate before reserve.
+    // AppSec #87 Lead 1 / Security Review: remint failures are capped for
+    // every paid session-reuse hop (not only MCP tools/call prime) so a
+    // Keycloak outage cannot burn buyer units or bypass the limiter via
+    // tasks/get|agent sends. Gate before reserve.
     if (
-      shouldPrimeMcpSession(row.kind, parsed.method) &&
       !canAttemptIdpRemint(verified.claims.jti, row.sessionRateLimit, nowMs)
     ) {
       console.warn(

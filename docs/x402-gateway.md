@@ -198,8 +198,9 @@ token (no extra Keycloak POST). Session reuse peeks the isolate cache only —
 never a second network mint on the fallback path — and fail-closes paid
 `502` + session JWT when the cache is empty. IdP mint failure is pre-send:
 the reserved buyer call/rate unit is **released** (AppSec #87 Lead 1). A
-separate per-`jti` remint failure limiter caps Keycloak hammering without
-charging buyer units; when exhausted the Worker returns `429
+separate per-`jti` remint failure limiter caps Keycloak hammering on **every**
+paid session-reuse hop (MCP `tools/call`, `tasks/get`, agent sends, …)
+without charging buyer units; when exhausted the Worker returns `429
 idp_remint_rate_limited` with the session token. Registry/upstream `401`
 clears the isolate Keycloak cache so the next hop remints (Lead 2). These
 IdP release/remint rules apply on any paid `forwardWithKeycloak` hop (not
