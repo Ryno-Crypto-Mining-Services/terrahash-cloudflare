@@ -131,7 +131,7 @@ describe("registry-gateway-proxy", () => {
     let seenSignal: AbortSignal | undefined;
     const upstream = vi.fn(
       async (_input: RequestInfo | URL, init?: RequestInit) => {
-        seenSignal = init?.signal;
+        seenSignal = init?.signal ?? undefined;
         return new Response("ok", { status: 200 });
       },
     );
@@ -218,7 +218,10 @@ describe("registry-gateway-proxy", () => {
   });
 
   it("allows DELETE under /registry/ for MCP session teardown", async () => {
-    const upstream = vi.fn(async () => new Response(null, { status: 204 }));
+    const upstream = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Response(null, { status: 204 }),
+    );
     vi.stubGlobal("fetch", upstream);
 
     const response = await SELF.fetch(
@@ -238,7 +241,7 @@ describe("registry-gateway-proxy", () => {
 
     expect(response.status).toBe(204);
     expect(upstream).toHaveBeenCalledTimes(1);
-    const init = upstream.mock.calls[0]?.[1] as RequestInit | undefined;
+    const init = upstream.mock.calls[0]?.[1];
     const headers = new Headers(init?.headers);
     expect(headers.get("Authorization")).toBe("Bearer teardown");
     expect(headers.get("mcp-session-id")).toBe("sess-1");
