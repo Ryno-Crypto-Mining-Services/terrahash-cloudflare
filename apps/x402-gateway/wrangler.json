@@ -46,7 +46,13 @@
         "X402_PAID_MCP_BTC_INSIGHTS_ENABLED": "true",
         "X402_PAID_MCP_SESSION_SETTLE_ENABLED": "false",
         "X402_ENTITLEMENT_REPORT_ENABLED": "false"
-      }
+      },
+      "services": [
+        {
+          "binding": "REGISTRY_GATEWAY",
+          "service": "terrahash-registry-gateway-proxy-staging"
+        }
+      ]
     },
     "production": {
       "name": "terrahash-x402-gateway-production",

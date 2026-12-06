@@ -1,0 +1,38 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "terrahash-registry-gateway-proxy-local",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-07",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "SERVICE_NAME": "registry-gateway-proxy"
+  },
+  "observability": {
+    "logs": {
+      "enabled": false,
+      "invocation_logs": false,
+      "persist": false
+    }
+  },
+  "env": {
+    "staging": {
+      "name": "terrahash-registry-gateway-proxy-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "ALLOWED_REGISTRY_HOST": "mcp-gateway.rynocrypto.com",
+        "SERVICE_NAME": "registry-gateway-proxy"
+      }
+    },
+    "production": {
+      "name": "terrahash-registry-gateway-proxy-production",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "ALLOWED_REGISTRY_HOST": "mcp-gateway.rynocrypto.com",
+        "SERVICE_NAME": "registry-gateway-proxy"
+      }
+    }
+  }
+}
