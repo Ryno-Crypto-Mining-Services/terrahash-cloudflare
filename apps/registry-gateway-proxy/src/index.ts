@@ -8,33 +8,35 @@
  *
  * Staging-only ops pin today; production script exists but is unbound until
  * Elvis yes. No Access/DNS/Tunnel changes. Never log bodies or credentials.
+ *
+ * AppSec #90: path prefix + method allowlist + header allowlist (default-deny).
  */
 
 import type { ProxyEnv } from "./env";
 import { allowedRegistryHost } from "./env";
 
-const HOP_BY_HOP = new Set([
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "proxy-connection",
-  "te",
-  "trailers",
-  "transfer-encoding",
-  "upgrade",
-  // Framing/routing: binding Request may carry Host of this Worker and a
-  // Content-Length that no longer matches a streamed body. Match x402
-  // forwarder strip list so upstream sees the rebuilt URL host only.
-  "host",
-  "content-length",
-  "accept-encoding",
-  "cf-connecting-ip",
-  "cf-ray",
-  "x-forwarded-for",
-  "x-forwarded-host",
-  "x-forwarded-proto",
-  "forwarded",
+/** MCP registry path pin — x402 only forwards under /registry/. */
+const ALLOWED_PATH_PREFIX = "/registry/";
+
+/** Methods used by RegistryGatewayForwarder + mcp-session prime/teardown. */
+const ALLOWED_METHODS = new Set(["GET", "HEAD", "POST", "DELETE"]);
+
+/**
+ * Headers x402 authors on registry hops. Deny-by-default: Cookie,
+ * cf-access-*, Host, and other identity/framing headers never forward.
+ */
+const ALLOWED_HEADERS = new Set([
+  "authorization",
+  "accept",
+  "content-type",
+  "content-encoding",
+  "mcp-method",
+  "mcp-session-id",
+  "mcp-protocol-version",
+  "x-request-id",
+  "x-terrahash-payment-context",
+  "a2a-version",
+  "a2a-extensions",
 ]);
 
 function rebuildAllowlistedUrl(request: Request, allowedHost: string): URL {
@@ -48,10 +50,14 @@ function rebuildAllowlistedUrl(request: Request, allowedHost: string): URL {
   return target;
 }
 
+function pathAllowed(pathname: string): boolean {
+  return pathname === "/registry" || pathname.startsWith(ALLOWED_PATH_PREFIX);
+}
+
 function forwardHeaders(request: Request): Headers {
   const headers = new Headers();
   for (const [name, value] of request.headers) {
-    if (HOP_BY_HOP.has(name.toLowerCase())) {
+    if (!ALLOWED_HEADERS.has(name.toLowerCase())) {
       continue;
     }
     headers.set(name, value);
@@ -70,12 +76,21 @@ export default {
       return new Response("Misconfigured", { status: 500 });
     }
 
-    const target = rebuildAllowlistedUrl(request, allowedHost);
-    if (target.hostname !== allowedHost) {
+    const method = request.method.toUpperCase();
+    if (!ALLOWED_METHODS.has(method)) {
+      return new Response("Method Not Allowed", { status: 405 });
+    }
+
+    const incoming = new URL(request.url);
+    if (!pathAllowed(incoming.pathname)) {
       return new Response("Forbidden", { status: 403 });
     }
 
-    const method = request.method.toUpperCase();
+    const target = rebuildAllowlistedUrl(request, allowedHost);
+    if (target.hostname !== allowedHost || !pathAllowed(target.pathname)) {
+      return new Response("Forbidden", { status: 403 });
+    }
+
     const init: RequestInit = {
       method,
       headers: forwardHeaders(request),

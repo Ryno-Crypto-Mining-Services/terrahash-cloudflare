@@ -47,6 +47,8 @@ describe("registry-gateway-proxy", () => {
       host: string | null;
       contentLength: string | null;
       acceptEncoding: string | null;
+      cookie: string | null;
+      cfAccess: string | null;
     }[] = [];
     const upstream = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -62,6 +64,8 @@ describe("registry-gateway-proxy", () => {
           host: headers.get("Host"),
           contentLength: headers.get("Content-Length"),
           acceptEncoding: headers.get("Accept-Encoding"),
+          cookie: headers.get("Cookie"),
+          cfAccess: headers.get("cf-access-client-secret"),
         });
         return new Response("ok", { status: 200 });
       },
@@ -81,6 +85,8 @@ describe("registry-gateway-proxy", () => {
             "Content-Length": "2",
             "Accept-Encoding": "gzip, br",
             "Proxy-Connection": "keep-alive",
+            Cookie: "session=evil",
+            "cf-access-client-secret": "must-not-forward",
           },
           body: "{}",
         },
@@ -99,6 +105,59 @@ describe("registry-gateway-proxy", () => {
     expect(seen[0]?.host).toBeNull();
     expect(seen[0]?.contentLength).toBeNull();
     expect(seen[0]?.acceptEncoding).toBeNull();
+    expect(seen[0]?.cookie).toBeNull();
+    expect(seen[0]?.cfAccess).toBeNull();
+  });
+
+  it("rejects DELETE /api/servers with Cookie and cf-access-client-secret", async () => {
+    const upstream = vi.fn(async () => new Response("leaked", { status: 200 }));
+    vi.stubGlobal("fetch", upstream);
+
+    const response = await SELF.fetch(
+      new Request(
+        "https://terrahash-registry-gateway-proxy-local/api/servers",
+        {
+          method: "DELETE",
+          headers: {
+            Cookie: "session=evil",
+            "cf-access-client-secret": "must-not-forward",
+            Authorization: "Bearer should-not-matter",
+          },
+        },
+      ),
+    );
+
+    expect(response.status).toBe(403);
+    expect(await response.text()).toBe("Forbidden");
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("allows DELETE under /registry/ for MCP session teardown", async () => {
+    const upstream = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", upstream);
+
+    const response = await SELF.fetch(
+      new Request(
+        "https://terrahash-registry-gateway-proxy-local/registry/btc-insights/",
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: "Bearer teardown",
+            "mcp-session-id": "sess-1",
+            "MCP-Protocol-Version": "2025-06-18",
+            Cookie: "must-strip",
+          },
+        },
+      ),
+    );
+
+    expect(response.status).toBe(204);
+    expect(upstream).toHaveBeenCalledTimes(1);
+    const init = upstream.mock.calls[0]?.[1] as RequestInit | undefined;
+    const headers = new Headers(init?.headers);
+    expect(headers.get("Authorization")).toBe("Bearer teardown");
+    expect(headers.get("mcp-session-id")).toBe("sess-1");
+    expect(headers.get("Cookie")).toBeNull();
   });
 
   it("exposes allowlisted host from wrangler env binding", () => {

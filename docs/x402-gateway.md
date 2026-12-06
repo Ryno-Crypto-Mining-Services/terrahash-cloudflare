@@ -256,7 +256,11 @@ handoff still applies
    `terrahash-registry-gateway-proxy-staging`
    (`apps/registry-gateway-proxy`) which rebuilds the allowlisted
    `mcp-gateway.rynocrypto.com` URL after the binding hop (service bindings
-   may rewrite the Request hostname). That script name is the ops identity
+   may rewrite the Request hostname). The proxy is default-deny: path must
+   be under `/registry/`, methods are limited to GET/HEAD/POST/DELETE, and
+   only an explicit header allowlist is forwarded (Cookie / `cf-access-*` /
+   Host never pass). Workers observability invocation logs stay off until
+   telemetry is approved. That script name is the ops identity
    pin. HTTP service bindings **cannot** target an arbitrary external
    hostname or URL — use hostname split for non-Worker registry origins.
    Production remains unbound until Elvis yes.
