@@ -128,7 +128,83 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
     expect(accept).toBe(REGISTRY_UPSTREAM_ACCEPT);
   });
 
-  it("paid tools/call does not proxy SSE when client Accept is JSON-only", async () => {
+  it("paid tools/call passes application/json upstream through as 200", async () => {
+    const jsonUpstream = new Response(
+      JSON.stringify({ jsonrpc: "2.0", id: 1, result: { source: "json" } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Accept: "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-json-paid",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-json-paid",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => jsonUpstream),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    const body = (await res?.json()) as { result?: { source?: string } };
+    expect(body.result?.source).toBe("json");
+  });
+
+  it("paid tools/call coerces single-event SSE to JSON for Accept json", async () => {
+    const single = new Response(
+      'data: {"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n\n',
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Accept: "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-sse-paid-single",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-sse-paid-single",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => single),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+
+    expect(res?.status).toBe(200);
+    const ct = res?.headers.get("content-type") ?? "";
+    expect(ct.includes("text/event-stream")).toBe(false);
+    expect(ct.includes("application/json")).toBe(true);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    const body = (await res?.json()) as {
+      jsonrpc?: string;
+      result?: { ok?: boolean };
+      error?: string;
+    };
+    expect(body.jsonrpc).toBe("2.0");
+    expect(body.result?.ok).toBe(true);
+    expect(body.error).toBeUndefined();
+  });
+
+  it("paid tools/call rejects multi-event SSE with session for Accept json", async () => {
     const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
@@ -160,9 +236,13 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
     const body = (await res?.json()) as {
       error?: string;
       session_issued?: boolean;
+      upstream_stage?: string;
+      reason?: string;
     };
     expect(body.error).toBe("upstream_error");
     expect(body.session_issued).toBe(true);
+    expect(body.upstream_stage).toBe("upstream_sse_policy");
+    expect(body.reason).toBe("sse_multi_event");
   });
 
   it("free tools/list does not proxy SSE under allowFreeForward", async () => {
@@ -196,9 +276,13 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
     const body = (await res?.json()) as {
       error?: string;
       session_issued?: boolean;
+      upstream_stage?: string;
+      reason?: string;
     };
     expect(body.error).toBe("upstream_error");
     expect(body.session_issued).toBeUndefined();
+    expect(body.upstream_stage).toBe("upstream_sse_policy");
+    expect(body.reason).toBe("sse_multi_event");
   });
 });
 

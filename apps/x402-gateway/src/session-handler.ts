@@ -54,14 +54,18 @@ import {
 } from "./session-store";
 import {
   cancelUpstreamBody,
-  isStreamingUpstreamContentType,
   sanitizeUpstreamResponseHeaders,
   SESSION_TOKEN_HEADER,
   SIGNED_PAYMENT_HEADER,
 } from "./upstream/headers";
 import { shouldPrimeMcpSession } from "./upstream/mcp-session";
 import {
+  disposeStreamingUpstream,
+  type SseCoerceReason,
+} from "./upstream/sse-json";
+import {
   isWorkerAuthoredUpstreamError,
+  markWorkerAuthoredUpstreamError,
   wasPaidHopDispatched,
   type UpstreamForwarder,
 } from "./upstream/types";
@@ -423,28 +427,67 @@ function withHeaders(
   });
 }
 
+const STREAM_REJECT_STAGE = "upstream_sse_policy";
+
+function logPostGrantStreamReject(
+  requestId: string,
+  reason: SseCoerceReason,
+  contentType: string,
+  sessionIssued: boolean,
+): void {
+  console.warn(
+    `[x402-session] event=upstream_stream_reject request_id=${requestId} upstream_stage=${STREAM_REJECT_STAGE} content_type=${contentType.split(";", 1)[0]?.trim() || "unknown"} reason=${reason} session_issued=${sessionIssued ? "true" : "false"}`,
+  );
+}
+
+function streamingRejectResponse(
+  requestId: string,
+  reason: SseCoerceReason,
+  contentType: string,
+  sessionToken?: string,
+): Response {
+  logPostGrantStreamReject(requestId, reason, contentType, Boolean(sessionToken));
+  const body: Record<string, unknown> = {
+    error: "upstream_error",
+    upstream_stage: STREAM_REJECT_STAGE,
+    reason,
+  };
+  if (sessionToken) {
+    body.session_issued = true;
+  }
+  return markWorkerAuthoredUpstreamError(
+    withHeaders(jsonResponse(body, 502, requestId), requestId, sessionToken),
+  );
+}
+
 /**
  * Pass JSON (and other non-streaming) upstream bodies through. Dual Accept on
- * the registry hop can still yield SSE — fail closed instead of proxying it.
+ * the registry hop can still yield SSE — coerce a single JSON-RPC SSE/NDJSON
+ * event for JSON-only clients; fail closed on multi-event streams.
  */
-function passUpstreamOrRejectStream(
+async function passUpstreamOrRejectStream(
   upstream: Response,
   requestId: string,
   sessionToken?: string,
-): Response {
-  if (isStreamingUpstreamContentType(upstream.headers.get("content-type"))) {
-    cancelUpstreamBody(upstream);
-    const body: Record<string, unknown> = { error: "upstream_error" };
-    if (sessionToken) {
-      body.session_issued = true;
+): Promise<Response> {
+  const disposition = await disposeStreamingUpstream(upstream);
+  switch (disposition.kind) {
+    case "passthrough":
+      return withHeaders(disposition.response, requestId, sessionToken);
+    case "json":
+      return withHeaders(disposition.response, requestId, sessionToken);
+    case "reject":
+      return streamingRejectResponse(
+        requestId,
+        disposition.reason,
+        disposition.contentType,
+        sessionToken,
+      );
+    default: {
+      const _exhaustive: never = disposition;
+      throw new Error(`unexpected stream disposition: ${String(_exhaustive)}`);
     }
-    return withHeaders(
-      jsonResponse(body, 502, requestId),
-      requestId,
-      sessionToken,
-    );
   }
-  return withHeaders(upstream, requestId, sessionToken);
 }
 
 /** Server-generated reconcile id — never reuse client requestId (PR #83 N-3). */
@@ -564,6 +607,14 @@ async function withSessionOnWorkerAuthoredError(
   } catch {
     // Keep default upstream_error when body is non-JSON.
   }
+  const contentType =
+    upstream.headers.get("content-type")?.split(";", 1)[0]?.trim() || "unknown";
+  const stage =
+    typeof body.upstream_stage === "string" ? body.upstream_stage : "upstream_error";
+  const reason = typeof body.reason === "string" ? body.reason : "worker_authored";
+  console.warn(
+    `[x402-session] event=post_grant_5xx request_id=${requestId} upstream_stage=${stage} content_type=${contentType} reason=${reason} session_issued=true`,
+  );
   cancelUpstreamBody(upstream);
   body.session_issued = true;
   return withHeaders(
@@ -597,35 +648,72 @@ async function finishReservedPaidUpstream(
         sessionToken,
       );
     }
-    return upstreamError;
-  }
-  if (isStreamingUpstreamContentType(upstream.headers.get("content-type"))) {
-    cancelUpstreamBody(upstream);
-    // Streaming reject is after a dispatched hop — keep the unit (Lead 2).
-    if (!hopSent) {
-      await releaseReservedCall(store, jti, reservedAtMs, reservationId);
-    } else {
-      await clearKeptReservation(store, jti, reservationId);
+    if (sessionToken) {
+      console.warn(
+        `[x402-session] event=post_grant_5xx request_id=${requestId} upstream_stage=upstream_error content_type=${(upstream.headers.get("content-type") || "unknown").split(";", 1)[0]?.trim() || "unknown"} reason=paid_upstream_status_${upstream.status} session_issued=true`,
+      );
     }
     return upstreamError;
   }
-  await clearKeptReservation(store, jti, reservationId);
-  return withHeaders(upstream, requestId, sessionToken);
+
+  const disposition = await disposeStreamingUpstream(upstream);
+  switch (disposition.kind) {
+    case "passthrough":
+      await clearKeptReservation(store, jti, reservationId);
+      return withHeaders(disposition.response, requestId, sessionToken);
+    case "json":
+      // Single-event SSE/NDJSON coerced to JSON-RPC — treat as successful hop.
+      await clearKeptReservation(store, jti, reservationId);
+      return withHeaders(disposition.response, requestId, sessionToken);
+    case "reject": {
+      // Multi-event / invalid stream after a dispatched hop — keep the unit.
+      if (!hopSent) {
+        await releaseReservedCall(store, jti, reservedAtMs, reservationId);
+      } else {
+        await clearKeptReservation(store, jti, reservationId);
+      }
+      return streamingRejectResponse(
+        requestId,
+        disposition.reason,
+        disposition.contentType,
+        sessionToken,
+      );
+    }
+    default: {
+      const _exhaustive: never = disposition;
+      throw new Error(`unexpected stream disposition: ${String(_exhaustive)}`);
+    }
+  }
 }
 
 function paidUpstreamErrorResponse(
   requestId: string,
   sessionToken?: string,
+  options?: { log?: boolean },
 ): Response {
   const body: Record<string, unknown> = { error: "upstream_error" };
   if (sessionToken) {
     body.session_issued = true;
+  }
+  // Call sites pass this as a fallback arg; only log when the response is used.
+  if (options?.log && sessionToken) {
+    console.warn(
+      `[x402-session] event=post_grant_5xx request_id=${requestId} upstream_stage=upstream_error content_type=application/json reason=paid_upstream_error session_issued=true`,
+    );
   }
   return withHeaders(
     jsonResponse(body, 502, requestId),
     requestId,
     sessionToken,
   );
+}
+
+/** Build + log a post-grant generic upstream_error (used paths only). */
+function paidUpstreamErrorResponseLogged(
+  requestId: string,
+  sessionToken?: string,
+): Response {
+  return paidUpstreamErrorResponse(requestId, sessionToken, { log: true });
 }
 
 export async function handlePaidSessionRequest(
@@ -786,7 +874,7 @@ export async function handlePaidSessionRequest(
         requestId,
       );
     }
-    return passUpstreamOrRejectStream(upstream, requestId);
+    return await passUpstreamOrRejectStream(upstream, requestId);
   }
 
   const existingToken = request.headers.get(SESSION_TOKEN_HEADER)?.trim() ?? "";
@@ -889,7 +977,7 @@ export async function handlePaidSessionRequest(
       console.warn(
         `[x402-session] event=${idpFail ? "idp_unavailable" : "forward_throw"} request_id=${requestId} session_issued=true`,
       );
-      return paidUpstreamErrorResponse(requestId, existingToken);
+      return paidUpstreamErrorResponseLogged(requestId, existingToken);
     }
     return finishReservedPaidUpstream(
       deps.store,
@@ -1166,7 +1254,7 @@ export async function handlePaidSessionRequest(
         console.warn(
           `[x402-session] event=force_refresh_fail request_id=${requestId} session_issued=true`,
         );
-        return paidUpstreamErrorResponse(requestId, sessionJwt);
+        return paidUpstreamErrorResponseLogged(requestId, sessionJwt);
       }
       console.warn(
         `[x402-session] event=force_refresh_fallback request_id=${requestId}`,
@@ -1213,7 +1301,7 @@ export async function handlePaidSessionRequest(
     console.warn(
       `[x402-session] event=forward_throw request_id=${requestId} session_issued=true`,
     );
-    return paidUpstreamErrorResponse(requestId, sessionJwt);
+    return paidUpstreamErrorResponseLogged(requestId, sessionJwt);
   }
   // Defense in depth for mock / non-prime forwarders that surface raw 401/403.
   if (upstream.status === 401 || upstream.status === 403) {

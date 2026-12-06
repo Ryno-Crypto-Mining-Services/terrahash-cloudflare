@@ -85,6 +85,7 @@ export function logWorkerDeployEvent(
     status?: number;
     reason?: string;
     stage?: string;
+    contentType?: string;
   },
 ): void {
   const parts = [
@@ -99,6 +100,11 @@ export function logWorkerDeployEvent(
   }
   if (fields.stage) {
     parts.push(`stage=${fields.stage}`);
+  }
+  if (fields.contentType) {
+    // Media type only — strip parameters that could carry tokens.
+    const mediaType = fields.contentType.split(";", 1)[0]?.trim() || "unknown";
+    parts.push(`content_type=${mediaType}`);
   }
   if (fields.reason) {
     parts.push(`reason=${fields.reason}`);
