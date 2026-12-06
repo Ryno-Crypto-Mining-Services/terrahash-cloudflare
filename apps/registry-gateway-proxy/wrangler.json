@@ -10,9 +10,9 @@
   },
   "observability": {
     "logs": {
-      "enabled": true,
-      "invocation_logs": true,
-      "persist": true
+      "enabled": false,
+      "invocation_logs": false,
+      "persist": false
     }
   },
   "env": {

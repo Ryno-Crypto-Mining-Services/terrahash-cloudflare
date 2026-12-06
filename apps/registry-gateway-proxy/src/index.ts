@@ -18,10 +18,17 @@ const HOP_BY_HOP = new Set([
   "keep-alive",
   "proxy-authenticate",
   "proxy-authorization",
+  "proxy-connection",
   "te",
   "trailers",
   "transfer-encoding",
   "upgrade",
+  // Framing/routing: binding Request may carry Host of this Worker and a
+  // Content-Length that no longer matches a streamed body. Match x402
+  // forwarder strip list so upstream sees the rebuilt URL host only.
+  "host",
+  "content-length",
+  "accept-encoding",
   "cf-connecting-ip",
   "cf-ray",
   "x-forwarded-for",

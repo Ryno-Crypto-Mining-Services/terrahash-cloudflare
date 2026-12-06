@@ -32,6 +32,16 @@ if (config.vars?.ALLOWED_REGISTRY_HOST !== expectedHost) {
 if (config.vars?.ORIGIN_BASE_URL !== undefined) {
   throw new Error("registry-gateway-proxy must not define ORIGIN_BASE_URL.");
 }
+const logs = config.observability?.logs;
+if (
+  logs?.enabled !== false ||
+  logs?.invocation_logs !== false ||
+  logs?.persist !== false
+) {
+  throw new Error(
+    "registry-gateway-proxy must keep Workers observability logs disabled until telemetry is approved (Authorization-bearing hops).",
+  );
+}
 
 for (const environment of ["staging", "production"]) {
   const selected = config.env?.[environment];
