@@ -1,7 +1,10 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { allowedRegistryHost } from "../src/env";
+import {
+  PINNED_ALLOWED_REGISTRY_HOST,
+  allowedRegistryHost,
+} from "../src/env";
 
 describe("registry-gateway-proxy", () => {
   afterEach(() => {
@@ -13,12 +16,18 @@ describe("registry-gateway-proxy", () => {
     expect(allowedRegistryHost({ ALLOWED_REGISTRY_HOST: "   " })).toBe("");
   });
 
-  it("normalizes an explicit ALLOWED_REGISTRY_HOST", () => {
+  it("normalizes an explicit ALLOWED_REGISTRY_HOST to the pin", () => {
     expect(
       allowedRegistryHost({
         ALLOWED_REGISTRY_HOST: "MCP-GATEWAY.RYNOCRYPTO.COM.",
       }),
-    ).toBe("mcp-gateway.rynocrypto.com");
+    ).toBe(PINNED_ALLOWED_REGISTRY_HOST);
+  });
+
+  it("fails closed when ALLOWED_REGISTRY_HOST is not the pinned host", () => {
+    expect(
+      allowedRegistryHost({ ALLOWED_REGISTRY_HOST: "evil.example.com" }),
+    ).toBe("");
   });
 
   it("returns 500 when allowlist env is missing at runtime", async () => {
@@ -109,18 +118,20 @@ describe("registry-gateway-proxy", () => {
     expect(seen[0]?.cfAccess).toBeNull();
   });
 
-  it("rejects DELETE /api/servers with Cookie and cf-access-client-secret", async () => {
+  it("rejects DELETE /api/servers/admin?x=1 with Cookie/cf-access/host/payment", async () => {
     const upstream = vi.fn(async () => new Response("leaked", { status: 200 }));
     vi.stubGlobal("fetch", upstream);
 
     const response = await SELF.fetch(
       new Request(
-        "https://terrahash-registry-gateway-proxy-local/api/servers",
+        "https://terrahash-registry-gateway-proxy-local/api/servers/admin?x=1",
         {
           method: "DELETE",
           headers: {
             Cookie: "session=evil",
             "cf-access-client-secret": "must-not-forward",
+            Host: "terrahash-registry-gateway-proxy-local",
+            "X-TerraHash-Payment-Context": "signed-payment",
             Authorization: "Bearer should-not-matter",
           },
         },
@@ -161,6 +172,7 @@ describe("registry-gateway-proxy", () => {
   });
 
   it("exposes allowlisted host from wrangler env binding", () => {
-    expect(allowedRegistryHost(env)).toBe("mcp-gateway.rynocrypto.com");
+    expect(allowedRegistryHost(env)).toBe(PINNED_ALLOWED_REGISTRY_HOST);
   });
 });
+

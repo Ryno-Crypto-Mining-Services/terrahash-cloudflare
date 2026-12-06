@@ -24,6 +24,11 @@ if (config.workers_dev !== false || config.routes) {
     "registry-gateway-proxy must stay workers_dev=false with no routes (service-binding only).",
   );
 }
+if (config.preview_urls !== false) {
+  throw new Error(
+    "registry-gateway-proxy must set preview_urls=false (service-binding only; no preview URLs).",
+  );
+}
 if (config.vars?.ALLOWED_REGISTRY_HOST !== expectedHost) {
   throw new Error(
     `registry-gateway-proxy default ALLOWED_REGISTRY_HOST must be ${expectedHost}.`,
@@ -56,6 +61,11 @@ for (const environment of ["staging", "production"]) {
   if (selected.workers_dev !== false || selected.routes) {
     throw new Error(
       `registry-gateway-proxy ${environment} must stay workers_dev=false with no routes.`,
+    );
+  }
+  if (selected.preview_urls !== false) {
+    throw new Error(
+      `registry-gateway-proxy ${environment} must set preview_urls=false.`,
     );
   }
   if (selected.vars?.ALLOWED_REGISTRY_HOST !== expectedHost) {
