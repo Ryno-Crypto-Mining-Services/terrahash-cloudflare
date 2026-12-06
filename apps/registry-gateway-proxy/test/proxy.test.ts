@@ -58,6 +58,9 @@ describe("registry-gateway-proxy", () => {
       acceptEncoding: string | null;
       cookie: string | null;
       cfAccess: string | null;
+      cfRay: string | null;
+      xff: string | null;
+      signalAborted: boolean | undefined;
     }[] = [];
     const upstream = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -75,6 +78,9 @@ describe("registry-gateway-proxy", () => {
           acceptEncoding: headers.get("Accept-Encoding"),
           cookie: headers.get("Cookie"),
           cfAccess: headers.get("cf-access-client-secret"),
+          cfRay: headers.get("cf-ray"),
+          xff: headers.get("x-forwarded-for"),
+          signalAborted: init?.signal?.aborted,
         });
         return new Response("ok", { status: 200 });
       },
@@ -96,6 +102,8 @@ describe("registry-gateway-proxy", () => {
             "Proxy-Connection": "keep-alive",
             Cookie: "session=evil",
             "cf-access-client-secret": "must-not-forward",
+            "cf-ray": "fake-ray",
+            "x-forwarded-for": "1.2.3.4",
           },
           body: "{}",
         },
@@ -116,6 +124,35 @@ describe("registry-gateway-proxy", () => {
     expect(seen[0]?.acceptEncoding).toBeNull();
     expect(seen[0]?.cookie).toBeNull();
     expect(seen[0]?.cfAccess).toBeNull();
+    expect(seen[0]?.cfRay).toBeNull();
+    expect(seen[0]?.xff).toBeNull();
+    expect(seen[0]?.signalAborted).toBe(false);
+  });
+
+  it("forwards request.signal so cancelled hops abort upstream", async () => {
+    const controller = new AbortController();
+    let seenSignal: AbortSignal | undefined;
+    const upstream = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        seenSignal = init?.signal;
+        return new Response("ok", { status: 200 });
+      },
+    );
+    vi.stubGlobal("fetch", upstream);
+
+    const response = await worker.fetch(
+      new Request("https://proxy.example/registry/btc-insights/", {
+        method: "POST",
+        body: "{}",
+        signal: controller.signal,
+      }),
+      { ALLOWED_REGISTRY_HOST: PINNED_ALLOWED_REGISTRY_HOST },
+    );
+
+    expect(response.status).toBe(200);
+    expect(seenSignal).toBe(controller.signal);
+    controller.abort();
+    expect(seenSignal?.aborted).toBe(true);
   });
 
   it("rejects DELETE /api/servers/admin?x=1 with Cookie/cf-access/host/payment", async () => {
@@ -171,8 +208,9 @@ describe("registry-gateway-proxy", () => {
     expect(headers.get("Cookie")).toBeNull();
   });
 
-  it("exposes allowlisted host from wrangler env binding", () => {
+  it("injects pin only via Miniflare test bindings (not top-level wrangler)", () => {
     expect(allowedRegistryHost(env)).toBe(PINNED_ALLOWED_REGISTRY_HOST);
   });
 });
+
 

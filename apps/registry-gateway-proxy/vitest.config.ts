@@ -10,6 +10,13 @@ export default defineConfig({
             wrangler: {
               configPath: "./wrangler.json",
             },
+            // Top-level wrangler vars omit the live registry host (fail closed
+            // for wrangler dev). Inject the pin only for Miniflare unit tests.
+            miniflare: {
+              bindings: {
+                ALLOWED_REGISTRY_HOST: "mcp-gateway.rynocrypto.com",
+              },
+            },
           }),
         ],
         test: {

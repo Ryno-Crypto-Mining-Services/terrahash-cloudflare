@@ -29,9 +29,10 @@ if (config.preview_urls !== false) {
     "registry-gateway-proxy must set preview_urls=false (service-binding only; no preview URLs).",
   );
 }
-if (config.vars?.ALLOWED_REGISTRY_HOST !== expectedHost) {
+const topHost = config.vars?.ALLOWED_REGISTRY_HOST;
+if (topHost !== undefined && String(topHost).trim() !== "") {
   throw new Error(
-    `registry-gateway-proxy default ALLOWED_REGISTRY_HOST must be ${expectedHost}.`,
+    "registry-gateway-proxy top-level ALLOWED_REGISTRY_HOST must be unset/empty so wrangler dev fails closed (live host only in env.staging/production).",
   );
 }
 if (config.vars?.ORIGIN_BASE_URL !== undefined) {

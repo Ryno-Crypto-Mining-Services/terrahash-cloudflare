@@ -39,6 +39,9 @@ const ALLOWED_HEADERS = new Set([
   "a2a-extensions",
 ]);
 
+/** Match x402 stripCallerIdentityHeaders prefix families. */
+const DENY_HEADER_PREFIXES = ["cf-", "x-forwarded-"] as const;
+
 function rebuildAllowlistedUrl(request: Request, allowedHost: string): URL {
   const incoming = new URL(request.url);
   const target = new URL(incoming.href);
@@ -54,10 +57,18 @@ function pathAllowed(pathname: string): boolean {
   return pathname === "/registry" || pathname.startsWith(ALLOWED_PATH_PREFIX);
 }
 
+function headerAllowed(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (DENY_HEADER_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
+    return false;
+  }
+  return ALLOWED_HEADERS.has(lower);
+}
+
 function forwardHeaders(request: Request): Headers {
   const headers = new Headers();
   for (const [name, value] of request.headers) {
-    if (!ALLOWED_HEADERS.has(name.toLowerCase())) {
+    if (!headerAllowed(name)) {
       continue;
     }
     headers.set(name, value);
@@ -95,6 +106,8 @@ export default {
       method,
       headers: forwardHeaders(request),
       redirect: "manual",
+      // Preserve x402 overall deadline / cancellation across the binding hop.
+      signal: request.signal,
     };
     if (method !== "GET" && method !== "HEAD") {
       init.body = request.body;

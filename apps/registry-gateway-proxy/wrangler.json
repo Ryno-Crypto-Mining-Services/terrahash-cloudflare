@@ -6,7 +6,6 @@
   "workers_dev": false,
   "preview_urls": false,
   "vars": {
-    "ALLOWED_REGISTRY_HOST": "mcp-gateway.rynocrypto.com",
     "SERVICE_NAME": "registry-gateway-proxy"
   },
   "observability": {
