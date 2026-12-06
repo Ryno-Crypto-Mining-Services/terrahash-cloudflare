@@ -446,7 +446,12 @@ function streamingRejectResponse(
   contentType: string,
   sessionToken?: string,
 ): Response {
-  logPostGrantStreamReject(requestId, reason, contentType, Boolean(sessionToken));
+  logPostGrantStreamReject(
+    requestId,
+    reason,
+    contentType,
+    Boolean(sessionToken),
+  );
   const body: Record<string, unknown> = {
     error: "upstream_error",
     upstream_stage: STREAM_REJECT_STAGE,
@@ -610,8 +615,11 @@ async function withSessionOnWorkerAuthoredError(
   const contentType =
     upstream.headers.get("content-type")?.split(";", 1)[0]?.trim() || "unknown";
   const stage =
-    typeof body.upstream_stage === "string" ? body.upstream_stage : "upstream_error";
-  const reason = typeof body.reason === "string" ? body.reason : "worker_authored";
+    typeof body.upstream_stage === "string"
+      ? body.upstream_stage
+      : "upstream_error";
+  const reason =
+    typeof body.reason === "string" ? body.reason : "worker_authored";
   console.warn(
     `[x402-session] event=post_grant_5xx request_id=${requestId} upstream_stage=${stage} content_type=${contentType} reason=${reason} session_issued=true`,
   );

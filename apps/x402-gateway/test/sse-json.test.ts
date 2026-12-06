@@ -11,9 +11,7 @@ describe("sse-json coerce", () => {
       parseSseDataEvents('data: {"jsonrpc":"2.0","id":1,"result":{}}\n\n'),
     ).toEqual(['{"jsonrpc":"2.0","id":1,"result":{}}']);
     expect(
-      parseSseDataEvents(
-        'data: {"a":1}\n\ndata: {"b":2}\n\n',
-      ),
+      parseSseDataEvents('data: {"a":1}\n\ndata: {"b":2}\n\n'),
     ).toHaveLength(2);
   });
 
