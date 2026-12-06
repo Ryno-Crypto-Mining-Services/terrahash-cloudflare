@@ -6,7 +6,6 @@ const configPath = new URL(
 );
 const config = JSON.parse(await readFile(configPath, "utf8"));
 
-const expectedAccount = "e6537b26b3f9444de8e670aa4442fd6e";
 const expectedHost = "mcp-gateway.rynocrypto.com";
 
 if (config.compatibility_date !== "2026-11-07") {
@@ -54,9 +53,9 @@ for (const environment of ["staging", "production"]) {
   if (!selected) {
     throw new Error(`registry-gateway-proxy ${environment} env is required.`);
   }
-  if (selected.account_id !== expectedAccount) {
+  if (selected.account_id !== undefined) {
     throw new Error(
-      `registry-gateway-proxy ${environment} must target Proton account ${expectedAccount}.`,
+      `registry-gateway-proxy ${environment} must not commit account_id; deploy uses CLOUDFLARE_ACCOUNT_ID.`,
     );
   }
   if (selected.workers_dev !== false || selected.routes) {

@@ -18,7 +18,6 @@
   "env": {
     "staging": {
       "name": "terrahash-registry-gateway-proxy-staging",
-      "account_id": "e6537b26b3f9444de8e670aa4442fd6e",
       "workers_dev": false,
       "preview_urls": false,
       "vars": {
@@ -28,7 +27,6 @@
     },
     "production": {
       "name": "terrahash-registry-gateway-proxy-production",
-      "account_id": "e6537b26b3f9444de8e670aa4442fd6e",
       "workers_dev": false,
       "preview_urls": false,
       "vars": {
