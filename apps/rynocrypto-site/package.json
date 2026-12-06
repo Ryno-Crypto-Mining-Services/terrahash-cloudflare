@@ -1,0 +1,13 @@
+{
+  "name": "@terrahash/rynocrypto-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node ./scripts/build.mjs",
+    "dev": "npm run build && node ../../scripts/wrangler.mjs dev --config wrangler.json",
+    "preview": "npm run build && node ../../scripts/wrangler.mjs dev --config wrangler.json",
+    "verify": "npm run build && node ../../scripts/wrangler.mjs deploy --dry-run --config wrangler.json --outdir /tmp/rynocrypto-site-build",
+    "deploy": "npm run build && node ../../scripts/wrangler.mjs deploy --config wrangler.json",
+    "test": "node --test ./worker.test.mjs"
+  }
+}

@@ -1,0 +1,67 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import worker from "./worker.js";
+
+test("www host 301s to apex without changing the path", async () => {
+  const res = await worker.fetch(
+    new Request("https://www.rynocrypto.com/how-it-works"),
+    {
+      ASSETS: {
+        fetch() {
+          throw new Error("assets must not run");
+        },
+      },
+    },
+  );
+  assert.equal(res.status, 301);
+  assert.equal(
+    res.headers.get("Location"),
+    "https://rynocrypto.com/how-it-works",
+  );
+});
+
+test("www HTTP host 301s to HTTPS apex", async () => {
+  const res = await worker.fetch(
+    new Request("http://www.rynocrypto.com/beta"),
+    {
+      ASSETS: {
+        fetch() {
+          throw new Error("assets must not run");
+        },
+      },
+    },
+  );
+  assert.equal(res.status, 301);
+  assert.equal(res.headers.get("Location"), "https://rynocrypto.com/beta");
+});
+
+test("POST /beta is discarded with 303 and no body read", async () => {
+  const res = await worker.fetch(
+    new Request("https://rynocrypto.com/beta", {
+      method: "POST",
+      body: "who=secret-org&note=do-not-log",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+    }),
+    {
+      ASSETS: {
+        fetch() {
+          throw new Error("assets must not run");
+        },
+      },
+    },
+  );
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get("Location"), "/beta");
+});
+
+test("GET pages go to assets", async () => {
+  const res = await worker.fetch(new Request("https://rynocrypto.com/"), {
+    ASSETS: {
+      fetch() {
+        return new Response("ok", { status: 200 });
+      },
+    },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "ok");
+});

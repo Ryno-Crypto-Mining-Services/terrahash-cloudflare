@@ -1,4 +1,6 @@
 node_modules/
+apps/rynocrypto-site/out/
+apps/rynocrypto-site/lab/
 .wrangler/
 .dev.vars
 .dev.vars.*
