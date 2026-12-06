@@ -167,6 +167,26 @@ describe("registry-gateway-proxy", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
+  it("rejects methods outside GET/HEAD/POST/DELETE before upstream", async () => {
+    const upstream = vi.fn(async () => new Response("leaked", { status: 200 }));
+    vi.stubGlobal("fetch", upstream);
+
+    for (const method of ["PUT", "PATCH", "OPTIONS"] as const) {
+      const response = await SELF.fetch(
+        new Request(
+          "https://terrahash-registry-gateway-proxy-local/registry/btc-insights/",
+          {
+            method,
+            ...(method === "OPTIONS" ? {} : { body: "{}" }),
+          },
+        ),
+      );
+      expect(response.status).toBe(405);
+      expect(await response.text()).toBe("Method Not Allowed");
+    }
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it("rejects encoded traversal beyond /registry/", async () => {
     expect(canonicalizePath("/registry/..%2fapi/servers/admin")).toBe(
       "/api/servers/admin",
