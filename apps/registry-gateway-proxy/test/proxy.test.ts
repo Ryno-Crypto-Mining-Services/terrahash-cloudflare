@@ -1,10 +1,7 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { canonicalizePath } from "../src/index";
-import {
-  PINNED_ALLOWED_REGISTRY_HOST,
-  allowedRegistryHost,
-} from "../src/env";
+import { PINNED_ALLOWED_REGISTRY_HOST, allowedRegistryHost } from "../src/env";
 
 describe("registry-gateway-proxy", () => {
   afterEach(() => {
@@ -252,5 +249,3 @@ describe("registry-gateway-proxy", () => {
     expect(allowedRegistryHost(env)).toBe(PINNED_ALLOWED_REGISTRY_HOST);
   });
 });
-
-
