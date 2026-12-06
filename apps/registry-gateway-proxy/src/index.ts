@@ -15,7 +15,7 @@
 import type { ProxyEnv } from "./env";
 import { allowedRegistryHost } from "./env";
 
-/** MCP registry path pin — x402 only forwards under /registry/. */
+/** MCP registry path pin — x402 only forwards under /registry/ (not bare /registry). */
 const ALLOWED_PATH_PREFIX = "/registry/";
 
 /** Methods used by RegistryGatewayForwarder + mcp-session prime/teardown. */
@@ -42,7 +42,72 @@ const ALLOWED_HEADERS = new Set([
 /** Match x402 stripCallerIdentityHeaders prefix families. */
 const DENY_HEADER_PREFIXES = ["cf-", "x-forwarded-"] as const;
 
-function rebuildAllowlistedUrl(request: Request, allowedHost: string): URL {
+/**
+ * Decode percent-encoding to a stable form, then resolve `.` / `..` so encoded
+ * traversal like `/registry/..%2fapi` cannot pass a raw-prefix check.
+ * Returns null when decoding fails, residual encoding remains, or `..`
+ * escapes above root.
+ */
+export function canonicalizePath(pathname: string): string | null {
+  let current = pathname;
+  for (let i = 0; i < 8; i += 1) {
+    try {
+      const next = decodeURIComponent(current);
+      if (next === current) {
+        break;
+      }
+      current = next;
+    } catch {
+      return null;
+    }
+  }
+  if (/%|\\/.test(current)) {
+    return null;
+  }
+
+  const hadTrailingSlash = current.endsWith("/") && current !== "/";
+  const segments = current.split("/");
+  const out: string[] = [];
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    if (i === 0 && seg === "") {
+      continue;
+    }
+    if (seg === "" && i === segments.length - 1) {
+      continue;
+    }
+    if (seg === "" || seg === ".") {
+      continue;
+    }
+    if (seg === "..") {
+      if (out.length === 0) {
+        return null;
+      }
+      out.pop();
+      continue;
+    }
+    out.push(seg);
+  }
+
+  if (out.length === 0) {
+    return "/";
+  }
+  let result = `/${out.join("/")}`;
+  if (hadTrailingSlash) {
+    result += "/";
+  }
+  return result;
+}
+
+function pathAllowed(canonicalPath: string): boolean {
+  return canonicalPath.startsWith(ALLOWED_PATH_PREFIX);
+}
+
+function rebuildAllowlistedUrl(
+  request: Request,
+  allowedHost: string,
+  canonicalPath: string,
+): URL {
   const incoming = new URL(request.url);
   const target = new URL(incoming.href);
   target.protocol = "https:";
@@ -50,11 +115,8 @@ function rebuildAllowlistedUrl(request: Request, allowedHost: string): URL {
   target.port = "";
   target.username = "";
   target.password = "";
+  target.pathname = canonicalPath;
   return target;
-}
-
-function pathAllowed(pathname: string): boolean {
-  return pathname === "/registry" || pathname.startsWith(ALLOWED_PATH_PREFIX);
 }
 
 function headerAllowed(name: string): boolean {
@@ -93,11 +155,12 @@ export default {
     }
 
     const incoming = new URL(request.url);
-    if (!pathAllowed(incoming.pathname)) {
+    const canonicalPath = canonicalizePath(incoming.pathname);
+    if (!canonicalPath || !pathAllowed(canonicalPath)) {
       return new Response("Forbidden", { status: 403 });
     }
 
-    const target = rebuildAllowlistedUrl(request, allowedHost);
+    const target = rebuildAllowlistedUrl(request, allowedHost, canonicalPath);
     if (target.hostname !== allowedHost || !pathAllowed(target.pathname)) {
       return new Response("Forbidden", { status: 403 });
     }

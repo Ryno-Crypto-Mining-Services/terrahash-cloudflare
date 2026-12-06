@@ -1,6 +1,6 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import worker from "../src/index";
+import worker, { canonicalizePath } from "../src/index";
 import {
   PINNED_ALLOWED_REGISTRY_HOST,
   allowedRegistryHost,
@@ -153,6 +153,46 @@ describe("registry-gateway-proxy", () => {
     expect(seenSignal).toBe(controller.signal);
     controller.abort();
     expect(seenSignal?.aborted).toBe(true);
+  });
+
+  it("rejects bare /registry root", async () => {
+    const upstream = vi.fn(async () => new Response("leaked", { status: 200 }));
+    vi.stubGlobal("fetch", upstream);
+
+    const response = await SELF.fetch(
+      new Request("https://terrahash-registry-gateway-proxy-local/registry", {
+        method: "POST",
+        body: "{}",
+      }),
+    );
+
+    expect(response.status).toBe(403);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("rejects encoded traversal beyond /registry/", async () => {
+    expect(canonicalizePath("/registry/..%2fapi/servers/admin")).toBe(
+      "/api/servers/admin",
+    );
+
+    const upstream = vi.fn(async () => new Response("leaked", { status: 200 }));
+    vi.stubGlobal("fetch", upstream);
+
+    const response = await SELF.fetch(
+      new Request(
+        "https://terrahash-registry-gateway-proxy-local/registry/..%2fapi/servers/admin",
+        {
+          method: "DELETE",
+          headers: {
+            Cookie: "session=evil",
+            Authorization: "Bearer should-not-matter",
+          },
+        },
+      ),
+    );
+
+    expect(response.status).toBe(403);
+    expect(upstream).not.toHaveBeenCalled();
   });
 
   it("rejects DELETE /api/servers/admin?x=1 with Cookie/cf-access/host/payment", async () => {
