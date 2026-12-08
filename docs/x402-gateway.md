@@ -191,7 +191,16 @@ settle. If the registry still replies with `text/event-stream` /
 After a grant exists (new settle or Layer B reuse), any registry/MCP non-2xx
 is normalized to HTTP `502` with `X-TerraHash-Session-Token` and JSON
 `session_issued: true` (no `upstream_status` echo). Intake failure remains
-`503 entitlement_ledger_unavailable`.
+`503 entitlement_ledger_unavailable` **without** `session_issued` /
+`X-TerraHash-Session-Token` (AppSec: Autopilot ledger miss must not look
+like a usable paid session). The fail-closed path logs
+`event=entitlement_report_fail request_id=… reason=… session_grant_durable=true|false`
+with Worker-authored reason codes only (no remote intake body text).
+`session_grant_durable=true` only when the SessionStore is DO-backed
+(`DurableSessionStore`); isolate memory defaults to `false` because a
+cross-isolate paydigest replay may miss the grant and re-enter settle.
+When durable is armed, recovery is paydigest / same Payment-Signature
+replay after intake is healthy — no re-settle.
 
 **Post-#86 / #87 AppSec follow-up (unit/mocks only):** On `forceRefresh`
 remint failure, paid opening reuses this request's already-validated probe

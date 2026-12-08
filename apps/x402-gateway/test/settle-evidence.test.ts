@@ -3,6 +3,7 @@ import {
   assertAllowedEntitlementIntakeUrl,
   createDisabledEntitlementClient,
   createHttpEntitlementTransport,
+  DEFAULT_ENTITLEMENT_INTAKE_TIMEOUT_MS,
   EntitlementClient,
   type EntitlementTransport,
 } from "../src/entitlement-client";
@@ -758,6 +759,57 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
     });
     expect(result.kind).toBe("transport_error");
     expect(result.message).toMatch(/unknown kind/);
+  });
+
+  it("Gate 2 G6: default intake abort budget is 10s", async () => {
+    expect(DEFAULT_ENTITLEMENT_INTAKE_TIMEOUT_MS).toBe(10_000);
+    // Only fake timer APIs so SubtleCrypto HMAC + Promise microtasks still run.
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    });
+    try {
+      let seenSignal: AbortSignal | undefined;
+      const fetchImpl = vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) => {
+          const signal = init?.signal ?? undefined;
+          seenSignal = signal;
+          // Real fetch rejects on abort; a bare never-resolving Promise would hang.
+          return new Promise<Response>((_resolve, reject) => {
+            const onAbort = () => {
+              reject(
+                Object.assign(new Error("aborted"), { name: "AbortError" }),
+              );
+            };
+            if (signal?.aborted) {
+              onAbort();
+              return;
+            }
+            signal?.addEventListener("abort", onAbort, { once: true });
+          });
+        },
+      );
+      const transport = createHttpEntitlementTransport({
+        fetchImpl,
+        intakeUrl:
+          "https://origin.api.rynocrypto.com/v1/entitlement/cdp-settle",
+        sharedSecret: "timeout-secret",
+        // omit timeoutMs — exercise DEFAULT_ENTITLEMENT_INTAKE_TIMEOUT_MS
+      });
+      const pending = transport.postSettleEvidence(
+        confirmedWire({ settle_id: "settle-timeout" }),
+      );
+      await vi.waitFor(() => {
+        expect(fetchImpl).toHaveBeenCalled();
+      });
+      expect(seenSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(DEFAULT_ENTITLEMENT_INTAKE_TIMEOUT_MS);
+      const result = await pending;
+      expect(result.kind).toBe("transport_error");
+      expect(result.message).toBe("entitlement intake request failed");
+      expect(seenSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

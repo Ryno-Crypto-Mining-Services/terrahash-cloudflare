@@ -46,7 +46,10 @@ import {
   type PaidRouteRow,
 } from "./paid-routes";
 import { jsonResponse, textResponse } from "./response";
-import { SessionStoreUnavailableError } from "./durable-session-store";
+import {
+  DurableSessionStore,
+  SessionStoreUnavailableError,
+} from "./durable-session-store";
 import {
   InMemorySessionStore,
   type SessionGrant,
@@ -1156,8 +1159,12 @@ export async function handlePaidSessionRequest(
     forgetSettledProof(proofCacheKey);
   }
 
-  // Report after grant is durable. Intake is settle_id-idempotent; retries
-  // after a fail-closed 503 re-post without re-settling.
+  // Report after grant put. Intake is settle_id-idempotent; retries after a
+  // fail-closed 503 re-post without re-settling when the grant is still
+  // findable (DO-backed store across isolates; memory only within isolate).
+  // AppSec (Gate 2 G6): keep fail-closed without session_issued /
+  // X-TerraHash-Session-Token on entitlement 503 — Autopilot ledger miss
+  // must not look like a usable paid session.
   if (deps.onGrantCreated) {
     const reported = await deps.onGrantCreated({
       settleRef: paymentOrChallenge.settleRef,
@@ -1168,6 +1175,15 @@ export async function handlePaidSessionRequest(
       jti: grant.jti,
     });
     if (!reported.ok) {
+      // Cross-isolate paydigest replay is safe only with DurableSessionStore.
+      const sessionGrantDurable = deps.store instanceof DurableSessionStore;
+      const reason = (reported.reason ?? "entitlement_report_failed").replace(
+        /[^a-zA-Z0-9_.:-]/g,
+        "_",
+      );
+      console.warn(
+        `[x402-session] event=entitlement_report_fail request_id=${requestId} reason=${reason || "entitlement_report_failed"} session_grant_durable=${sessionGrantDurable ? "true" : "false"}`,
+      );
       return jsonResponse(
         {
           error: "entitlement_ledger_unavailable",

@@ -223,6 +223,17 @@ export async function signEntitlementBody(
 export const CF_ACCESS_CLIENT_ID_HEADER = "CF-Access-Client-Id";
 export const CF_ACCESS_CLIENT_SECRET_HEADER = "CF-Access-Client-Secret";
 
+/**
+ * Default Autopilot intake POST abort budget.
+ * Gate 2 G6: observed paid response wall ≈5.0s matched the **previous
+ * client** 5s abort (Access ALLOW + no nexus POST) — not a Cloudflare
+ * platform hard kill. Bump to 10s so a slow Access→tunnel→nexus hop can
+ * still complete as a controlled `entitlement_ledger_unavailable` 503 with
+ * `entitlement_report_fail` logging. Worker HTTP request limits remain
+ * well above this budget.
+ */
+export const DEFAULT_ENTITLEMENT_INTAKE_TIMEOUT_MS = 10_000;
+
 export function createHttpEntitlementTransport(options: {
   fetchImpl: (
     input: RequestInfo | URL,
@@ -246,7 +257,7 @@ export function createHttpEntitlementTransport(options: {
     intakeUrl,
     sharedSecret,
     accessServiceToken,
-    timeoutMs = 5_000,
+    timeoutMs = DEFAULT_ENTITLEMENT_INTAKE_TIMEOUT_MS,
     nowSeconds = () => String(Math.floor(Date.now() / 1000)),
   } = options;
   if (!sharedSecret || sharedSecret.trim().length === 0) {
