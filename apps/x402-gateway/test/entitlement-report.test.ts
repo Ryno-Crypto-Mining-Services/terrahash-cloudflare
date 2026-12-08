@@ -860,6 +860,36 @@ describe("Gate 2 MCP session entitlement report", () => {
       jti: "jti-2",
     });
     expect(failed.ok).toBe(false);
+    // Worker-authored reason only — never raw transport message text.
+    expect(failed.reason).toBe("transport_error");
+
+    const httpFailing = createSessionGrantEntitlementReporter({
+      client: new EntitlementClient({
+        enabled: true,
+        transport: {
+          async postSettleEvidence() {
+            return {
+              kind: "transport_error",
+              message: "entitlement intake HTTP 503",
+            };
+          },
+        },
+      }),
+      reportExpected: true,
+      network: NETWORK_BASE_SEPOLIA,
+      payTo: PAY_TO,
+      resourceUrlFor: () => MCP_URL,
+    });
+    expect(
+      await httpFailing({
+        settleRef: `tx:${TX}`,
+        payer: `eip155:84532:0xabc`,
+        slug: "btc-insights",
+        kind: "mcp",
+        price: DEFAULT_PRODUCT_PRICE,
+        jti: "jti-http",
+      }),
+    ).toEqual({ ok: false, reason: "entitlement_intake_http_503" });
 
     const badRef = createSessionGrantEntitlementReporter({
       client: new EntitlementClient({

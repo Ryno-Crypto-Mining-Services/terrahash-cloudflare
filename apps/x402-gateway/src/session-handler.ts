@@ -1158,6 +1158,10 @@ export async function handlePaidSessionRequest(
 
   // Report after grant is durable. Intake is settle_id-idempotent; retries
   // after a fail-closed 503 re-post without re-settling.
+  // AppSec (Gate 2 G6): keep fail-closed without session_issued /
+  // X-TerraHash-Session-Token on entitlement 503 — Autopilot ledger miss
+  // must not look like a usable paid session. Recovery is paydigest replay
+  // of the same Payment-Signature after intake is healthy (no re-settle).
   if (deps.onGrantCreated) {
     const reported = await deps.onGrantCreated({
       settleRef: paymentOrChallenge.settleRef,
@@ -1168,6 +1172,14 @@ export async function handlePaidSessionRequest(
       jti: grant.jti,
     });
     if (!reported.ok) {
+      // Grant put already succeeded above → durable for paydigest replay.
+      const reason = (reported.reason ?? "entitlement_report_failed").replace(
+        /[^a-zA-Z0-9_.:-]/g,
+        "_",
+      );
+      console.warn(
+        `[x402-session] event=entitlement_report_fail request_id=${requestId} reason=${reason || "entitlement_report_failed"} session_grant_durable=true`,
+      );
       return jsonResponse(
         {
           error: "entitlement_ledger_unavailable",

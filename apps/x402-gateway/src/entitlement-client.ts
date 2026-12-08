@@ -223,6 +223,13 @@ export async function signEntitlementBody(
 export const CF_ACCESS_CLIENT_ID_HEADER = "CF-Access-Client-Id";
 export const CF_ACCESS_CLIENT_SECRET_HEADER = "CF-Access-Client-Secret";
 
+/**
+ * Default Autopilot intake POST abort budget.
+ * Gate 2 G6: paid edge wall ≈5.0s with Access ALLOW and no nexus POST —
+ * the previous 5s default was flush with the observed abort window.
+ */
+export const DEFAULT_ENTITLEMENT_INTAKE_TIMEOUT_MS = 10_000;
+
 export function createHttpEntitlementTransport(options: {
   fetchImpl: (
     input: RequestInfo | URL,
@@ -246,7 +253,7 @@ export function createHttpEntitlementTransport(options: {
     intakeUrl,
     sharedSecret,
     accessServiceToken,
-    timeoutMs = 5_000,
+    timeoutMs = DEFAULT_ENTITLEMENT_INTAKE_TIMEOUT_MS,
     nowSeconds = () => String(Math.floor(Date.now() / 1000)),
   } = options;
   if (!sharedSecret || sharedSecret.trim().length === 0) {

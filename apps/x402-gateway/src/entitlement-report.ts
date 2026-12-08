@@ -371,11 +371,58 @@ export async function reportSessionSettleEvidence(
 }
 
 /**
+ * Map entitlement report failure detail to a Worker-authored log/reason code.
+ * Never forwards Autopilot/remote `message` text into CF Observability.
+ */
+export function entitlementFailReasonCode(
+  kind: EntitlementReportResult["kind"] | "misconfigured" | "uncaught",
+  message?: string,
+): string {
+  const msg = (message ?? "").trim();
+  const httpMatch = /^entitlement intake HTTP (\d{3})$/.exec(msg);
+  if (httpMatch) {
+    return `entitlement_intake_http_${httpMatch[1]}`;
+  }
+  switch (kind) {
+    case "transport_error":
+      if (msg === "entitlement intake request failed") {
+        return "entitlement_intake_request_failed";
+      }
+      if (msg === "entitlement intake returned invalid JSON") {
+        return "entitlement_intake_invalid_json";
+      }
+      if (msg.startsWith("entitlement intake returned unknown kind:")) {
+        return "entitlement_intake_unknown_kind";
+      }
+      return "transport_error";
+    case "rejected":
+      return "rejected";
+    case "disabled":
+      return "entitlement_report_disabled_path";
+    case "misconfigured":
+      return "entitlement_reporter_misconfigured";
+    case "uncaught":
+      return "entitlement_report_failed";
+    case "granted":
+    case "replayed":
+    case "reconcile":
+      return "entitlement_report_failed";
+    default: {
+      const _exhaustive: never = kind;
+      return String(_exhaustive);
+    }
+  }
+}
+
+/**
  * `onGrantCreated` hook for paid session routes → Autopilot intake.
  *
  * - Report flag intentionally off (`reportExpected=false`) → `{ ok: true }`.
  * - Report expected but client disabled (misconfigured intake) → `{ ok: false }`.
  * - Report enabled + transport/intake failure → `{ ok: false }`.
+ *
+ * Failure `reason` values are Worker-authored codes only (Gate 2 G6
+ * observability) — safe to log as `event=entitlement_report_fail`.
  */
 export function createSessionGrantEntitlementReporter(options: {
   client: EntitlementClient;
@@ -400,7 +447,7 @@ export function createSessionGrantEntitlementReporter(options: {
       if (options.reportExpected) {
         return {
           ok: false,
-          reason: "entitlement_reporter_misconfigured",
+          reason: entitlementFailReasonCode("misconfigured"),
         };
       }
       return { ok: true };
@@ -430,16 +477,22 @@ export function createSessionGrantEntitlementReporter(options: {
         // Reporting armed but helper refused (bad settle_ref / path) → fail closed.
         return {
           ok: false,
-          reason: result.message ?? "entitlement_report_disabled_path",
+          reason: entitlementFailReasonCode("disabled", result.message),
         };
       }
       if (result.kind === "transport_error" || result.kind === "rejected") {
-        return { ok: false, reason: result.message ?? result.kind };
+        return {
+          ok: false,
+          reason: entitlementFailReasonCode(result.kind, result.message),
+        };
       }
       // granted / replayed / reconcile — intake accepted or queued.
       return { ok: true };
     } catch {
-      return { ok: false, reason: "entitlement_report_failed" };
+      return {
+        ok: false,
+        reason: entitlementFailReasonCode("uncaught"),
+      };
     }
   };
 }
