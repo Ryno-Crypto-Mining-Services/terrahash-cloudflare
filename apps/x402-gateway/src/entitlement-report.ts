@@ -373,18 +373,21 @@ export async function reportSessionSettleEvidence(
 /**
  * Map entitlement report failure detail to a Worker-authored log/reason code.
  * Never forwards Autopilot/remote `message` text into CF Observability.
+ * HTTP-status tags apply only for `transport_error` (Worker-authored
+ * `entitlement intake HTTP NNN`); a `rejected` outcome stays `rejected`
+ * even if a remote message string looks similar.
  */
 export function entitlementFailReasonCode(
   kind: EntitlementReportResult["kind"] | "misconfigured" | "uncaught",
   message?: string,
 ): string {
   const msg = (message ?? "").trim();
-  const httpMatch = /^entitlement intake HTTP (\d{3})$/.exec(msg);
-  if (httpMatch) {
-    return `entitlement_intake_http_${httpMatch[1]}`;
-  }
   switch (kind) {
-    case "transport_error":
+    case "transport_error": {
+      const httpMatch = /^entitlement intake HTTP (\d{3})$/.exec(msg);
+      if (httpMatch) {
+        return `entitlement_intake_http_${httpMatch[1]}`;
+      }
       if (msg === "entitlement intake request failed") {
         return "entitlement_intake_request_failed";
       }
@@ -395,6 +398,7 @@ export function entitlementFailReasonCode(
         return "entitlement_intake_unknown_kind";
       }
       return "transport_error";
+    }
     case "rejected":
       return "rejected";
     case "disabled":

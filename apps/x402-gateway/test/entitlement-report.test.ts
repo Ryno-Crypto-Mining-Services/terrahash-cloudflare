@@ -891,6 +891,35 @@ describe("Gate 2 MCP session entitlement report", () => {
       }),
     ).toEqual({ ok: false, reason: "entitlement_intake_http_503" });
 
+    // Rejected stays rejected even if remote message looks like HTTP status.
+    const rejectedHttpish = createSessionGrantEntitlementReporter({
+      client: new EntitlementClient({
+        enabled: true,
+        transport: {
+          async postSettleEvidence() {
+            return {
+              kind: "rejected",
+              message: "entitlement intake HTTP 503",
+            };
+          },
+        },
+      }),
+      reportExpected: true,
+      network: NETWORK_BASE_SEPOLIA,
+      payTo: PAY_TO,
+      resourceUrlFor: () => MCP_URL,
+    });
+    expect(
+      await rejectedHttpish({
+        settleRef: `tx:${TX}`,
+        payer: `eip155:84532:0xabc`,
+        slug: "btc-insights",
+        kind: "mcp",
+        price: DEFAULT_PRODUCT_PRICE,
+        jti: "jti-rejected-httpish",
+      }),
+    ).toEqual({ ok: false, reason: "rejected" });
+
     const badRef = createSessionGrantEntitlementReporter({
       client: new EntitlementClient({
         enabled: true,

@@ -225,8 +225,12 @@ export const CF_ACCESS_CLIENT_SECRET_HEADER = "CF-Access-Client-Secret";
 
 /**
  * Default Autopilot intake POST abort budget.
- * Gate 2 G6: paid edge wall ≈5.0s with Access ALLOW and no nexus POST —
- * the previous 5s default was flush with the observed abort window.
+ * Gate 2 G6: observed paid response wall ≈5.0s matched the **previous
+ * client** 5s abort (Access ALLOW + no nexus POST) — not a Cloudflare
+ * platform hard kill. Bump to 10s so a slow Access→tunnel→nexus hop can
+ * still complete as a controlled `entitlement_ledger_unavailable` 503 with
+ * `entitlement_report_fail` logging. Worker HTTP request limits remain
+ * well above this budget.
  */
 export const DEFAULT_ENTITLEMENT_INTAKE_TIMEOUT_MS = 10_000;
 

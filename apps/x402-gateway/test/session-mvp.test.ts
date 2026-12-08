@@ -34,6 +34,7 @@ import {
   idpRemintGlobalCapForTests,
   idpRemintGlobalCountForTests,
 } from "../src/session-handler";
+import { createInMemoryDurableSessionStore } from "../src/durable-session-store";
 import { InMemorySessionStore } from "../src/session-store";
 import type { SessionStore } from "../src/session-store";
 import {
@@ -1149,10 +1150,12 @@ describe("session handler acceptance", () => {
           line.includes("event=entitlement_report_fail") &&
           line.includes("request_id=rid-13") &&
           line.includes("reason=entitlement_intake_http_503") &&
-          line.includes("session_grant_durable=true"),
+          // InMemorySessionStore is request/isolate-local, not DO-durable.
+          line.includes("session_grant_durable=false"),
       ),
     ).toBe(true);
-    // Grant is durable before report so a retry can avoid a second settle.
+    // Grant put succeeded before report so same-isolate retry can avoid
+    // a second settle; cross-isolate replay needs DurableSessionStore.
     const prior = await store.getByIdempotency(
       "idem-3",
       "eip155:84532:0xabc",
@@ -1162,6 +1165,54 @@ describe("session handler acceptance", () => {
     );
     expect(prior).not.toBeNull();
     expect(prior?.settleRef.startsWith("tx:")).toBe(true);
+  });
+
+  it("marks session_grant_durable=true only for DurableSessionStore", async () => {
+    const store = createInMemoryDurableSessionStore();
+    const warns: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warns.push(args.map(String).join(" "));
+    };
+    try {
+      const res = await handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment":
+              "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-durable-fail",
+          },
+          body: rpc("tools/call"),
+        }),
+        "rid-durable-fail",
+        {
+          rows: [enabledRow()],
+          store,
+          forwarder: mockForwarder(() => new Response("ok")),
+          idpFor: () => mockIdp(),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+          onGrantCreated: async () => ({
+            ok: false,
+            reason: "transport_error",
+          }),
+        },
+      );
+      expect(res?.status).toBe(503);
+      expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    } finally {
+      console.warn = originalWarn;
+    }
+    expect(
+      warns.some(
+        (line) =>
+          line.includes("event=entitlement_report_fail") &&
+          line.includes("request_id=rid-durable-fail") &&
+          line.includes("session_grant_durable=true"),
+      ),
+    ).toBe(true);
   });
 
   it("revokes / caps / wrong-slug force fresh 402", async () => {
