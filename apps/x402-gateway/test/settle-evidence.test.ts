@@ -771,7 +771,8 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
       let seenSignal: AbortSignal | undefined;
       const fetchImpl = vi.fn(
         (_input: RequestInfo | URL, init?: RequestInit) => {
-          seenSignal = init?.signal;
+          const signal = init?.signal ?? undefined;
+          seenSignal = signal;
           // Real fetch rejects on abort; a bare never-resolving Promise would hang.
           return new Promise<Response>((_resolve, reject) => {
             const onAbort = () => {
@@ -779,11 +780,11 @@ describe("default-off entitlement client + offline Autopilot outcomes", () => {
                 Object.assign(new Error("aborted"), { name: "AbortError" }),
               );
             };
-            if (init?.signal?.aborted) {
+            if (signal?.aborted) {
               onAbort();
               return;
             }
-            init?.signal?.addEventListener("abort", onAbort, { once: true });
+            signal?.addEventListener("abort", onAbort, { once: true });
           });
         },
       );
