@@ -49,7 +49,7 @@ import {
 import gatewayPackage from "../package.json";
 
 /** Must match apps/x402-gateway dependency; bump only with intentional AppSec re-review. */
-const PINNED_X402_HONO_VERSION = "2.32.0";
+const PINNED_X402_HONO_VERSION = "2.33.0";
 
 const PAY_TO = "0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4";
 const PRODUCT_URL = `https://terrahash-x402.example${PAID_PRODUCT_PATH}`;

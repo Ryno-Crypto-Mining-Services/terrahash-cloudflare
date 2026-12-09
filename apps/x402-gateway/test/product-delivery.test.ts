@@ -736,7 +736,7 @@ describe("D2 cancel-settle harness (mocked facilitator)", () => {
   });
 });
 
-describe("Lead 1: verify→handler→settle content withhold (@x402/hono 2.32.0)", () => {
+describe("Lead 1: verify→handler→settle content withhold (@x402/hono 2.33.0)", () => {
   const freshObservationStub = {
     mode: "observation" as const,
     observation: {
