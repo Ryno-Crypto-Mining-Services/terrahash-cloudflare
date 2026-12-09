@@ -4,7 +4,9 @@
  * Unpaid → 402 challenge (JSON body + PAYMENT-REQUIRED header).
  * Paid → decode PAYMENT-SIGNATURE → verify → settle via CDP facilitator →
  * SessionPaymentProof with settleRef `tx:{hash}` (TA-250). No homemade
- * facilitator. Mainnet refuse. Malformed tx → fail closed (no invented id).
+ * facilitator. Base mainnet is admitted only when `resolveCdpConfig` already
+ * required `X402_MAINNET_OPT_IN` (mirrors product Gate B1). Malformed tx →
+ * fail closed (no invented id).
  */
 
 import { createFacilitatorConfig } from "@coinbase/x402";
@@ -16,7 +18,6 @@ import { HTTPFacilitatorClient, x402ResourceServer } from "@x402/core/server";
 import type { PaymentPayload, SettleResponse } from "@x402/core/types";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import type { CdpRuntimeConfig } from "./env";
-import { NETWORK_BASE_MAINNET } from "./env";
 import { jsonResponse } from "./response";
 import type { PaidRouteRow } from "./paid-routes";
 import type {
@@ -54,13 +55,12 @@ function configFingerprint(config: CdpRuntimeConfig): string {
 /**
  * Isolate-memoized resource server for session verify/settle (CDP Path B).
  * Cleared in tests via {@link resetSessionCdpServerCacheForTests}.
+ * Caller must pass a config already admitted by `resolveCdpConfig` (mainnet
+ * only with `X402_MAINNET_OPT_IN`).
  */
 export async function getOrCreateSessionCdpServer(
   config: CdpRuntimeConfig,
 ): Promise<x402ResourceServer> {
-  if (config.network === NETWORK_BASE_MAINNET) {
-    throw new Error("session CDP settle refused on Base mainnet");
-  }
   const fingerprint = configFingerprint(config);
   if (sessionServerCache?.fingerprint === fingerprint) {
     await sessionServerCache.ready;
@@ -544,7 +544,8 @@ export type CdpSessionPaymentGateOptions = {
 
 /**
  * CDP Path B SessionPaymentGate: challenge unpaid; verify+settle paid.
- * Refuses Base mainnet. Does not free-forward.
+ * Network must match the resolved CDP config (mainnet only when that config
+ * was admitted with `X402_MAINNET_OPT_IN`). Does not free-forward.
  */
 export function createCdpSessionPaymentGate(
   options: CdpSessionPaymentGateOptions,
@@ -553,12 +554,6 @@ export function createCdpSessionPaymentGate(
 
   return {
     async requirePayment({ request, row, requestId }) {
-      if (options.config.network === NETWORK_BASE_MAINNET) {
-        return paymentUnavailable(requestId);
-      }
-      if (row.network === NETWORK_BASE_MAINNET) {
-        return paymentUnavailable(requestId);
-      }
       if (row.network !== options.config.network) {
         return paymentUnavailable(requestId);
       }

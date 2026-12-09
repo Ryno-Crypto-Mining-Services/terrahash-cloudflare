@@ -37,14 +37,18 @@ import {
   idpPrivateKeyForKind,
   keycloakIssuer,
   keycloakTokenUrl,
+  MAINNET_PAID_MCP_SESSION_PRICE,
+  NETWORK_BASE_MAINNET,
   paidMcpBtcInsightsEnabled,
   paidMcpSessionSettleEnabled,
   paymentContextAud,
   paymentContextSigningKey,
   registryGatewayBaseUrl,
   resolveCdpConfig,
+  resolveConfiguredNetwork,
   sessionSigningKey,
   settleMode,
+  type Caip2Network,
   type WorkerEnv,
 } from "./env";
 import { healthPayload } from "./health";
@@ -235,12 +239,25 @@ async function handleFetch(
             }
           : {}),
       });
+      // Align overlaid row to Worker network; on mainnet remap session Exact
+      // away from live ping/product `$0.01` (Q4 C4 / Gate 2 arming).
+      const workerNetwork = resolveConfiguredNetwork(
+        env,
+      ).toLowerCase() as Caip2Network;
       const rows = withPaidRouteEnvOverrides(PAID_ROUTE_ROWS, {
         enableBtcInsights,
+        ...(enableBtcInsights
+          ? {
+              network: workerNetwork,
+              ...(workerNetwork === NETWORK_BASE_MAINNET
+                ? { sessionPrice: MAINNET_PAID_MCP_SESSION_PRICE }
+                : {}),
+            }
+          : {}),
       });
       // Gate 2: founder-armed CDP session settle when overlay + settle flag
-      // + Path B secrets resolve (Sepolia only). Else challenge-only for
-      // mint smoke, or stub when overlay is off.
+      // + Path B secrets resolve (Sepolia or mainnet+MAINNET_OPT_IN). Else
+      // challenge-only for mint smoke, or stub when overlay is off.
       let paymentGate = createStubPaymentGate();
       let onGrantCreated:
         | Parameters<typeof handlePaidSessionRequest>[2]["onGrantCreated"]

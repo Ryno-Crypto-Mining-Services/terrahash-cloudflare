@@ -175,6 +175,30 @@ describe("paid-routes schema", () => {
       false,
     );
   });
+
+  it("env override remaps btc-insights network + Exact price for mainnet", () => {
+    const result = validatePaidRoutes(paidRoutesJson);
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    const overlay = withPaidRouteEnvOverrides(result.rows, {
+      enableBtcInsights: true,
+      network: "eip155:8453",
+      sessionPrice: "$0.001",
+    });
+    const btc = findPaidRoute(overlay, "mcp", "btc-insights");
+    expect(btc?.enabled).toBe(true);
+    expect(btc?.network).toBe("eip155:8453");
+    expect(btc?.price).toBe("$0.001");
+    // Checked-in table unchanged.
+    expect(findPaidRoute(result.rows, "mcp", "btc-insights")?.network).toBe(
+      "eip155:84532",
+    );
+    expect(findPaidRoute(result.rows, "mcp", "btc-insights")?.price).toBe(
+      "$0.01",
+    );
+  });
 });
 
 describe("mcp method classification", () => {

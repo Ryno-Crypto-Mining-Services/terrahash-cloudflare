@@ -517,17 +517,57 @@ describe("createCdpSessionPaymentGate", () => {
     expect((response as Response).status).toBe(503);
   });
 
-  it("refuses mainnet row / config", async () => {
+  it("challenges unpaid mainnet session when config+row agree (MAINNET_OPT_IN via resolveCdpConfig)", async () => {
     const gate = createCdpSessionPaymentGate({
-      config: { ...config, network: "eip155:8453" },
+      config: {
+        ...config,
+        network: "eip155:8453",
+        // Live prod ping/product are $0.01; session must be Exact-distinct.
+        price: "$0.01",
+        productPrice: "$0.01",
+        productEnabled: true,
+        productDeliveryReady: true,
+      },
       getServer: async () => mockServer({}),
     });
     const response = await gate.requirePayment({
       request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
         method: "POST",
       }),
-      row: btcRow({ network: "eip155:8453" }),
+      row: btcRow({ network: "eip155:8453", price: "$0.001" }),
       requestId: "rid-mainnet",
+    });
+    expect(response).toBeInstanceOf(Response);
+    const res = response as Response;
+    expect(res.status).toBe(402);
+    expect(res.headers.get("PAYMENT-REQUIRED")).toBeTruthy();
+    const body = (await res.json()) as {
+      error?: string;
+      accepts?: { network?: string; price?: string };
+    };
+    expect(body.error).toBe("payment_required");
+    expect(body.accepts?.network).toBe("eip155:8453");
+    expect(body.accepts?.price).toBe("$0.001");
+  });
+
+  it("fail-closes when mainnet session Exact collides with ping/product", async () => {
+    const gate = createCdpSessionPaymentGate({
+      config: {
+        ...config,
+        network: "eip155:8453",
+        price: "$0.01",
+        productPrice: "$0.01",
+        productEnabled: true,
+        productDeliveryReady: true,
+      },
+      getServer: async () => mockServer({}),
+    });
+    const response = await gate.requirePayment({
+      request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+      }),
+      row: btcRow({ network: "eip155:8453", price: "$0.01" }),
+      requestId: "rid-mainnet-collide",
     });
     expect(response).toBeInstanceOf(Response);
     expect((response as Response).status).toBe(503);

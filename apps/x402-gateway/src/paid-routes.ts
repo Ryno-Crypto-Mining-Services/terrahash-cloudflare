@@ -211,12 +211,24 @@ export function findPaidRoute(
 export type PaidRouteEnvOverrides = {
   /** When true, force `mcp:btc-insights` enabled regardless of table row. */
   enableBtcInsights?: boolean;
+  /**
+   * Align the btc-insights row network to the Worker `X402_NETWORK` so
+   * challenge/session Exact matches Path B (needed for mainnet unpaid 402).
+   */
+  network?: Caip2Network;
+  /**
+   * Optional Exact USD for the overlaid btc-insights session row. On Base
+   * mainnet, pass a price Exact-distinct from ping/product (both `$0.01` live).
+   */
+  sessionPrice?: string;
 };
 
 /**
  * Apply environment opt-ins onto the checked-in price table.
- * Table rows stay `enabled=false` by default; staging can open specific
- * slugs without enabling production via the baked-in JSON.
+ * Table rows stay `enabled=false` by default; staging/production can open
+ * specific slugs via flags without baking production-open into the JSON.
+ * When enabling, optional `network` / `sessionPrice` remap the row so mainnet
+ * unpaid 402 + Exact non-collision work without flipping `X402_NETWORK`.
  */
 export function withPaidRouteEnvOverrides(
   rows: readonly PaidRouteRow[],
@@ -227,11 +239,21 @@ export function withPaidRouteEnvOverrides(
   }
   let changed = false;
   const next = rows.map((row) => {
-    if (row.kind !== "mcp" || row.slug !== "btc-insights" || row.enabled) {
+    if (row.kind !== "mcp" || row.slug !== "btc-insights") {
+      return row;
+    }
+    const network = overrides.network ?? row.network;
+    const price = overrides.sessionPrice ?? row.price;
+    if (row.enabled && network === row.network && price === row.price) {
       return row;
     }
     changed = true;
-    return { ...row, enabled: true };
+    return {
+      ...row,
+      enabled: true,
+      network,
+      price,
+    };
   });
   return changed ? next : rows;
 }

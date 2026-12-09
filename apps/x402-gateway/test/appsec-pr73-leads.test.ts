@@ -304,8 +304,8 @@ describe("#73 L1 — overlay closes free MCP (no IdP/registry)", () => {
   });
 });
 
-describe("#73 L2 — flag needs Sepolia + CDP; validator is wrangler-only", () => {
-  it("production-shaped pin stays closed even when flag is true", () => {
+describe("#73 L2 — flag needs CDP + (Sepolia | mainnet+opt-in); validator is wrangler-only", () => {
+  it("stub / mainnet-without-opt-in stays closed even when flag is true", () => {
     expect(
       paidMcpBtcInsightsEnabled({
         X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
@@ -343,11 +343,22 @@ describe("#73 L2 — flag needs Sepolia + CDP; validator is wrangler-only", () =
     expect(findPaidRoute(rows, "mcp", "btc-insights")?.enabled).toBe(true);
   });
 
+  it("mainnet + MAINNET_OPT_IN + CDP + flag opens overlay", () => {
+    expect(
+      paidMcpBtcInsightsEnabled({
+        X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+        X402_SETTLE_MODE: "cdp",
+        X402_NETWORK: "eip155:8453",
+        X402_MAINNET_OPT_IN: "true",
+      }),
+    ).toBe(true);
+  });
+
   it("BLOCKING RESIDUAL: SERVICE_NAME does not bind staging identity", () => {
     // Not a regression lock of "safe". Documents an open AppSec L2 residual:
-    // enablement is flag∧Sepolia∧CDP only — SERVICE_NAME / Worker name is ignored.
+    // enablement is flag∧CDP∧(Sepolia|mainnet+opt-in) — SERVICE_NAME ignored.
     // Binding to X402_DEPLOYMENT_TIER or worker identity needs a runtime change
-    // (out of this tests-only PR). Production-shaped pins stay closed above.
+    // (out of this tests-only PR). Stub / mainnet-without-opt-in stay closed above.
     // validate-x402-config.mjs only reads wrangler.json — not live bindings.
     const stagingShape = {
       X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",

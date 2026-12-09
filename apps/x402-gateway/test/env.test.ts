@@ -190,7 +190,7 @@ describe("x402 env resolution", () => {
     ).toBe(false);
   });
 
-  it("requires staging Sepolia + CDP pin with the btc-insights flag", () => {
+  it("requires CDP + (Sepolia | mainnet+MAINNET_OPT_IN) with the btc-insights flag", () => {
     expect(
       paidMcpBtcInsightsEnabled({
         X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
@@ -198,7 +198,7 @@ describe("x402 env resolution", () => {
         X402_NETWORK: "eip155:84532",
       }),
     ).toBe(true);
-    // Flag alone on production-shaped pin stays closed.
+    // Flag alone on stub / mainnet-without-opt-in stays closed.
     expect(
       paidMcpBtcInsightsEnabled({
         X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
@@ -220,6 +220,15 @@ describe("x402 env resolution", () => {
         X402_NETWORK: "eip155:84532",
       }),
     ).toBe(false);
+    // Q4 / Gate B1-analogue: mainnet + opt-in + CDP + flag opens overlay.
+    expect(
+      paidMcpBtcInsightsEnabled({
+        X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+        X402_SETTLE_MODE: "cdp",
+        X402_NETWORK: "eip155:8453",
+        X402_MAINNET_OPT_IN: "true",
+      }),
+    ).toBe(true);
   });
 
   it("keeps paid MCP session settle founder-gated (default-off)", () => {
@@ -241,7 +250,17 @@ describe("x402 env resolution", () => {
         X402_NETWORK: "eip155:84532",
       }),
     ).toBe(true);
-    // Mainnet pin stays closed even with settle arm + secrets.
+    // Mainnet without opt-in stays closed even with settle arm + secrets.
+    expect(
+      paidMcpSessionSettleEnabled({
+        ...secrets,
+        X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+        X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
+        X402_SETTLE_MODE: "cdp",
+        X402_NETWORK: "eip155:8453",
+      }),
+    ).toBe(false);
+    // Mainnet + MAINNET_OPT_IN + settle arm + secrets opens (Q4 C4).
     expect(
       paidMcpSessionSettleEnabled({
         ...secrets,
@@ -251,7 +270,7 @@ describe("x402 env resolution", () => {
         X402_NETWORK: "eip155:8453",
         X402_MAINNET_OPT_IN: "true",
       }),
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("keeps product price distinct from diagnostic ping price", () => {
