@@ -402,8 +402,9 @@ export function entitlementFailReasonCode(
     case "rejected": {
       // Allowlist-parse Autopilot adapter mismatch messages into Worker-authored
       // codes (Q5: CF Observability showed bare reason=rejected with no fields).
+      // Accept optional spaces after commas (`network, amount, pay_to`).
       const mismatch =
-        /^settle evidence does not match configured expectation: ([a-z_,]+)$/.exec(
+        /^settle evidence does not match configured expectation:\s*(.+)$/.exec(
           msg,
         );
       if (mismatch) {

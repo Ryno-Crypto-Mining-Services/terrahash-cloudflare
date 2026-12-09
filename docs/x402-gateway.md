@@ -286,11 +286,15 @@ handoff still applies
    may rewrite the Request hostname). The proxy is default-deny: path must
    be under `/registry/`, methods are limited to GET/HEAD/POST/DELETE, and
    only an explicit header allowlist is forwarded (Cookie / `cf-access-*` /
-   Host never pass). Workers observability invocation logs stay off until
-   telemetry is approved. That script name is the ops identity
-   pin. HTTP service bindings **cannot** target an arbitrary external
-   hostname or URL — use hostname split for non-Worker registry origins.
-   Production remains unbound until Elvis yes.
+   Host never pass). Registry-proxy observability: persisted **console**
+   logs may be on (`enabled` + `persist`) for hop status/`x-request-id`
+   diagnosis; keep **`invocation_logs=false`** so Workers Observability
+   does not store request headers (`X-TerraHash-Payment-Context`,
+   `mcp-session-id`). App code never logs Authorization/body/Payment-Context.
+   That script name is the ops identity pin. HTTP service bindings
+   **cannot** target an arbitrary external hostname or URL — use hostname
+   split for non-Worker registry origins. Production remains unbound until
+   Elvis yes.
 
 ```jsonc
 {

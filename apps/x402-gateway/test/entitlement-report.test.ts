@@ -732,6 +732,12 @@ describe("Gate 2 MCP session entitlement report", () => {
         "settle evidence does not match configured expectation: network,amount,pay_to",
       ),
     ).toBe("rejected_expectation_mismatch_amount_network_pay_to");
+    expect(
+      entitlementFailReasonCode(
+        "rejected",
+        "settle evidence does not match configured expectation: network, amount, pay_to",
+      ),
+    ).toBe("rejected_expectation_mismatch_amount_network_pay_to");
     expect(entitlementFailReasonCode("rejected", "nope")).toBe("rejected");
   });
 

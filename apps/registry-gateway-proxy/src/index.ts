@@ -7,8 +7,11 @@
  * rebuild https://ALLOWED_REGISTRY_HOST + path/query before upstream fetch.
  *
  * Service-binding target for staging/production (wrangler env name is the
- * ops pin). No Access/DNS/Tunnel changes. Observability logs may be on for
- * hop diagnosis — never log bodies, Authorization, or credentials.
+ * ops pin). No Access/DNS/Tunnel changes. Persisted **console** logs may be
+ * on for hop diagnosis (`observability.logs.enabled` + `persist`); keep
+ * `invocation_logs=false` so CF does not store Payment-Context /
+ * mcp-session-id request headers. Never log bodies, Authorization, or
+ * credentials.
  *
  * AppSec #90: path prefix + method allowlist + header allowlist (default-deny).
  */
@@ -183,9 +186,23 @@ export default {
     if (typeof fetchImpl !== "function") {
       return new Response("Fetch unavailable", { status: 500 });
     }
-    return Reflect.apply(fetchImpl, globalThis, [
-      target,
-      init,
-    ]) as Promise<Response>;
+    const requestId = request.headers.get("x-request-id")?.trim() || "-";
+    let upstream: Response;
+    try {
+      upstream = (await Reflect.apply(fetchImpl, globalThis, [
+        target,
+        init,
+      ])) as Response;
+    } catch (error) {
+      console.warn(
+        `[registry-gateway-proxy] event=upstream_fetch_throw method=${method} path=${canonicalPath} request_id=${requestId}`,
+      );
+      throw error;
+    }
+    // Ops visibility without CF invocation header dumps (AppSec MEDIUM on #97).
+    console.warn(
+      `[registry-gateway-proxy] event=upstream_response method=${method} path=${canonicalPath} status=${upstream.status} request_id=${requestId}`,
+    );
+    return upstream;
   },
 };

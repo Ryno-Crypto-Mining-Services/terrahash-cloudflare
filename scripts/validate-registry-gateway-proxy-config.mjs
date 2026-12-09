@@ -38,13 +38,16 @@ if (config.vars?.ORIGIN_BASE_URL !== undefined) {
   throw new Error("registry-gateway-proxy must not define ORIGIN_BASE_URL.");
 }
 const logs = config.observability?.logs;
+// AppSec: console logs may persist for hop diagnosis, but invocation_logs
+// must stay off — CF invocation events store request headers including
+// X-TerraHash-Payment-Context / mcp-session-id (not covered by auth redaction).
 if (
   logs?.enabled !== true ||
-  logs?.invocation_logs !== true ||
+  logs?.invocation_logs !== false ||
   logs?.persist !== true
 ) {
   throw new Error(
-    "registry-gateway-proxy must enable Workers observability logs (enabled/invocation_logs/persist) for Gate 2 paid-MCP diagnosis; never log Authorization/body values in app code.",
+    "registry-gateway-proxy must enable persisted console logs (enabled+persist) with invocation_logs=false (no request-header dumps); never log Authorization/body/Payment-Context in app code.",
   );
 }
 
