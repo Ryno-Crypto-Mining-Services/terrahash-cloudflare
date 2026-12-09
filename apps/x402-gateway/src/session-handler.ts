@@ -1289,9 +1289,10 @@ export async function handlePaidSessionRequest(
   let deferredRemintFailedForJti = false;
   let deferredRemintPaydigestSlot: IdpRemintSlot | null = null;
   /**
-   * Leader-only: release opening-hop coalesce after grant is durable (or hop
-   * failed). Waiters await the held promise so they cannot re-lead in the
-   * settle→put window (AppSec #99).
+   * Leader-only: release opening-hop coalesce after the opening hop is counted
+   * (deferred callCap increment) or the hop failed. Waiters await the held
+   * promise so they cannot re-lead in settle→put or steal cap before the
+   * leader increments (AppSec #99).
    */
   let finishOpeningCoalesce: (() => void) | null = null;
   const signatureHeader = extractPaymentSignature(request);
@@ -1642,6 +1643,7 @@ export async function handlePaidSessionRequest(
 
   let grant: SessionGrant | null = null;
   let sessionJwt = "";
+  let grantDurable = false;
   try {
     grant = await deps.store.getByIdempotency(
       paymentOrChallenge.idempotencyKey,
@@ -1655,6 +1657,7 @@ export async function handlePaidSessionRequest(
       // Isolate settle-proof cache can outlive a revoke. Refuse remint on the
       // same paydigest; buyer needs a new PAYMENT-SIGNATURE (Copilot #76).
       forgetSettledProof(proofCacheKey);
+      finishOpeningCoalesce?.();
       return challenge402(row, requestId);
     }
 
@@ -1707,13 +1710,18 @@ export async function handlePaidSessionRequest(
       // Settle-proof cache is settle→persist only (Copilot #76).
       forgetSettledProof(proofCacheKey);
     }
+    grantDurable = true;
   } finally {
-    // Grant is durable (or lookup/put threw / revoked). Release waiters —
-    // they must not become a second pre-increment hop leader (AppSec #99).
-    finishOpeningCoalesce?.();
+    // Opening-hop leaders keep coalesce held through deferred callCap
+    // increment so waiters cannot steal the unit and run a second registry
+    // hop (AppSec #99). Release on non-deferred paths or grant failures.
+    if (!deferredUpstream || !grantDurable) {
+      finishOpeningCoalesce?.();
+    }
   }
 
   if (!grant || grant.revoked) {
+    finishOpeningCoalesce?.();
     return challenge402(row, requestId);
   }
 
@@ -1775,73 +1783,79 @@ export async function handlePaidSessionRequest(
   if (deferredUpstream) {
     // Count the delivered opening call against the new grant, then apply the
     // same streaming/SSE disposition as the post-settle forward path.
-    const reservationId = newReservationId();
-    let reservedAtMs = nowMs;
+    // Keep opening coalesce held until this increment settles so waiters
+    // cannot consume callCap and forward a second tools/call (AppSec #99).
     try {
-      const reserved = await deps.store.increment(
-        grant.jti,
-        nowMs,
-        reservationId,
-      );
-      if (!reserved.ok) {
-        // Never return an uncounted opening hop body (AppSec #98 medium).
+      const reservationId = newReservationId();
+      let reservedAtMs = nowMs;
+      try {
+        const reserved = await deps.store.increment(
+          grant.jti,
+          nowMs,
+          reservationId,
+        );
+        if (!reserved.ok) {
+          // Never return an uncounted opening hop body (AppSec #98 medium).
+          cancelUpstreamBody(deferredUpstream);
+          console.warn(
+            `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"} call_cap=exhausted`,
+          );
+          return withHeaders(
+            challenge402(row, requestId),
+            requestId,
+            sessionJwt,
+            paymentResponseHeader,
+          );
+        }
+        reservedAtMs = reserved.reservedAtMs;
+      } catch {
         cancelUpstreamBody(deferredUpstream);
         console.warn(
-          `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"} call_cap=exhausted`,
+          `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"} ledger=unavailable`,
         );
         return withHeaders(
-          challenge402(row, requestId),
+          jsonResponse(
+            {
+              error: "session_ledger_unavailable",
+              message:
+                "Fail closed: session ledger unreachable after paid delivery.",
+            },
+            503,
+            requestId,
+          ),
           requestId,
           sessionJwt,
           paymentResponseHeader,
         );
       }
-      reservedAtMs = reserved.reservedAtMs;
-    } catch {
-      cancelUpstreamBody(deferredUpstream);
       console.warn(
-        `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"} ledger=unavailable`,
+        `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"}`,
       );
-      return withHeaders(
-        jsonResponse(
-          {
-            error: "session_ledger_unavailable",
-            message:
-              "Fail closed: session ledger unreachable after paid delivery.",
-          },
-          503,
-          requestId,
-        ),
+      return finishReservedPaidUpstream(
+        deps.store,
+        grant.jti,
+        reservedAtMs,
+        reservationId,
+        deferredUpstream,
         requestId,
         sessionJwt,
+        paidUpstreamErrorResponse(requestId, sessionJwt, {
+          paymentResponseHeader,
+        }),
         paymentResponseHeader,
+        {
+          settleRef: grant.settleRef,
+          payer: grant.payer,
+          slug: row.slug,
+          kind: row.kind,
+          price: row.price,
+          onPaidUndelivered: deps.onPaidUndelivered,
+          toolName: toolsCallName,
+        },
       );
+    } finally {
+      finishOpeningCoalesce?.();
     }
-    console.warn(
-      `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"}`,
-    );
-    return finishReservedPaidUpstream(
-      deps.store,
-      grant.jti,
-      reservedAtMs,
-      reservationId,
-      deferredUpstream,
-      requestId,
-      sessionJwt,
-      paidUpstreamErrorResponse(requestId, sessionJwt, {
-        paymentResponseHeader,
-      }),
-      paymentResponseHeader,
-      {
-        settleRef: grant.settleRef,
-        payer: grant.payer,
-        slug: row.slug,
-        kind: row.kind,
-        price: row.price,
-        onPaidUndelivered: deps.onPaidUndelivered,
-        toolName: toolsCallName,
-      },
-    );
   }
 
   // Remint slot before buyer increment (Copilot #87): exhausted limiter must
