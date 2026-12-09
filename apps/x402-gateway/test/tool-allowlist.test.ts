@@ -21,11 +21,12 @@ describe("tool-allowlist", () => {
         method: "tools/call",
         body: {
           method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
+          params: { name: "get_network_hashrate", arguments: {} },
         },
-        allowedTools: ["get_network_overview"],
+        allowedTools: ["get_network_hashrate"],
+        rowKind: "mcp",
       }),
-    ).toEqual({ ok: true, name: "get_network_overview" });
+    ).toEqual({ ok: true, name: "get_network_hashrate" });
   });
 
   it("rejects names outside the allowlist", () => {
@@ -36,7 +37,8 @@ describe("tool-allowlist", () => {
           method: "tools/call",
           params: { name: "evil_tool" },
         },
-        allowedTools: ["get_network_overview"],
+        allowedTools: ["get_network_hashrate"],
+        rowKind: "mcp",
       }),
     ).toEqual({ ok: false, reason: "tools_call_name_not_allowed" });
   });
@@ -47,24 +49,40 @@ describe("tool-allowlist", () => {
         method: "tools/call",
         body: {
           method: "tools/call",
-          params: { name: "get_network_overview" },
+          params: { name: "get_network_hashrate" },
         },
         allowedTools: [],
+        rowKind: "mcp",
       }),
     ).toEqual({ ok: false, reason: "tools_call_allowlist_unconfigured" });
   });
 
-  it("requires name only when allowlist is omitted", () => {
+  it("fails closed when mcp allowlist is omitted", () => {
     expect(
       assertAllowedToolsCall({
         method: "tools/call",
         body: {
           method: "tools/call",
-          params: { name: "get_network_overview" },
+          params: { name: "get_network_hashrate" },
         },
         allowedTools: undefined,
+        rowKind: "mcp",
       }),
-    ).toEqual({ ok: true, name: "get_network_overview" });
+    ).toEqual({ ok: false, reason: "tools_call_allowlist_unconfigured" });
+  });
+
+  it("requires name only when agent allowlist is omitted", () => {
+    expect(
+      assertAllowedToolsCall({
+        method: "tools/call",
+        body: {
+          method: "tools/call",
+          params: { name: "get_network_hashrate" },
+        },
+        allowedTools: undefined,
+        rowKind: "agent",
+      }),
+    ).toEqual({ ok: true, name: "get_network_hashrate" });
   });
 
   it("ignores non-tools/call methods", () => {
@@ -73,6 +91,7 @@ describe("tool-allowlist", () => {
         method: "initialize",
         body: { method: "initialize" },
         allowedTools: undefined,
+        rowKind: "mcp",
       }),
     ).toEqual({ ok: true, name: null });
   });

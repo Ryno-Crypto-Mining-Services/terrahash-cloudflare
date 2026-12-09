@@ -59,6 +59,11 @@ function enabledRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
     sessionCallCap: 5,
     sessionRateLimit: 10,
     requiredScope: "mcp-servers-restricted/dummy-fixture",
+    allowedTools: [
+      "fixture_tool",
+      "get_network_overview",
+      "get_network_hashrate",
+    ],
     ...overrides,
   };
 }
@@ -220,7 +225,7 @@ describe("AppSec PR #83 Lead 1 — charge-on-Promise after body recorded", () =>
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "ping" },
+          params: { name: "fixture_tool", arguments: {} },
         }),
       }),
       "rid-l2",

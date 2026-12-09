@@ -31,12 +31,14 @@ export function extractToolsCallName(
 
 /**
  * Require `params.name` on the slug allowlist for `tools/call`.
- * Empty allowlist fails closed (misconfigured route).
+ * MCP rows fail closed when allowlist is missing or empty; agent rows may
+ * omit the field and only require a non-empty name.
  */
 export function assertAllowedToolsCall(input: {
   method: string;
   body: Record<string, unknown>;
   allowedTools: readonly string[] | undefined;
+  rowKind: "mcp" | "agent";
 }): ToolsCallNameResult | { ok: true; name: null } {
   if (input.method.trim() !== "tools/call") {
     return { ok: true, name: null };
@@ -45,9 +47,11 @@ export function assertAllowedToolsCall(input: {
   if (!extracted.ok) {
     return extracted;
   }
-  // Production MCP rows set allowedTools from config. When omitted (unit
-  // fixtures / agent routes), require a non-empty name only.
   if (input.allowedTools === undefined) {
+    if (input.rowKind === "mcp") {
+      return { ok: false, reason: "tools_call_allowlist_unconfigured" };
+    }
+    // Agent routes may omit allowedTools; still require a non-empty name.
     return extracted;
   }
   if (input.allowedTools.length === 0) {

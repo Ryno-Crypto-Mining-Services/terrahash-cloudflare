@@ -21,8 +21,9 @@ export type PaidRouteRow = {
   sessionRateLimit: number;
   requiredScope: string;
   /**
-   * MCP `tools/call` allowlist (params.name). Required when kind=mcp and the
-   * route accepts tools/call; empty/missing fails closed at request time.
+   * MCP `tools/call` allowlist (`params.name`). Required for `kind=mcp`
+   * (validated at table load). Empty list fails closed at request time.
+   * Optional for `kind=agent`.
    */
   allowedTools?: readonly string[];
 };
@@ -180,7 +181,12 @@ export function validatePaidRoutes(raw: unknown): PaidRouteValidation {
     seen.add(key);
 
     let allowedTools: string[] | undefined;
-    if (entry.allowedTools !== undefined) {
+    if (entry.allowedTools === undefined) {
+      if (kindRaw === "mcp") {
+        errors.push(`row[${index}].allowedTools is required for kind=mcp`);
+        return;
+      }
+    } else {
       if (!Array.isArray(entry.allowedTools)) {
         errors.push(`row[${index}].allowedTools must be an array of strings`);
         return;

@@ -75,6 +75,11 @@ function enabledRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
     sessionCallCap: 5,
     sessionRateLimit: 10,
     requiredScope: "mcp-servers-restricted/dummy-fixture",
+    allowedTools: [
+      "fixture_tool",
+      "get_network_overview",
+      "get_network_hashrate",
+    ],
     ...overrides,
   };
 }
@@ -136,6 +141,29 @@ describe("paid-routes schema", () => {
       },
     ]);
     expect(result.ok).toBe(false);
+  });
+
+  it("requires allowedTools for kind=mcp", () => {
+    const result = validatePaidRoutes([
+      {
+        slug: "x",
+        kind: "mcp",
+        price: "$0.01",
+        network: "eip155:84532",
+        enabled: false,
+        gatewayPath: "/x",
+        sessionWindowSeconds: 600,
+        sessionCallCap: 5,
+        sessionRateLimit: 2,
+        requiredScope: "mcp-servers-restricted/x",
+      },
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(
+        result.errors.some((e) => e.includes("allowedTools is required")),
+      ).toBe(true);
+    }
   });
 
   it("rejects unrestricted scope", () => {
@@ -646,7 +674,7 @@ describe("upstream headers + allowlist", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
+          params: { name: "fixture_tool", arguments: {} },
         }),
       }),
       "rid-paid-settle-inject",
@@ -700,7 +728,7 @@ describe("upstream headers + allowlist", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
+          params: { name: "fixture_tool", arguments: {} },
         }),
       }),
       "rid-f2-open",
@@ -729,7 +757,7 @@ describe("upstream headers + allowlist", () => {
           jsonrpc: "2.0",
           id: 2,
           method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
+          params: { name: "fixture_tool", arguments: {} },
         }),
       }),
       "rid-f2-reuse-ok",
@@ -769,7 +797,7 @@ describe("upstream headers + allowlist", () => {
           jsonrpc: "2.0",
           id: 3,
           method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
+          params: { name: "fixture_tool", arguments: {} },
         }),
       }),
       "rid-f2-reuse-502",
@@ -888,7 +916,10 @@ describe("session handler acceptance", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
+          params: {
+            name: "get_network_hashrate",
+            arguments: { sma: "30D", span: "1M" },
+          },
         }),
       }),
       "rid-btc-overlay",

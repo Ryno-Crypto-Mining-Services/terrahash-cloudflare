@@ -41,6 +41,11 @@ function btcRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
     sessionCallCap: 100,
     sessionRateLimit: 10,
     requiredScope: "mcp-servers-restricted/btc-insights",
+    allowedTools: [
+      "fixture_tool",
+      "get_network_overview",
+      "get_network_hashrate",
+    ],
     ...overrides,
   };
 }

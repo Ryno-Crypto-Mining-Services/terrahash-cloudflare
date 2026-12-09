@@ -61,7 +61,8 @@
     "sessionWindowSeconds": 3600,
     "sessionCallCap": 50,
     "sessionRateLimit": 5,
-    "requiredScope": "mcp-servers-restricted/profitability-advisor"
+    "requiredScope": "mcp-servers-restricted/profitability-advisor",
+    "allowedTools": ["estimate_mining_profitability"]
   },
   {
     "slug": "dummy-fixture",
@@ -73,6 +74,7 @@
     "sessionWindowSeconds": 600,
     "sessionCallCap": 5,
     "sessionRateLimit": 2,
-    "requiredScope": "mcp-servers-restricted/dummy-fixture"
+    "requiredScope": "mcp-servers-restricted/dummy-fixture",
+    "allowedTools": ["fixture_tool"]
   }
 ]

@@ -488,7 +488,7 @@ export function createPaidUndeliveredReporter(options: {
       return;
     }
     try {
-      await reportSessionSettleEvidence({
+      const result = await reportSessionSettleEvidence({
         client: options.client,
         settleRef: input.settleRef,
         network: options.network,
@@ -510,6 +510,18 @@ export function createPaidUndeliveredReporter(options: {
           denial_reason: input.reason.replace(/[^a-zA-Z0-9_.:-]/g, "_"),
         },
       });
+      if (result.kind === "disabled") {
+        // Replayed / refused settle_id must not look like a successful mark.
+        console.warn(
+          `[x402-session] event=paid_undelivered_skipped request_id=${input.requestId} reason=disabled tx=${input.settleRef.startsWith("tx:") ? input.settleRef.slice(3) : "-"}`,
+        );
+        return;
+      }
+      if (result.kind === "transport_error" || result.kind === "rejected") {
+        console.warn(
+          `[x402-session] event=paid_undelivered_report_fail request_id=${input.requestId} reason=${entitlementFailReasonCode(result.kind, result.message)}`,
+        );
+      }
     } catch {
       console.warn(
         `[x402-session] event=paid_undelivered_report_fail request_id=${input.requestId}`,

@@ -974,6 +974,7 @@ export async function handlePaidSessionRequest(
     method: parsed.method,
     body: parsed.body,
     allowedTools: row.allowedTools,
+    rowKind: row.kind,
   });
   if (!toolsCallGate.ok) {
     return jsonResponse({ error: toolsCallGate.reason }, 400, requestId);
@@ -1186,6 +1187,8 @@ export async function handlePaidSessionRequest(
       );
       return paidUpstreamErrorResponseLogged(requestId, existingToken);
     }
+    // Session reuse: settle_id was already reported ok at grant create —
+    // do not re-post paid_undelivered under the same settle_id (Luxor).
     return finishReservedPaidUpstream(
       deps.store,
       verified.claims.jti,
@@ -1195,16 +1198,6 @@ export async function handlePaidSessionRequest(
       requestId,
       existingToken,
       paidUpstreamErrorResponse(requestId, existingToken),
-      undefined,
-      {
-        settleRef: verified.claims.settle_ref,
-        payer: verified.claims.sub,
-        slug: row.slug,
-        kind: row.kind,
-        price: row.price,
-        onPaidUndelivered: deps.onPaidUndelivered,
-        toolName: toolsCallName,
-      },
     );
   }
 
@@ -1838,6 +1831,8 @@ export async function handlePaidSessionRequest(
   // Buyer already paid and grant exists — still return the session token on
   // upstream_error so the client can retry within the entitlement window.
   // Do not echo upstream_status (internal registry/IdP codes).
+  // Grant already reported ok (opening settle / replay) — undelivered marks
+  // stay on the deferred-settle opening path only (Luxor settle_id conflict).
   return finishReservedPaidUpstream(
     deps.store,
     grant.jti,
@@ -1850,15 +1845,6 @@ export async function handlePaidSessionRequest(
       paymentResponseHeader,
     }),
     paymentResponseHeader,
-    {
-      settleRef: grant.settleRef,
-      payer: grant.payer,
-      slug: row.slug,
-      kind: row.kind,
-      price: row.price,
-      onPaidUndelivered: deps.onPaidUndelivered,
-      toolName: toolsCallName,
-    },
   );
 }
 

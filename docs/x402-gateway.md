@@ -292,13 +292,19 @@ handoff still applies
    does not store request headers (`X-TerraHash-Payment-Context`,
    `mcp-session-id`). App code never logs Authorization/body/Payment-Context.
 
-**Gate 2 Q5 paid MCP hardening (session Path B):** unpaid `tools/call`
-requires allowlisted `params.name` before any 402. Armed Exact flow is
+**Gate 2 Q5 paid MCP hardening (session Path B):** for `kind=mcp`,
+`tools/call` requires a configured non-empty `allowedTools` list and a
+matching `params.name` before any 402 (missing allowlist fails closed).
+Prefer a real allowlisted tool for paid verify (e.g.
+`get_network_hashrate` with `{"sma":"30D","span":"1M"}`) — never bare
+`{"method":"tools/call"}` without `params.name`. Armed Exact flow is
 **verify → registry hop → settle on 2xx** (no charge on registry 403).
-Upstream authz deny maps to **424** `registry_forbidden` (not 502).
-Residual settle-without-delivery writes a `paid_undelivered` ledger mark
-and keeps the session grant for free retry. MCP session DELETE **405** is
-treated as successful teardown.
+Settle failure after a 2xx hop returns the payment error (cancels the
+unpaid upstream body). Upstream authz deny maps to **424**
+`registry_forbidden` (not 502). Residual settle-without-delivery on the
+**deferred-settle opening** path may write a `paid_undelivered` ledger
+mark; session-reuse does not re-post under the same `settle_id`. MCP
+session DELETE **405** is treated as successful teardown.
 That script name is the ops identity pin. HTTP service bindings
 **cannot** target an arbitrary external hostname or URL — use hostname
 split for non-Worker registry origins. Production remains unbound until

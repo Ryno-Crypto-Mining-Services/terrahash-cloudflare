@@ -392,6 +392,11 @@ describe("Bugbot — put winner JWT matches stored jti", () => {
             sessionCallCap: 5,
             sessionRateLimit: 10,
             requiredScope: "mcp-servers-restricted/dummy-fixture",
+            allowedTools: [
+              "fixture_tool",
+              "get_network_overview",
+              "get_network_hashrate",
+            ],
           },
         ],
         store: racingStore,

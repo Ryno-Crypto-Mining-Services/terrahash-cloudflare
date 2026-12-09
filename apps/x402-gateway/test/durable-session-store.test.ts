@@ -39,6 +39,11 @@ function enabledRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
     sessionCallCap: 10,
     sessionRateLimit: 60,
     requiredScope: "mcp-servers-restricted/dummy-fixture",
+    allowedTools: [
+      "fixture_tool",
+      "get_network_overview",
+      "get_network_hashrate",
+    ],
     gatewayPath: "/servers/dummy-fixture",
     ...overrides,
   };
