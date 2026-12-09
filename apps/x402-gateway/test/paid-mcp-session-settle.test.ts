@@ -7,6 +7,7 @@ import { SELF } from "cloudflare:test";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   decodePaymentRequiredHeader,
+  decodePaymentResponseHeader,
   encodePaymentSignatureHeader,
 } from "@x402/core/http";
 import { resetSessionCdpServerCacheForTests } from "../src/cdp-session-gate";
@@ -115,7 +116,14 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
         hopLog.push("registry-tools-call");
         return Response.json(
           { jsonrpc: "2.0", id: 1, result: { ok: true } },
-          { status: 200 },
+          {
+            status: 200,
+            headers: {
+              // Origin must not be able to forge settle proof (AppSec #93).
+              "PAYMENT-RESPONSE": "forged-registry-settle",
+              "X-PAYMENT-RESPONSE": "forged-registry-settle-v1",
+            },
+          },
         );
       }
 
@@ -236,6 +244,17 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
 
     expect(paid.status).toBe(200);
     expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    // Authoritative x402 settle proof for buyers (not JWT-only).
+    const paymentResponse = paid.headers.get("PAYMENT-RESPONSE");
+    expect(paymentResponse).toBeTruthy();
+    expect(paymentResponse).not.toBe("forged-registry-settle");
+    // Forged X-PAYMENT-RESPONSE must not ride beside Worker settle proof.
+    expect(paid.headers.get("x-payment-response")).toBeNull();
+    const decodedSettle = decodePaymentResponseHeader(paymentResponse!);
+    expect(decodedSettle.success).toBe(true);
+    expect(decodedSettle.transaction).toBe(TX.toLowerCase());
+    expect(decodedSettle.network).toBe("eip155:84532");
+    expect(paid.headers.get("Cache-Control")).toBe("private, no-store");
     // Upstream mcp-session-id must stay Worker-internal.
     expect(paid.headers.get("mcp-session-id")).toBeNull();
     expect(verifyCalls).toBeGreaterThanOrEqual(1);

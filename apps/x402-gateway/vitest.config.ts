@@ -24,6 +24,7 @@ export default defineConfig({
             "test/product-delivery.test.ts",
             "test/public-chain.test.ts",
             "test/settle-evidence.test.ts",
+            "test/payment-response.test.ts",
             "test/entitlement-report.test.ts",
             "test/cdp-session-gate.test.ts",
             "test/session-mvp.test.ts",

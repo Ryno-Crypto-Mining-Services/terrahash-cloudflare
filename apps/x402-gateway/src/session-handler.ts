@@ -56,6 +56,10 @@ import {
   type SessionStore,
 } from "./session-store";
 import {
+  encodePaymentResponseFromSettleRef,
+  PAYMENT_RESPONSE_HEADER,
+} from "./payment-response";
+import {
   cancelUpstreamBody,
   sanitizeUpstreamResponseHeaders,
   SESSION_TOKEN_HEADER,
@@ -403,25 +407,40 @@ export function idpRemintFailureCountForTests(jti: string): number {
 function remintRateLimitedResponse(
   requestId: string,
   sessionToken?: string,
+  paymentResponseHeader?: string,
 ): Response {
   return withHeaders(
     jsonResponse({ error: "idp_remint_rate_limited" }, 429, requestId),
     requestId,
     sessionToken,
+    paymentResponseHeader,
   );
 }
 
 const REQUEST_ID_HEADER = "X-Request-ID";
 
+/**
+ * Attach request id, optional Layer B session token, and optional x402
+ * ``PAYMENT-RESPONSE`` (authoritative settle proof for buyers).
+ *
+ * ``PAYMENT-RESPONSE`` is only attached on settle/grant-opening payment hops
+ * (not session-token reuse). Session responses are never shared-cacheable.
+ */
 function withHeaders(
   response: Response,
   requestId: string,
   sessionToken?: string,
+  paymentResponseHeader?: string,
 ): Response {
   const headers = sanitizeUpstreamResponseHeaders(response.headers);
   headers.set(REQUEST_ID_HEADER, requestId);
+  // Paid-session responses must stay private; no-store matches jsonResponse.
+  headers.set("Cache-Control", "private, no-store");
   if (sessionToken) {
     headers.set(SESSION_TOKEN_HEADER, sessionToken);
+  }
+  if (paymentResponseHeader) {
+    headers.set(PAYMENT_RESPONSE_HEADER, paymentResponseHeader);
   }
   return new Response(response.body, {
     status: response.status,
@@ -448,6 +467,7 @@ function streamingRejectResponse(
   reason: SseCoerceReason,
   contentType: string,
   sessionToken?: string,
+  paymentResponseHeader?: string,
 ): Response {
   logPostGrantStreamReject(
     requestId,
@@ -464,7 +484,12 @@ function streamingRejectResponse(
     body.session_issued = true;
   }
   return markWorkerAuthoredUpstreamError(
-    withHeaders(jsonResponse(body, 502, requestId), requestId, sessionToken),
+    withHeaders(
+      jsonResponse(body, 502, requestId),
+      requestId,
+      sessionToken,
+      paymentResponseHeader,
+    ),
   );
 }
 
@@ -477,19 +502,31 @@ async function passUpstreamOrRejectStream(
   upstream: Response,
   requestId: string,
   sessionToken?: string,
+  paymentResponseHeader?: string,
 ): Promise<Response> {
   const disposition = await disposeStreamingUpstream(upstream);
   switch (disposition.kind) {
     case "passthrough":
-      return withHeaders(disposition.response, requestId, sessionToken);
+      return withHeaders(
+        disposition.response,
+        requestId,
+        sessionToken,
+        paymentResponseHeader,
+      );
     case "json":
-      return withHeaders(disposition.response, requestId, sessionToken);
+      return withHeaders(
+        disposition.response,
+        requestId,
+        sessionToken,
+        paymentResponseHeader,
+      );
     case "reject":
       return streamingRejectResponse(
         requestId,
         disposition.reason,
         disposition.contentType,
         sessionToken,
+        paymentResponseHeader,
       );
     default: {
       const _exhaustive: never = disposition;
@@ -599,6 +636,7 @@ async function withSessionOnWorkerAuthoredError(
   upstream: Response,
   requestId: string,
   sessionToken: string,
+  paymentResponseHeader?: string,
 ): Promise<Response> {
   const body: Record<string, unknown> = { error: "upstream_error" };
   try {
@@ -632,6 +670,7 @@ async function withSessionOnWorkerAuthoredError(
     jsonResponse(body, 502, requestId),
     requestId,
     sessionToken,
+    paymentResponseHeader,
   );
 }
 
@@ -644,6 +683,7 @@ async function finishReservedPaidUpstream(
   requestId: string,
   sessionToken: string | undefined,
   upstreamError: Response,
+  paymentResponseHeader?: string,
 ): Promise<Response> {
   const hopSent = wasPaidHopDispatched(upstream);
   if (upstream.status >= 400) {
@@ -657,6 +697,7 @@ async function finishReservedPaidUpstream(
         upstream,
         requestId,
         sessionToken,
+        paymentResponseHeader,
       );
     }
     if (sessionToken) {
@@ -671,11 +712,21 @@ async function finishReservedPaidUpstream(
   switch (disposition.kind) {
     case "passthrough":
       await clearKeptReservation(store, jti, reservationId);
-      return withHeaders(disposition.response, requestId, sessionToken);
+      return withHeaders(
+        disposition.response,
+        requestId,
+        sessionToken,
+        paymentResponseHeader,
+      );
     case "json":
       // Single-event SSE/NDJSON coerced to JSON-RPC — treat as successful hop.
       await clearKeptReservation(store, jti, reservationId);
-      return withHeaders(disposition.response, requestId, sessionToken);
+      return withHeaders(
+        disposition.response,
+        requestId,
+        sessionToken,
+        paymentResponseHeader,
+      );
     case "reject": {
       // Multi-event / invalid stream after a dispatched hop — keep the unit.
       if (!hopSent) {
@@ -688,6 +739,7 @@ async function finishReservedPaidUpstream(
         disposition.reason,
         disposition.contentType,
         sessionToken,
+        paymentResponseHeader,
       );
     }
     default: {
@@ -700,7 +752,7 @@ async function finishReservedPaidUpstream(
 function paidUpstreamErrorResponse(
   requestId: string,
   sessionToken?: string,
-  options?: { log?: boolean },
+  options?: { log?: boolean; paymentResponseHeader?: string },
 ): Response {
   const body: Record<string, unknown> = { error: "upstream_error" };
   if (sessionToken) {
@@ -716,6 +768,7 @@ function paidUpstreamErrorResponse(
     jsonResponse(body, 502, requestId),
     requestId,
     sessionToken,
+    options?.paymentResponseHeader,
   );
 }
 
@@ -723,8 +776,12 @@ function paidUpstreamErrorResponse(
 function paidUpstreamErrorResponseLogged(
   requestId: string,
   sessionToken?: string,
+  paymentResponseHeader?: string,
 ): Response {
-  return paidUpstreamErrorResponse(requestId, sessionToken, { log: true });
+  return paidUpstreamErrorResponse(requestId, sessionToken, {
+    log: true,
+    paymentResponseHeader,
+  });
 }
 
 export async function handlePaidSessionRequest(
@@ -903,6 +960,10 @@ export async function handlePaidSessionRequest(
     if (!grant || grant.revoked || grant.price !== row.price) {
       return challenge402(row, requestId);
     }
+    // Session-token reuse: do not re-emit PAYMENT-RESPONSE (CISO F2). Settle
+    // proof was already delivered on the grant-opening payment hop; Layer B
+    // JWT carries settle_ref for session continuity. Avoid success:true settle
+    // headers on 502/429 reuse paths.
     // Remint capacity reserved synchronously before buyer increment / IdP
     // await (Copilot #87 concurrency + all paid session-reuse hops).
     const remintSlot = tryReserveIdpRemintSlot(
@@ -1159,6 +1220,15 @@ export async function handlePaidSessionRequest(
     forgetSettledProof(proofCacheKey);
   }
 
+  // Authoritative x402 settle proof for buyers (Autopilot probe). Same tx as
+  // Layer B settle_ref — never invent when settle_ref is malformed.
+  const paymentResponseHeader =
+    encodePaymentResponseFromSettleRef({
+      settleRef: grant.settleRef,
+      network: row.network,
+      payer: grant.payer,
+    }) ?? undefined;
+
   // Report after grant put. Intake is settle_id-idempotent; retries after a
   // fail-closed 503 re-post without re-settling when the grant is still
   // findable (DO-backed store across isolates; memory only within isolate).
@@ -1208,7 +1278,11 @@ export async function handlePaidSessionRequest(
       console.warn(
         `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=true`,
       );
-      return remintRateLimitedResponse(requestId, sessionJwt);
+      return remintRateLimitedResponse(
+        requestId,
+        sessionJwt,
+        paymentResponseHeader,
+      );
     }
   }
 
@@ -1251,7 +1325,11 @@ export async function handlePaidSessionRequest(
     console.warn(
       `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=true`,
     );
-    return remintRateLimitedResponse(requestId, sessionJwt);
+    return remintRateLimitedResponse(
+      requestId,
+      sessionJwt,
+      paymentResponseHeader,
+    );
   }
 
   // Pre-payment probe only proves IdP availability. After CDP settle +
@@ -1278,7 +1356,11 @@ export async function handlePaidSessionRequest(
         console.warn(
           `[x402-session] event=force_refresh_fail request_id=${requestId} session_issued=true`,
         );
-        return paidUpstreamErrorResponseLogged(requestId, sessionJwt);
+        return paidUpstreamErrorResponseLogged(
+          requestId,
+          sessionJwt,
+          paymentResponseHeader,
+        );
       }
       console.warn(
         `[x402-session] event=force_refresh_fallback request_id=${requestId}`,
@@ -1325,7 +1407,11 @@ export async function handlePaidSessionRequest(
     console.warn(
       `[x402-session] event=forward_throw request_id=${requestId} session_issued=true`,
     );
-    return paidUpstreamErrorResponseLogged(requestId, sessionJwt);
+    return paidUpstreamErrorResponseLogged(
+      requestId,
+      sessionJwt,
+      paymentResponseHeader,
+    );
   }
   // Defense in depth for mock / non-prime forwarders that surface raw 401/403.
   if (upstream.status === 401 || upstream.status === 403) {
@@ -1342,11 +1428,17 @@ export async function handlePaidSessionRequest(
     upstream,
     requestId,
     sessionJwt,
-    paidUpstreamErrorResponse(requestId, sessionJwt),
+    paidUpstreamErrorResponse(requestId, sessionJwt, {
+      paymentResponseHeader,
+    }),
+    paymentResponseHeader,
   );
 }
 
-/** Test/mock payment gate: header X-Mock-Payment: payer|settleRef|idem */
+/**
+ * Test-only mock payment gate (header ``X-Mock-Payment: payer|settleRef|idem``).
+ * Not wired in production index.ts — unit/integration tests only.
+ */
 export function createHeaderMockPaymentGate(): SessionPaymentGate {
   return {
     async requirePayment({ request, row, requestId }) {

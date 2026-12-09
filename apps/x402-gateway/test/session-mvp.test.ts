@@ -1,3 +1,4 @@
+import { decodePaymentResponseHeader } from "@x402/core/http";
 import { describe, expect, it, beforeEach } from "vitest";
 import { idpClientIdForKind } from "../src/env";
 import {
@@ -540,6 +541,8 @@ describe("upstream headers + allowlist", () => {
       "Cf-Access-Jwt-Assertion": "leak",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Credentials": "true",
+      "PAYMENT-RESPONSE": "forged-v2-settle",
+      "X-PAYMENT-RESPONSE": "forged-v1-settle",
     });
     const sanitized = sanitizeUpstreamResponseHeaders(source);
     expect(sanitized.get("content-type")).toBe("application/json");
@@ -548,6 +551,191 @@ describe("upstream headers + allowlist", () => {
     expect(sanitized.get("cf-access-jwt-assertion")).toBeNull();
     expect(sanitized.get("access-control-allow-origin")).toBeNull();
     expect(sanitized.get("access-control-allow-credentials")).toBeNull();
+    expect(sanitized.get("payment-response")).toBeNull();
+    expect(sanitized.get("x-payment-response")).toBeNull();
+  });
+
+  it("strips registry-injected settle headers on free hop", async () => {
+    resetFreeRateWindowForTests();
+    const forged = "forged-origin-payment-response";
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Accept: "application/json",
+          "Mcp-Method": "tools/list",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }),
+      "rid-free-settle-inject",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(
+          () =>
+            new Response(JSON.stringify({ ok: true }), {
+              status: 200,
+              headers: {
+                "content-type": "application/json",
+                "PAYMENT-RESPONSE": forged,
+                "X-PAYMENT-RESPONSE": forged,
+              },
+            }),
+        ),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+        allowFreeForward: true,
+      },
+    );
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get("payment-response")).toBeNull();
+    expect(res?.headers.get("x-payment-response")).toBeNull();
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+  });
+
+  it("strips registry-injected settle headers on paid hop; keeps Worker PAYMENT-RESPONSE", async () => {
+    resetFreeRateWindowForTests();
+    const forged = "forged-origin-payment-response";
+    const settleTx =
+      "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Accept: "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment": `eip155:84532:0xabc|tx:${settleTx}|idem-settle-strip`,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call" }),
+      }),
+      "rid-paid-settle-inject",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(
+          () =>
+            new Response(JSON.stringify({ ok: true }), {
+              status: 200,
+              headers: {
+                "content-type": "application/json",
+                "PAYMENT-RESPONSE": forged,
+                "X-PAYMENT-RESPONSE": forged,
+              },
+            }),
+        ),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    const paymentResponse = res?.headers.get("PAYMENT-RESPONSE");
+    expect(paymentResponse).toBeTruthy();
+    expect(paymentResponse).not.toBe(forged);
+    // Forged X-PAYMENT-RESPONSE must never pass through beside a valid tx: settle_ref.
+    expect(res?.headers.get("x-payment-response")).toBeNull();
+    const decoded = decodePaymentResponseHeader(paymentResponse!);
+    expect(decoded.success).toBe(true);
+    expect(decoded.transaction).toBe(settleTx.toLowerCase());
+    expect(decoded.network).toBe("eip155:84532");
+    expect(res?.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it("session reuse does not re-emit PAYMENT-RESPONSE (CISO F2)", async () => {
+    resetFreeRateWindowForTests();
+    const settleTx =
+      "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+    const store = new InMemorySessionStore();
+    const open = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment": `eip155:84532:0xabc|tx:${settleTx}|idem-f2-open`,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call" }),
+      }),
+      "rid-f2-open",
+      {
+        rows: [enabledRow()],
+        store,
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(open?.status).toBe(200);
+    expect(open?.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
+    const session = open!.headers.get(SESSION_TOKEN_HEADER)!;
+
+    const reuseOk = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          [SESSION_TOKEN_HEADER]: session,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call" }),
+      }),
+      "rid-f2-reuse-ok",
+      {
+        rows: [enabledRow()],
+        store,
+        forwarder: mockForwarder(
+          () =>
+            new Response("ok", {
+              status: 200,
+              headers: {
+                "PAYMENT-RESPONSE": "forged-reuse",
+                "X-PAYMENT-RESPONSE": "forged-reuse-v1",
+              },
+            }),
+        ),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(reuseOk?.status).toBe(200);
+    expect(reuseOk?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect(reuseOk?.headers.get("payment-response")).toBeNull();
+    expect(reuseOk?.headers.get("x-payment-response")).toBeNull();
+    expect(reuseOk?.headers.get("Cache-Control")).toBe("private, no-store");
+
+    const reuse502 = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          [SESSION_TOKEN_HEADER]: session,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call" }),
+      }),
+      "rid-f2-reuse-502",
+      {
+        rows: [enabledRow()],
+        store,
+        forwarder: mockForwarder(() => {
+          throw new Error("upstream boom");
+        }),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(reuse502?.status).toBe(502);
+    expect(reuse502?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect(reuse502?.headers.get("payment-response")).toBeNull();
+    expect(reuse502?.headers.get("x-payment-response")).toBeNull();
+    expect(reuse502?.headers.get("Cache-Control")).toBe("private, no-store");
   });
 
   it("allowlists registry base URLs", () => {
@@ -1658,6 +1846,9 @@ describe("session handler acceptance", () => {
     // One forceRefresh attempt only — peekCachedAccessToken must not mint.
     expect(networkMints).toBe(1);
     expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    // CISO F2: reuse/error paths must not re-emit settle success headers.
+    expect(res?.headers.get("payment-response")).toBeNull();
+    expect(res?.headers.get("x-payment-response")).toBeNull();
   });
 
   it("releases buyer units on IdP fail so recovery works (AppSec #87 Lead 1)", async () => {
