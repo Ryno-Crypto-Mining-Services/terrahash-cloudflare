@@ -28,7 +28,7 @@ import gatewayPackage from "../package.json";
 import lockfile from "../../../package-lock.json";
 import { buildProductCancelSettleHarness } from "./product-cancel-settle-harness";
 
-const PINNED_X402_VERSION = "2.32.0";
+const PINNED_X402_VERSION = "2.33.0";
 const X402_PACKAGES = [
   "@x402/core",
   "@x402/evm",
