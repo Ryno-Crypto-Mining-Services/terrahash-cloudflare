@@ -33,6 +33,7 @@ import {
   resetFreeRateWindowForTests,
   resetIdpRemintRateWindowForTests,
   resetOpeningHopInflightForTests,
+  openingHopInflightHasForTests,
   idpRemintGlobalCapForTests,
   idpRemintGlobalCountForTests,
 } from "../src/session-handler";
@@ -1934,6 +1935,91 @@ describe("session handler acceptance", () => {
     expect(rejected).toHaveLength(1);
     expect(rejected[0]?.body.result).toBeUndefined();
     expect(forwardCount).toBe(1);
+  });
+
+  it("holds opening coalesce through settle→put so a late peer cannot re-hop", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const inner = new InMemorySessionStore();
+    let releasePut!: () => void;
+    const holdPut = new Promise<void>((resolve) => {
+      releasePut = resolve;
+    });
+    let enteredPut!: () => void;
+    const sawPut = new Promise<void>((resolve) => {
+      enteredPut = resolve;
+    });
+    const store: SessionStore = {
+      getByJti: (jti) => inner.getByJti(jti),
+      getByIdempotency: (...args) => inner.getByIdempotency(...args),
+      put: async (input) => {
+        enteredPut();
+        await holdPut;
+        return inner.put(input);
+      },
+      increment: (...args) => inner.increment(...args),
+      release: (...args) => inner.release(...args),
+      clearReservation: (...args) => inner.clearReservation(...args),
+      revoke: (jti) => inner.revoke(jti),
+    };
+    let forwardCount = 0;
+    const forwarder = mockForwarder(() => {
+      forwardCount += 1;
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { hop: "single" },
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+    const payment =
+      "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-hold-put";
+    const cacheKey = "mock|idem-hold-put";
+    const deps = {
+      rows: [enabledRow({ sessionCallCap: 1, sessionRateLimit: 100 })],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const open = (requestId: string) =>
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment": payment,
+          },
+          body: rpc("tools/call"),
+        }),
+        requestId,
+        deps,
+      );
+
+    const first = open("rid-hold-a");
+    await sawPut;
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(true);
+    expect(forwardCount).toBe(1);
+
+    const second = open("rid-hold-b");
+    await new Promise((r) => setTimeout(r, 15));
+    // Still in settle→put window: coalesce held, no second pre-grant hop.
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(true);
+    expect(forwardCount).toBe(1);
+
+    releasePut();
+    const responses = await Promise.all([first, second]);
+    expect(forwardCount).toBe(1);
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(false);
+    const statuses = responses.map((res) => res!.status).sort();
+    expect(statuses).toEqual([200, 402]);
   });
 
   it("withholds deferred upstream body when opening callCap increment fails", async () => {

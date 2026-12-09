@@ -335,7 +335,9 @@ type OpeningHopSharedOutcome =
 /**
  * Isolate-local in-flight opening hops keyed by verified payment cacheKey.
  * Serializes concurrent identical opens so only one registry tools/call runs
- * before grant + callCap increment (AppSec medium on #98).
+ * before grant + callCap increment. Entry stays until the durable grant is
+ * visible (or the hop fails) so settle→put cannot mint a second leader
+ * (AppSec #99 medium).
  */
 const inflightOpeningHopsByKey = new Map<
   string,
@@ -345,6 +347,11 @@ const inflightOpeningHopsByKey = new Map<
 /** Test-only: clear opening-hop coalesce memo. */
 export function resetOpeningHopInflightForTests(): void {
   inflightOpeningHopsByKey.clear();
+}
+
+/** Test-only: whether an opening coalesce entry is still held. */
+export function openingHopInflightHasForTests(cacheKey: string): boolean {
+  return inflightOpeningHopsByKey.has(cacheKey);
 }
 
 function responseFromOpeningHopOutcome(
@@ -1281,6 +1288,12 @@ export async function handlePaidSessionRequest(
    */
   let deferredRemintFailedForJti = false;
   let deferredRemintPaydigestSlot: IdpRemintSlot | null = null;
+  /**
+   * Leader-only: release opening-hop coalesce after grant is durable (or hop
+   * failed). Waiters await the held promise so they cannot re-lead in the
+   * settle→put window (AppSec #99).
+   */
+  let finishOpeningCoalesce: (() => void) | null = null;
   const signatureHeader = extractPaymentSignature(request);
   if (signatureHeader) {
     const replayKeys = await paymentSignatureReplayKeys(
@@ -1350,6 +1363,31 @@ export async function handlePaidSessionRequest(
     } else {
       /** Leader-only: captured MCP body after settle success. */
       let leaderUpstream: Response | null = null;
+      let resolveHopDone!: (outcome: OpeningHopSharedOutcome) => void;
+      const hopDone = new Promise<OpeningHopSharedOutcome>((resolve) => {
+        resolveHopDone = resolve;
+      });
+      let resolveGrantVisible!: () => void;
+      const grantVisible = new Promise<void>((resolve) => {
+        resolveGrantVisible = resolve;
+      });
+      // Register before remint/forward so mid-verify peers join this leader.
+      // Hold settled outcomes until grant put so settle→put cannot re-lead.
+      const coalesceWait = (async (): Promise<OpeningHopSharedOutcome> => {
+        const outcome = await hopDone;
+        if (outcome.kind === "settled") {
+          await grantVisible;
+        }
+        return outcome;
+      })();
+      inflightOpeningHopsByKey.set(openingKey, coalesceWait);
+      finishOpeningCoalesce = (): void => {
+        resolveGrantVisible();
+        if (inflightOpeningHopsByKey.get(openingKey) === coalesceWait) {
+          inflightOpeningHopsByKey.delete(openingKey);
+        }
+        finishOpeningCoalesce = null;
+      };
 
       const hopWork = (async (): Promise<OpeningHopSharedOutcome> => {
         let openingRemintSlot: IdpRemintSlot | null = null;
@@ -1579,20 +1617,15 @@ export async function handlePaidSessionRequest(
         return { kind: "settled", proof: settled };
       })();
 
-      inflightOpeningHopsByKey.set(openingKey, hopWork);
-      try {
-        const shared = await hopWork;
-        const resolved = responseFromOpeningHopOutcome(shared, requestId);
-        if (resolved instanceof Response) {
-          return resolved;
-        }
-        paymentOrChallenge = resolved;
-        deferredUpstream = leaderUpstream;
-      } finally {
-        if (inflightOpeningHopsByKey.get(openingKey) === hopWork) {
-          inflightOpeningHopsByKey.delete(openingKey);
-        }
+      const shared = await hopWork;
+      resolveHopDone(shared);
+      if (shared.kind === "error") {
+        finishOpeningCoalesce?.();
+        return responseFromOpeningHopOutcome(shared, requestId) as Response;
       }
+      paymentOrChallenge = shared.proof;
+      deferredUpstream = leaderUpstream;
+      // Coalesce stays held until grant is durable below.
     }
   }
   if (paymentOrChallenge instanceof Response) {
@@ -1607,70 +1640,81 @@ export async function handlePaidSessionRequest(
     network: row.network,
   });
 
-  let grant = await deps.store.getByIdempotency(
-    paymentOrChallenge.idempotencyKey,
-    paymentOrChallenge.payer,
-    row.kind,
-    row.slug,
-    row.price,
-  );
-  let sessionJwt: string;
+  let grant: SessionGrant | null = null;
+  let sessionJwt = "";
+  try {
+    grant = await deps.store.getByIdempotency(
+      paymentOrChallenge.idempotencyKey,
+      paymentOrChallenge.payer,
+      row.kind,
+      row.slug,
+      row.price,
+    );
 
-  if (grant?.revoked) {
-    // Isolate settle-proof cache can outlive a revoke. Refuse remint on the
-    // same paydigest; buyer needs a new PAYMENT-SIGNATURE (Copilot #76).
-    forgetSettledProof(proofCacheKey);
-    return challenge402(row, requestId);
+    if (grant?.revoked) {
+      // Isolate settle-proof cache can outlive a revoke. Refuse remint on the
+      // same paydigest; buyer needs a new PAYMENT-SIGNATURE (Copilot #76).
+      forgetSettledProof(proofCacheKey);
+      return challenge402(row, requestId);
+    }
+
+    if (grant) {
+      // AppSec PR #53 L1: stores do not keep the bearer JWT. Re-sign from
+      // grant metadata (same jti/exp) for idempotent payment replay.
+      sessionJwt = await signLayerBJwt(
+        buildLayerBClaimsFromGrant(grant, nowSec),
+        deps.sessionSigningKey,
+      );
+      // Durable grant owns replay; drop settle→put bridge entry.
+      forgetSettledProof(proofCacheKey);
+    } else {
+      const claims = buildLayerBClaims({
+        payerCaip10: paymentOrChallenge.payer,
+        kind: row.kind,
+        slug: row.slug,
+        price: row.price,
+        settleRef: paymentOrChallenge.settleRef,
+        grantId: paymentOrChallenge.grantId ?? paymentOrChallenge.settleRef,
+        windowSeconds: row.sessionWindowSeconds,
+        cap: row.sessionCallCap,
+        nowSec,
+      });
+      sessionJwt = await signLayerBJwt(claims, deps.sessionSigningKey);
+
+      // Persist grant before entitlement report so a report 503 can replay
+      // without a second CDP settle (Bugbot: settle-before-replay).
+      grant = await deps.store.put({
+        jti: claims.jti,
+        // Intentionally not persisted by createGrantFromPut / durable write.
+        token: sessionJwt,
+        settleRef: paymentOrChallenge.settleRef,
+        payer: paymentOrChallenge.payer,
+        slug: row.slug,
+        kind: row.kind,
+        price: row.price,
+        idempotencyKey: paymentOrChallenge.idempotencyKey,
+        expiresAtMs: claims.exp * 1000,
+        callCap: row.sessionCallCap,
+        rateLimit: row.sessionRateLimit,
+        grantId: claims.grant_id,
+      });
+      // Re-sign from the grant the store actually kept (concurrent put may
+      // return a different jti). Never return a JWT whose jti is not stored.
+      sessionJwt = await signLayerBJwt(
+        buildLayerBClaimsFromGrant(grant, nowSec),
+        deps.sessionSigningKey,
+      );
+      // Settle-proof cache is settle→persist only (Copilot #76).
+      forgetSettledProof(proofCacheKey);
+    }
+  } finally {
+    // Grant is durable (or lookup/put threw / revoked). Release waiters —
+    // they must not become a second pre-increment hop leader (AppSec #99).
+    finishOpeningCoalesce?.();
   }
 
-  if (grant) {
-    // AppSec PR #53 L1: stores do not keep the bearer JWT. Re-sign from
-    // grant metadata (same jti/exp) for idempotent payment replay.
-    sessionJwt = await signLayerBJwt(
-      buildLayerBClaimsFromGrant(grant, nowSec),
-      deps.sessionSigningKey,
-    );
-    // Durable grant owns replay; drop settle→put bridge entry.
-    forgetSettledProof(proofCacheKey);
-  } else {
-    const claims = buildLayerBClaims({
-      payerCaip10: paymentOrChallenge.payer,
-      kind: row.kind,
-      slug: row.slug,
-      price: row.price,
-      settleRef: paymentOrChallenge.settleRef,
-      grantId: paymentOrChallenge.grantId ?? paymentOrChallenge.settleRef,
-      windowSeconds: row.sessionWindowSeconds,
-      cap: row.sessionCallCap,
-      nowSec,
-    });
-    sessionJwt = await signLayerBJwt(claims, deps.sessionSigningKey);
-
-    // Persist grant before entitlement report so a report 503 can replay
-    // without a second CDP settle (Bugbot: settle-before-replay).
-    grant = await deps.store.put({
-      jti: claims.jti,
-      // Intentionally not persisted by createGrantFromPut / durable write.
-      token: sessionJwt,
-      settleRef: paymentOrChallenge.settleRef,
-      payer: paymentOrChallenge.payer,
-      slug: row.slug,
-      kind: row.kind,
-      price: row.price,
-      idempotencyKey: paymentOrChallenge.idempotencyKey,
-      expiresAtMs: claims.exp * 1000,
-      callCap: row.sessionCallCap,
-      rateLimit: row.sessionRateLimit,
-      grantId: claims.grant_id,
-    });
-    // Re-sign from the grant the store actually kept (concurrent put may
-    // return a different jti). Never return a JWT whose jti is not stored.
-    sessionJwt = await signLayerBJwt(
-      buildLayerBClaimsFromGrant(grant, nowSec),
-      deps.sessionSigningKey,
-    );
-    // Settle-proof cache is settle→persist only (Copilot #76).
-    forgetSettledProof(proofCacheKey);
+  if (!grant || grant.revoked) {
+    return challenge402(row, requestId);
   }
 
   if (deferredRemintFailedForJti) {
