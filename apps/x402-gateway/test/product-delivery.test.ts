@@ -259,21 +259,88 @@ describe("Option B product delivery (D2 fail-closed)", () => {
     expect(product?.accepts.network).toBe(NETWORK_BASE_SEPOLIA);
   });
 
-  it("Lead 2 / TA-223: eip155:8453 + dual flags keep product route ABSENT", () => {
+  it("Gate B1: eip155:8453 + dual flags settle-register product (MAINNET_OPT_IN via resolveCdpConfig)", () => {
     const mainnetOpenFlags = {
       ...harnessConfig,
       network: NETWORK_BASE_MAINNET,
       productEnabled: true,
       productDeliveryReady: true,
     };
-    expect(productSettleRegistrationOpen(mainnetOpenFlags)).toBe(false);
+    expect(productSettleRegistrationOpen(mainnetOpenFlags)).toBe(true);
     const routes = buildPaidRoutes(mainnetOpenFlags);
-    expect(routes).not.toHaveProperty("GET /v1/paid/insights/network-overview");
-    expect(Object.keys(routes)).toEqual(["GET /v1/paid/ping"]);
+    expect(routes).toHaveProperty("GET /v1/paid/insights/network-overview");
+    const product = routes["GET /v1/paid/insights/network-overview"];
+    expect(product?.accepts.price).toBe(DEFAULT_PRODUCT_PRICE);
+    expect(product?.accepts.network).toBe(NETWORK_BASE_MAINNET);
+    expect(Object.keys(routes).sort()).toEqual(
+      ["GET /v1/paid/insights/network-overview", "GET /v1/paid/ping"].sort(),
+    );
   });
 });
 
 describe("D2 cancel-settle harness (mocked facilitator)", () => {
+  it("Gate B1: unpaid mainnet product returns 402 with PAYMENT-REQUIRED", async () => {
+    const originalFetch = globalThis.fetch;
+    const mainnetSupported = {
+      kinds: [
+        {
+          x402Version: 2,
+          scheme: "exact",
+          network: "eip155:8453",
+        },
+      ],
+      extensions: [] as string[],
+      signers: {} as Record<string, string[]>,
+    };
+
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/platform/v2/x402/supported")) {
+        return Response.json(mainnetSupported);
+      }
+      if (
+        url.includes("/platform/v2/x402/verify") ||
+        url.includes("/platform/v2/x402/settle")
+      ) {
+        return new Response("unexpected facilitator call on unpaid request", {
+          status: 500,
+        });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const { app, resourceServer } = buildProductCancelSettleHarness({
+        config: {
+          ...harnessConfig,
+          network: NETWORK_BASE_MAINNET,
+          productEnabled: true,
+          productDeliveryReady: true,
+        },
+        deliveryStub: { mode: "unavailable" },
+      });
+      await resourceServer.initialize();
+
+      const challenge = await app.request(
+        "https://worker.test/v1/paid/insights/network-overview",
+      );
+      expect(challenge.status).toBe(402);
+      const paymentRequired =
+        challenge.headers.get("PAYMENT-REQUIRED") ||
+        challenge.headers.get("payment-required");
+      const decoded = decodePaymentRequired(paymentRequired);
+      const accepts = decoded.accepts as
+        Array<{ network?: string; maxAmountRequired?: string }> | undefined;
+      expect(Array.isArray(accepts) && accepts.length > 0).toBe(true);
+      expect(JSON.stringify(decoded)).toContain("eip155:8453");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("cancels settle when stale handler returns ≥400 after verify", async () => {
     const originalFetch = globalThis.fetch;
     let verifyCalls = 0;
