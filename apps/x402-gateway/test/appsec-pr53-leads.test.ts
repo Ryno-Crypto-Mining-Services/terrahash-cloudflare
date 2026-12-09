@@ -375,7 +375,7 @@ describe("Bugbot — put winner JWT matches stored jti", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: {},
+          params: { name: "fixture_tool", arguments: {} },
         }),
       }),
       "rid-race",

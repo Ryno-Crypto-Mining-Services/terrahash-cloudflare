@@ -291,6 +291,14 @@ handoff still applies
    diagnosis; keep **`invocation_logs=false`** so Workers Observability
    does not store request headers (`X-TerraHash-Payment-Context`,
    `mcp-session-id`). App code never logs Authorization/body/Payment-Context.
+
+**Gate 2 Q5 paid MCP hardening (session Path B):** unpaid `tools/call`
+requires allowlisted `params.name` before any 402. Armed Exact flow is
+**verify → registry hop → settle on 2xx** (no charge on registry 403).
+Upstream authz deny maps to **424** `registry_forbidden` (not 502).
+Residual settle-without-delivery writes a `paid_undelivered` ledger mark
+and keeps the session grant for free retry. MCP session DELETE **405** is
+treated as successful teardown.
    That script name is the ops identity pin. HTTP service bindings
    **cannot** target an arbitrary external hostname or URL — use hostname
    split for non-Worker registry origins. Production remains unbound until

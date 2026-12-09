@@ -152,6 +152,7 @@ describe("AppSec PR #82 post-merge L1 — N2 mark without hand-mark", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "rid-l1",
@@ -165,9 +166,9 @@ describe("AppSec PR #82 post-merge L1 — N2 mark without hand-mark", () => {
       },
     );
 
-    // Post-dispatch throw is marked → keep unit; handler returns session 502.
+    // Q5: opening forward teardown throw is pre-settle — no session/grant.
     expect(res!.status).toBe(502);
-    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeTruthy();
+    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeNull();
 
     const grant = await store.getByIdempotency(
       "idem-l1",
@@ -176,7 +177,7 @@ describe("AppSec PR #82 post-merge L1 — N2 mark without hand-mark", () => {
       "dummy-fixture",
       "$0.01",
     );
-    expect(grant!.callCount).toBe(1);
+    expect(grant).toBeNull();
   });
 });
 
@@ -242,7 +243,8 @@ describe("AppSec PR #83 Lead 1 — charge-on-Promise after body recorded", () =>
       "dummy-fixture",
       "$0.01",
     );
-    expect(grant!.callCount).toBe(1);
+    // Q5: tools/call transport fail is pre-settle — no grant.
+    expect(grant).toBeNull();
   });
 });
 
@@ -316,6 +318,7 @@ describe("AppSec PR #82 post-merge L3 — invalid protocolVersion", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
     );
@@ -606,6 +609,7 @@ describe("AppSec PR #83 N-1 — ledger stall orphan release via waitUntil", () =
     const releaseBlocked = new Promise<void>((resolve) => {
       releaseGate = resolve;
     });
+    let failNextIncrement = false;
     const store: SessionStore = {
       getByJti: (jti) => inner.getByJti(jti),
       getByIdempotency: (...args) => inner.getByIdempotency(...args),
@@ -621,10 +625,51 @@ describe("AppSec PR #83 N-1 — ledger stall orphan release via waitUntil", () =
         if (reservationId) {
           seenIds.push(reservationId);
         }
-        await inner.increment(jti, nowMs, reservationId);
-        throw new SessionStoreUnavailableError("ledger stall >10s");
+        const result = await inner.increment(jti, nowMs, reservationId);
+        if (failNextIncrement) {
+          throw new SessionStoreUnavailableError("ledger stall >10s");
+        }
+        return result;
       },
     };
+
+    // Q5: open succeeds (verify→registry→settle); stall on session-reuse reserve.
+    const open = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|idem-n1",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      }),
+      "rid-n1-open",
+      {
+        rows: [enabledRow({ sessionCallCap: 3 })],
+        store,
+        forwarder: {
+          forward: async () =>
+            new Response("{}", {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        },
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(open?.status).toBe(200);
+    const session = open!.headers.get("X-TerraHash-Session-Token")!;
+    failNextIncrement = true;
+    seenIds.length = 0;
 
     const background: Promise<unknown>[] = [];
     let threw: unknown;
@@ -635,13 +680,13 @@ describe("AppSec PR #83 N-1 — ledger stall orphan release via waitUntil", () =
           headers: {
             "content-type": "application/json",
             "Mcp-Method": "tools/call",
-            "X-Mock-Payment":
-              "eip155:84532:0xabc|tx:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|idem-n1",
+            "X-TerraHash-Session-Token": session,
           },
           body: JSON.stringify({
             jsonrpc: "2.0",
-            id: 1,
+            id: 2,
             method: "tools/call",
+            params: { name: "get_network_overview", arguments: {} },
           }),
         }),
         "rid-n1-client",
@@ -677,7 +722,7 @@ describe("AppSec PR #83 N-1 — ledger stall orphan release via waitUntil", () =
       "dummy-fixture",
       "$0.01",
     );
-    expect(mid!.callCount).toBe(1);
+    expect(mid!.callCount).toBe(2);
 
     releaseGate();
     await background[0];
@@ -688,12 +733,13 @@ describe("AppSec PR #83 N-1 — ledger stall orphan release via waitUntil", () =
       "dummy-fixture",
       "$0.01",
     );
-    expect(after!.callCount).toBe(0);
+    expect(after!.callCount).toBe(1);
     expect(after!.openReservations?.[seenIds[0]!] ?? undefined).toBeUndefined();
   });
 
   it("awaits orphan release when scheduleBackground is absent", async () => {
     const inner = new InMemorySessionStore();
+    let failNextIncrement = false;
     const store: SessionStore = {
       getByJti: (jti) => inner.getByJti(jti),
       getByIdempotency: (...args) => inner.getByIdempotency(...args),
@@ -704,10 +750,49 @@ describe("AppSec PR #83 N-1 — ledger stall orphan release via waitUntil", () =
       clearReservation: (jti, reservationId) =>
         inner.clearReservation(jti, reservationId),
       increment: async (jti, nowMs, reservationId) => {
-        await inner.increment(jti, nowMs, reservationId);
-        throw new SessionStoreUnavailableError("ledger stall no waitUntil");
+        const result = await inner.increment(jti, nowMs, reservationId);
+        if (failNextIncrement) {
+          throw new SessionStoreUnavailableError("ledger stall no waitUntil");
+        }
+        return result;
       },
     };
+
+    const open = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-n1b",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      }),
+      "rid-n1b-open",
+      {
+        rows: [enabledRow({ sessionCallCap: 3 })],
+        store,
+        forwarder: {
+          forward: async () =>
+            new Response("{}", {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        },
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(open?.status).toBe(200);
+    const session = open!.headers.get("X-TerraHash-Session-Token")!;
+    failNextIncrement = true;
 
     await expect(
       handlePaidSessionRequest(
@@ -716,13 +801,13 @@ describe("AppSec PR #83 N-1 — ledger stall orphan release via waitUntil", () =
           headers: {
             "content-type": "application/json",
             "Mcp-Method": "tools/call",
-            "X-Mock-Payment":
-              "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-n1b",
+            "X-TerraHash-Session-Token": session,
           },
           body: JSON.stringify({
             jsonrpc: "2.0",
-            id: 1,
+            id: 2,
             method: "tools/call",
+            params: { name: "get_network_overview", arguments: {} },
           }),
         }),
         "rid-n1b",
@@ -748,7 +833,7 @@ describe("AppSec PR #83 N-1 — ledger stall orphan release via waitUntil", () =
       "dummy-fixture",
       "$0.01",
     );
-    expect(after!.callCount).toBe(0);
+    expect(after!.callCount).toBe(1);
   });
 });
 
@@ -798,6 +883,7 @@ describe("AppSec PR #83 N-2 — silent refund failures get one retry", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "rid-n2",
@@ -811,9 +897,10 @@ describe("AppSec PR #83 N-2 — silent refund failures get one retry", () => {
       },
     );
 
+    // Q5: forward abort is pre-settle — no grant and no release path.
     expect(res!.status).toBe(502);
-    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeTruthy();
-    expect(releaseAttempts).toBe(2);
+    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeNull();
+    expect(releaseAttempts).toBe(0);
     const grant = await store.getByIdempotency(
       "idem-n2",
       "eip155:84532:0xabc",
@@ -821,7 +908,7 @@ describe("AppSec PR #83 N-2 — silent refund failures get one retry", () => {
       "dummy-fixture",
       "$0.01",
     );
-    expect(grant!.callCount).toBe(0);
+    expect(grant).toBeNull();
   });
 });
 
@@ -938,6 +1025,7 @@ describe("AppSec PR #83 N-3 — reservationId cannot skip cap/rate after finish"
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "client-request-id-n3",
@@ -1220,6 +1308,7 @@ describe("AppSec R1/R2 — dispatched marker hardening (always wrap + WeakSet)",
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "rid-proxy",
@@ -1234,9 +1323,8 @@ describe("AppSec R1/R2 — dispatched marker hardening (always wrap + WeakSet)",
     );
 
     expect(res!.status).toBe(502);
-    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeTruthy();
+    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeNull();
 
-    // After mark, further Proxy reads would lie — charge must still stick.
     allowMarkerRead = false;
     const grant = await store.getByIdempotency(
       "idem-proxy",
@@ -1245,7 +1333,8 @@ describe("AppSec R1/R2 — dispatched marker hardening (always wrap + WeakSet)",
       "dummy-fixture",
       "$0.01",
     );
-    expect(grant!.callCount).toBe(1);
+    // Q5: opening teardown throw is pre-settle.
+    expect(grant).toBeNull();
   });
 
   it("R1 post-dispatch primitive throw keeps callCount (handler path)", async () => {
@@ -1285,6 +1374,7 @@ describe("AppSec R1/R2 — dispatched marker hardening (always wrap + WeakSet)",
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "rid-prim",
@@ -1299,7 +1389,7 @@ describe("AppSec R1/R2 — dispatched marker hardening (always wrap + WeakSet)",
     );
 
     expect(res!.status).toBe(502);
-    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeTruthy();
+    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeNull();
 
     const grant = await store.getByIdempotency(
       "idem-prim",
@@ -1308,6 +1398,6 @@ describe("AppSec R1/R2 — dispatched marker hardening (always wrap + WeakSet)",
       "dummy-fixture",
       "$0.01",
     );
-    expect(grant!.callCount).toBe(1);
+    expect(grant).toBeNull();
   });
 });

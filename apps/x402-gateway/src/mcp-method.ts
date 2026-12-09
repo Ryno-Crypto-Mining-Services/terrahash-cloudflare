@@ -3,7 +3,8 @@
  *
  * Free methods bypass payment but stay rate-limited and use the service
  * credential. Mcp-Method header must match JSON-RPC body.method.
- * Tool names are never used for pricing.
+ * Tool names are not used for Exact pricing; `tools/call` still requires an
+ * allowlisted `params.name` before any 402 (see tool-allowlist.ts).
  */
 
 export type MethodClass =

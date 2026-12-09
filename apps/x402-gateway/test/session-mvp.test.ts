@@ -102,7 +102,11 @@ function mockForwarder(
 }
 
 function rpc(method: string, extra: Record<string, unknown> = {}): string {
-  return JSON.stringify({ jsonrpc: "2.0", id: 1, method, ...extra });
+  const body: Record<string, unknown> = { jsonrpc: "2.0", id: 1, method, ...extra };
+  if (method === "tools/call" && body.params === undefined) {
+    body.params = { name: "fixture_tool", arguments: {} };
+  }
+  return JSON.stringify(body);
 }
 
 describe("paid-routes schema", () => {
@@ -633,7 +637,8 @@ describe("upstream headers + allowlist", () => {
           "Mcp-Method": "tools/call",
           "X-Mock-Payment": `eip155:84532:0xabc|tx:${settleTx}|idem-settle-strip`,
         },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call" }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} } }),
       }),
       "rid-paid-settle-inject",
       {
@@ -682,7 +687,8 @@ describe("upstream headers + allowlist", () => {
           "Mcp-Method": "tools/call",
           "X-Mock-Payment": `eip155:84532:0xabc|tx:${settleTx}|idem-f2-open`,
         },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call" }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} } }),
       }),
       "rid-f2-open",
       {
@@ -706,7 +712,8 @@ describe("upstream headers + allowlist", () => {
           "Mcp-Method": "tools/call",
           [SESSION_TOKEN_HEADER]: session,
         },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call" }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} } }),
       }),
       "rid-f2-reuse-ok",
       {
@@ -741,7 +748,8 @@ describe("upstream headers + allowlist", () => {
           "Mcp-Method": "tools/call",
           [SESSION_TOKEN_HEADER]: session,
         },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call" }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} } }),
       }),
       "rid-f2-reuse-502",
       {
@@ -855,7 +863,12 @@ describe("session handler acceptance", () => {
           "content-type": "application/json",
           "Mcp-Method": "tools/call",
         },
-        body: rpc("tools/call"),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
       }),
       "rid-btc-overlay",
       {
@@ -1311,7 +1324,7 @@ describe("session handler acceptance", () => {
     expect(idpFail?.status).toBe(503);
   });
 
-  it("fail-closes when entitlement ledger report fails", async () => {
+  it("keeps session when entitlement ledger fails after MCP delivery", async () => {
     const store = new InMemorySessionStore();
     const warns: string[] = [];
     const originalWarn = console.warn;
@@ -1348,14 +1361,9 @@ describe("session handler acceptance", () => {
     } finally {
       console.warn = originalWarn;
     }
-    expect(res?.status).toBe(503);
-    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
-    const body = (await res!.json()) as {
-      error?: string;
-      session_issued?: boolean;
-    };
-    expect(body.error).toBe("entitlement_ledger_unavailable");
-    expect(body.session_issued).toBeUndefined();
+    // Q5: MCP already delivered under verify→registry→settle — keep grant for free retry.
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
     expect(
       warns.some(
         (line) =>
@@ -1366,8 +1374,6 @@ describe("session handler acceptance", () => {
           line.includes("session_grant_durable=false"),
       ),
     ).toBe(true);
-    // Grant put succeeded before report so same-isolate retry can avoid
-    // a second settle; cross-isolate replay needs DurableSessionStore.
     const prior = await store.getByIdempotency(
       "idem-3",
       "eip155:84532:0xabc",
@@ -1412,8 +1418,9 @@ describe("session handler acceptance", () => {
           }),
         },
       );
-      expect(res?.status).toBe(503);
-      expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+      // Q5 deferred delivery: keep session despite entitlement miss.
+      expect(res?.status).toBe(200);
+      expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
     } finally {
       console.warn = originalWarn;
     }
@@ -1613,6 +1620,26 @@ describe("session handler acceptance", () => {
   it("probes Keycloak before payment so IdP failure never charges", async () => {
     let paymentCalls = 0;
     const gate = {
+      async verifyOpeningPayment() {
+        paymentCalls += 1;
+        return {
+          payer: "eip155:84532:0xabc",
+          verifyPayer: "eip155:84532:0xabc",
+          idempotencyKey: "idem-before-pay",
+          paymentPayload: {},
+          matched: {},
+          cacheKey: "idem-before-pay",
+        };
+      },
+      async settleVerifiedPayment() {
+        paymentCalls += 1;
+        return {
+          payer: "eip155:84532:0xabc",
+          settleRef:
+            "tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          idempotencyKey: "idem-before-pay",
+        };
+      },
       async requirePayment() {
         paymentCalls += 1;
         return {
@@ -1652,7 +1679,7 @@ describe("session handler acceptance", () => {
     expect(paymentCalls).toBe(0);
   });
 
-  it("returns session token on open-path upstream 502", async () => {
+  it("does not settle or issue session when opening registry hop fails", async () => {
     const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
@@ -1677,14 +1704,14 @@ describe("session handler acceptance", () => {
       },
     );
     expect(res?.status).toBe(502);
-    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
     const body = (await res?.json()) as {
       error?: string;
       session_issued?: boolean;
       upstream_status?: number;
     };
     expect(body.error).toBe("upstream_error");
-    expect(body.session_issued).toBe(true);
+    expect(body.session_issued).toBeUndefined();
     expect(body.upstream_status).toBeUndefined();
   });
 
@@ -2013,26 +2040,27 @@ describe("session handler acceptance", () => {
     );
     expect(openRes?.status).toBe(200);
 
-    // Payment replay re-enters opening path with same grant jti — remint must
-    // 429 before buyer increment (no best-effort refund required).
-    const replay = await handlePaidSessionRequest(
+    // Session reuse remints against grant.jti — open's failed remint was
+    // re-stamped onto jti after settle, so limit=1 must 429 before increment.
+    const session = openRes!.headers.get(SESSION_TOKEN_HEADER)!;
+    const reuse = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
         headers: {
           "content-type": "application/json",
           "Mcp-Method": "tools/call",
-          "X-Mock-Payment": payment,
+          [SESSION_TOKEN_HEADER]: session,
         },
         body: rpc("tools/call"),
       }),
-      "rid-open-remint-order-replay",
+      "rid-open-remint-order-reuse",
       {
         ...deps,
         forwarder: mockForwarder(() => new Response("should-not-forward")),
       },
     );
-    expect(replay?.status).toBe(429);
-    const body = (await replay?.json()) as { error?: string };
+    expect(reuse?.status).toBe(429);
+    const body = (await reuse?.json()) as { error?: string };
     expect(body.error).toBe("idp_remint_rate_limited");
   });
 
@@ -2316,14 +2344,15 @@ describe("session handler acceptance", () => {
         nowMs: () => 1_700_000_000_000 + 60_000,
       },
     );
-    expect(res?.status).toBe(502);
-    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    // Q5: remint fail with expired probe is pre-settle → 503, no session.
+    expect(res?.status).toBe(503);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
     const body = (await res?.json()) as {
       error?: string;
       session_issued?: boolean;
     };
-    expect(body.error).toBe("upstream_error");
-    expect(body.session_issued).toBe(true);
+    expect(body.error).toBe("idp_unavailable");
+    expect(body.session_issued).toBeUndefined();
   });
 
   it("evicts Keycloak cache on upstream 403 (AppSec #87 residual Lead 2)", async () => {
@@ -2348,7 +2377,7 @@ describe("session handler acceptance", () => {
     let upstreamCalls = 0;
     const forwarder = mockForwarder(() => {
       upstreamCalls += 1;
-      if (upstreamCalls === 1) {
+      if (upstreamCalls === 2) {
         return new Response("forbidden", { status: 403 });
       }
       return new Response("ok");
@@ -2374,9 +2403,30 @@ describe("session handler acceptance", () => {
         sessionSigningKey: SIGNING_KEY,
       },
     );
-    expect(openRes?.status).toBe(502);
+    expect(openRes?.status).toBe(200);
     const session = openRes!.headers.get(SESSION_TOKEN_HEADER)!;
-    const hitsAfterOpen = tokenHits;
+    const denied = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          [SESSION_TOKEN_HEADER]: session,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-403-denied",
+      {
+        rows: [enabledRow({ sessionRateLimit: 10 })],
+        store,
+        forwarder,
+        idpFor: () => idp,
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(denied?.status).toBe(424);
+    const hitsAfterDeny = tokenHits;
     const retry = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
@@ -2398,7 +2448,7 @@ describe("session handler acceptance", () => {
       },
     );
     expect(retry?.status).toBe(200);
-    expect(tokenHits).toBeGreaterThan(hitsAfterOpen);
+    expect(tokenHits).toBeGreaterThan(hitsAfterDeny);
   });
 
   it("does not let exhausted-session 402 flood starve remint via global cap (AppSec B1)", async () => {
@@ -2656,7 +2706,7 @@ describe("session handler acceptance", () => {
       upstreamCalls += 1;
       lastForwardedToken =
         (ctx as { idpAccessToken?: string }).idpAccessToken ?? "";
-      if (upstreamCalls === 1) {
+      if (upstreamCalls === 2) {
         return new Response("unauthorized", { status: 401 });
       }
       return new Response("ok");
@@ -2683,12 +2733,32 @@ describe("session handler acceptance", () => {
         sessionSigningKey: SIGNING_KEY,
       },
     );
-    // Opening remints after probe (forceRefresh) then may 401 — still issues session.
-    expect(openRes?.status).toBe(502);
+    expect(openRes?.status).toBe(200);
     expect(openRes?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
     const session = openRes!.headers.get(SESSION_TOKEN_HEADER)!;
-    const hitsAfterOpen = tokenHits;
-    expect(hitsAfterOpen).toBeGreaterThanOrEqual(1);
+    const denied = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          [SESSION_TOKEN_HEADER]: session,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-401-denied",
+      {
+        rows: [enabledRow()],
+        store,
+        forwarder,
+        idpFor: () => idp,
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(denied?.status).toBe(424);
+    const hitsAfterDeny = tokenHits;
+    expect(hitsAfterDeny).toBeGreaterThanOrEqual(1);
 
     const retry = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
@@ -2712,11 +2782,11 @@ describe("session handler acceptance", () => {
     );
     expect(retry?.status).toBe(200);
     // Cache cleared on 401 → retry forceRefresh must mint a new bearer.
-    expect(tokenHits).toBeGreaterThan(hitsAfterOpen);
+    expect(tokenHits).toBeGreaterThan(hitsAfterDeny);
     expect(lastForwardedToken).toBe(`kc-${tokenHits}`);
   });
 
-  it("evicts Keycloak cache when MCP prime maps registry 401 to 502 (Security #87)", async () => {
+  it("evicts Keycloak cache when MCP prime maps registry 401 to 424 (Security #87)", async () => {
     const store = new InMemorySessionStore();
     let tokenHits = 0;
     const idp = new KeycloakClientCredentials({
@@ -2774,17 +2844,15 @@ describe("session handler acceptance", () => {
         sessionSigningKey: SIGNING_KEY,
       },
     );
-    expect(openRes?.status).toBe(502);
-    expect(openRes?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect(openRes?.status).toBe(424);
+    expect(openRes?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
     const body = (await openRes!.clone().json()) as {
+      error?: string;
       upstream_stage?: string;
     };
-    // Paid path normalizes Worker-authored prime failure; stage may be
-    // stripped from client body — status alone is the public signal.
-    expect(openRes?.status).toBe(502);
-    void body;
+    expect(body.error).toBe("registry_forbidden");
     expect(tokenHits).toBeGreaterThanOrEqual(1);
-    // Rejected bearer must not remain peekable after prime→502 normalization.
+    // Rejected bearer must not remain peekable after prime→424 normalization.
     expect(idp.peekCachedAccessToken(mintScope).ok).toBe(false);
   });
 

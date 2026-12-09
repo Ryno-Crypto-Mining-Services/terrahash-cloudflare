@@ -79,6 +79,7 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       },
     );
@@ -116,6 +117,7 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       },
     );

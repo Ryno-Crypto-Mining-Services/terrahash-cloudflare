@@ -27,6 +27,7 @@ import {
 } from "./deploy-meta";
 import { SessionStoreUnavailableError } from "./durable-session-store";
 import {
+  createPaidUndeliveredReporter,
   createSessionGrantEntitlementReporter,
   resolveEntitlementClientFromEnv,
 } from "./entitlement-report";
@@ -262,6 +263,9 @@ async function handleFetch(
       let onGrantCreated:
         | Parameters<typeof handlePaidSessionRequest>[2]["onGrantCreated"]
         | undefined;
+      let onPaidUndelivered:
+        | Parameters<typeof handlePaidSessionRequest>[2]["onPaidUndelivered"]
+        | undefined;
       if (sessionSettle) {
         const resolved = resolveCdpConfig(env);
         if (!resolved.ok) {
@@ -271,24 +275,38 @@ async function handleFetch(
           config: resolved.config,
         });
         const entitlement = resolveEntitlementClientFromEnv(env, fetch);
+        const resourceUrlFor = ({
+          kind,
+          slug,
+        }: {
+          kind: "mcp" | "agent";
+          slug: string;
+        }) => {
+          const path = paidSessionResourcePath({ kind, slug });
+          try {
+            const parsed = new URL(request.url);
+            parsed.pathname = path;
+            parsed.search = "";
+            parsed.hash = "";
+            return parsed.toString();
+          } catch {
+            return `https://terrahash-x402.local${path}`;
+          }
+        };
         onGrantCreated = createSessionGrantEntitlementReporter({
           client: entitlement.client,
           // Flag on + incomplete intake → fail closed (not soft-skip).
           reportExpected: entitlement.kind !== "disabled",
           network: resolved.config.network,
           payTo: resolved.config.payToAddress,
-          resourceUrlFor: ({ kind, slug }) => {
-            const path = paidSessionResourcePath({ kind, slug });
-            try {
-              const parsed = new URL(request.url);
-              parsed.pathname = path;
-              parsed.search = "";
-              parsed.hash = "";
-              return parsed.toString();
-            } catch {
-              return `https://terrahash-x402.local${path}`;
-            }
-          },
+          resourceUrlFor,
+        });
+        onPaidUndelivered = createPaidUndeliveredReporter({
+          client: entitlement.client,
+          reportExpected: entitlement.kind !== "disabled",
+          network: resolved.config.network,
+          payTo: resolved.config.payToAddress,
+          resourceUrlFor,
         });
       } else if (enableBtcInsights) {
         paymentGate = createChallengeOnlyPaymentGate();
@@ -304,6 +322,7 @@ async function handleFetch(
         // registry proxy (AppSec medium on TA-303).
         allowFreeForward: !enableBtcInsights,
         ...(onGrantCreated ? { onGrantCreated } : {}),
+        ...(onPaidUndelivered ? { onPaidUndelivered } : {}),
         ...(ctx
           ? {
               scheduleBackground: (work: Promise<unknown>) => {

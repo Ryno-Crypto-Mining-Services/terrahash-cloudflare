@@ -46,6 +46,14 @@ function btcRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
 }
 
 function rpc(method: string): string {
+  if (method === "tools/call") {
+    return JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params: { name: "fixture_tool", arguments: {} },
+    });
+  }
   return JSON.stringify({ jsonrpc: "2.0", id: 1, method });
 }
 

@@ -65,6 +65,14 @@ function mockForwarder(
 }
 
 function rpc(method: string): string {
+  if (method === "tools/call") {
+    return JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params: { name: "fixture_tool", arguments: {} },
+    });
+  }
   return JSON.stringify({ jsonrpc: "2.0", id: 1, method });
 }
 
@@ -321,12 +329,16 @@ describe("PR #81 Lead 2 — upstream_status disclosure", () => {
         },
       );
 
-      // Paid open path always maps upstream ≥400 to 502 (session still issued).
-      expect(res?.status).toBe(502);
-      expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+      // Q5: verify→registry→settle — authz deny is 424; other ≥400 is 502.
+      // No session/settle when the opening registry hop fails.
+      const forbidden = status === 401 || status === 403;
+      expect(res?.status).toBe(forbidden ? 424 : 502);
+      expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
       const body = (await res?.json()) as Record<string, unknown>;
-      expect(body.error).toBe("upstream_error");
-      expect(body.session_issued).toBe(true);
+      expect(body.error).toBe(
+        forbidden ? "registry_forbidden" : "upstream_error",
+      );
+      expect(body.session_issued).toBeUndefined();
       expect(body.upstream_status).toBeUndefined();
       expect(JSON.stringify(body)).not.toMatch(
         new RegExp(`"upstream_status"\\s*:\\s*${status}`),
@@ -335,7 +347,7 @@ describe("PR #81 Lead 2 — upstream_status disclosure", () => {
   }
 
   for (const status of [401, 403] as const) {
-    it(`session reuse maps registry ${status} to 502 with session_issued`, async () => {
+    it(`session reuse maps registry ${status} to 424 with session_issued`, async () => {
       const store = new InMemorySessionStore();
       let upstreamCalls = 0;
       const forwarder = mockForwarder(() => {
@@ -402,10 +414,10 @@ describe("PR #81 Lead 2 — upstream_status disclosure", () => {
         },
       );
 
-      expect(reuse?.status).toBe(502);
+      expect(reuse?.status).toBe(424);
       expect(reuse?.headers.get(SESSION_TOKEN_HEADER)).toBe(token);
       const body = (await reuse?.json()) as Record<string, unknown>;
-      expect(body.error).toBe("upstream_error");
+      expect(body.error).toBe("registry_forbidden");
       expect(body.session_issued).toBe(true);
       expect(body.upstream_status).toBeUndefined();
     });

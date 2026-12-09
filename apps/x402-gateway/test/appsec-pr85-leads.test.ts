@@ -52,6 +52,14 @@ function mockIdp(): KeycloakClientCredentials {
 }
 
 function rpc(method: string): string {
+  if (method === "tools/call") {
+    return JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params: { name: "fixture_tool", arguments: {} },
+    });
+  }
   return JSON.stringify({ jsonrpc: "2.0", id: 1, method });
 }
 
@@ -104,13 +112,13 @@ describe("AppSec PR #85 L2 — Worker-authored 502 allowlist", () => {
     );
 
     expect(res!.status).toBe(502);
-    expect(res!.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    // Q5: opening registry failure is pre-settle — no session token.
+    expect(res!.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
     const body = (await res!.json()) as Record<string, unknown>;
     expect(body).toEqual({
       error: "upstream_error",
       upstream_stage: "mcp_session_prime",
       reason: "MCP initialize upstream unavailable.",
-      session_issued: true,
     });
     expect(body.evil).toBeUndefined();
     expect(body.detail).toBeUndefined();

@@ -96,6 +96,7 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       },
     );
