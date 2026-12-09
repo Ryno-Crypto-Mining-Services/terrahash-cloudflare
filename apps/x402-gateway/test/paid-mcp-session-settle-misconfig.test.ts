@@ -1,6 +1,7 @@
 /**
- * Worker SELF: settle succeeds but entitlement reporter misconfigured
- * (flag on, intake incomplete) → fail-closed 503, no registry forward.
+ * Worker SELF: verify→registry→settle with entitlement reporter misconfigured
+ * (flag on, intake incomplete). MCP already delivered → keep session grant
+ * for free retry (Q5 paid_undelivered policy); do not fail-closed 503.
  */
 
 import { SELF } from "cloudflare:test";
@@ -16,6 +17,7 @@ import { SESSION_TOKEN_HEADER } from "../src/upstream/headers";
 // TA-345 L2: IdP host (*.localhost allowlisted) ≠ registry loopback.
 const TOKEN_URL =
   "http://keycloak.localhost:9/realms/mcp-gateway/protocol/openid-connect/token";
+const REGISTRY_PREFIX = "http://127.0.0.1:9/registry/btc-insights";
 const TX = "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 const PAYER = "0x0000000000000000000000000000000000000001";
 
@@ -42,6 +44,7 @@ describe("x402 gateway Worker (settle armed, entitlement misconfigured)", () => 
       init?: RequestInit,
     ): Promise<Response> => {
       const url = String(input instanceof Request ? input.url : input);
+      const headers = new Headers(init?.headers);
 
       if (
         url === TOKEN_URL ||
@@ -71,8 +74,28 @@ describe("x402 gateway Worker (settle armed, entitlement misconfigured)", () => 
         });
       }
 
-      if (url.includes("/registry/btc-insights")) {
+      if (
+        url.startsWith(REGISTRY_PREFIX) ||
+        url.includes("/registry/btc-insights")
+      ) {
         registryHits += 1;
+        const mcpMethod = headers.get("Mcp-Method") ?? "";
+        const httpMethod = (init?.method ?? "POST").toUpperCase();
+        if (httpMethod === "DELETE") {
+          return new Response(null, { status: 405 });
+        }
+        if (mcpMethod === "initialize") {
+          return Response.json(
+            { jsonrpc: "2.0", id: "x402-mcp-init", result: { ok: true } },
+            {
+              status: 200,
+              headers: { "mcp-session-id": "test-mcp-session" },
+            },
+          );
+        }
+        if (mcpMethod === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
         return Response.json({ jsonrpc: "2.0", id: 1, result: { ok: true } });
       }
 
@@ -93,7 +116,7 @@ describe("x402 gateway Worker (settle armed, entitlement misconfigured)", () => 
     resetSessionCdpServerCacheForTests();
   });
 
-  it("paid tools/call settles then 503 without session token or registry", async () => {
+  it("keeps session after settle when entitlement intake is misconfigured", async () => {
     const challenge = await SELF.fetch(
       "https://worker.test/v1/paid/mcp/btc-insights",
       {
@@ -106,6 +129,7 @@ describe("x402 gateway Worker (settle armed, entitlement misconfigured)", () => 
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       },
     );
@@ -147,15 +171,14 @@ describe("x402 gateway Worker (settle armed, entitlement misconfigured)", () => 
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       },
     );
 
-    expect(paid.status).toBe(503);
-    const body = (await paid.json()) as { error?: string };
-    expect(body.error).toBe("entitlement_ledger_unavailable");
-    expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(paid.status).toBe(200);
+    expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
     expect(settleCalls).toBeGreaterThanOrEqual(1);
-    expect(registryHits).toBe(0);
+    expect(registryHits).toBeGreaterThanOrEqual(1);
   });
 });

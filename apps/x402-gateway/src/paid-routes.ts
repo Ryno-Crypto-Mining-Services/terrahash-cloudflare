@@ -20,6 +20,12 @@ export type PaidRouteRow = {
   sessionCallCap: number;
   sessionRateLimit: number;
   requiredScope: string;
+  /**
+   * MCP `tools/call` allowlist (`params.name`). Required for `kind=mcp`
+   * (validated at table load). Empty list fails closed at request time.
+   * Optional for `kind=agent`.
+   */
+  allowedTools?: readonly string[];
 };
 
 export type PaidRouteValidation =
@@ -174,6 +180,31 @@ export function validatePaidRoutes(raw: unknown): PaidRouteValidation {
     }
     seen.add(key);
 
+    let allowedTools: string[] | undefined;
+    if (entry.allowedTools === undefined) {
+      if (kindRaw === "mcp") {
+        errors.push(`row[${index}].allowedTools is required for kind=mcp`);
+        return;
+      }
+    } else {
+      if (!Array.isArray(entry.allowedTools)) {
+        errors.push(`row[${index}].allowedTools must be an array of strings`);
+        return;
+      }
+      const tools: string[] = [];
+      for (let i = 0; i < entry.allowedTools.length; i += 1) {
+        const tool = entry.allowedTools[i];
+        if (typeof tool !== "string" || tool.trim().length === 0) {
+          errors.push(
+            `row[${index}].allowedTools[${i}] must be a non-empty string`,
+          );
+          return;
+        }
+        tools.push(tool.trim());
+      }
+      allowedTools = tools;
+    }
+
     rows.push({
       slug,
       kind: kindRaw,
@@ -185,6 +216,7 @@ export function validatePaidRoutes(raw: unknown): PaidRouteValidation {
       sessionCallCap,
       sessionRateLimit,
       requiredScope,
+      ...(allowedTools ? { allowedTools } : {}),
     });
   });
 

@@ -37,6 +37,11 @@ function enabledRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
     sessionCallCap: 5,
     sessionRateLimit: 10,
     requiredScope: "mcp-servers-restricted/dummy-fixture",
+    allowedTools: [
+      "fixture_tool",
+      "get_network_overview",
+      "get_network_hashrate",
+    ],
     ...overrides,
   };
 }
@@ -63,6 +68,14 @@ function mockForwarder(
 }
 
 function rpc(method: string): string {
+  if (method === "tools/call") {
+    return JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params: { name: "fixture_tool", arguments: {} },
+    });
+  }
   return JSON.stringify({ jsonrpc: "2.0", id: 1, method });
 }
 

@@ -171,12 +171,37 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       },
     );
     expect(response.status).toBe(402);
     expect(response.headers.get("PAYMENT-REQUIRED")).toBeTruthy();
     expect(settleCalls).toBe(0);
+    expect(registryHits).toBe(0);
+  });
+
+  it("rejects tools/call without params.name before 402", async () => {
+    const response = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+        }),
+      },
+    );
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { error?: string };
+    expect(body.error).toMatch(/tools_call_missing_/);
+    expect(settleCalls).toBe(0);
+    expect(verifyCalls).toBe(0);
     expect(registryHits).toBe(0);
   });
 
@@ -193,6 +218,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       },
     );
@@ -238,6 +264,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       },
     );
@@ -262,6 +289,15 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     // initialize + notifications/initialized + tools/call + DELETE teardown
     expect(registryHits).toBe(4);
     expect(intakePosts).toBe(1);
+    // Gate 2 Q5: verify → registry 2xx → settle (no charge on registry deny).
+    const verifyIdx = hopLog.indexOf("cdp-verify");
+    const settleIdx = hopLog.indexOf("cdp-settle");
+    const toolsIdx = hopLog.indexOf("registry-tools-call");
+    const intakeIdx = hopLog.indexOf("entitlement-intake");
+    expect(verifyIdx).toBeGreaterThan(-1);
+    expect(toolsIdx).toBeGreaterThan(verifyIdx);
+    expect(settleIdx).toBeGreaterThan(toolsIdx);
+    expect(intakeIdx).toBeGreaterThan(settleIdx);
     // Workers-supported mitigation: forceRefresh Keycloak remint immediately
     // before registry initialize (Connection: close is ignored by Workers).
     const tokenIdx = hopLog
@@ -270,10 +306,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(tokenIdx.length).toBeGreaterThanOrEqual(2);
     const lastToken = tokenIdx[tokenIdx.length - 1]!;
     const initIdx = hopLog.indexOf("registry-initialize");
-    const intakeIdx = hopLog.indexOf("entitlement-intake");
     expect(initIdx).toBeGreaterThan(-1);
-    expect(intakeIdx).toBeGreaterThan(-1);
-    expect(lastToken).toBeGreaterThan(intakeIdx);
     expect(initIdx).toBe(lastToken + 1);
     expect(hopLog.slice(initIdx, initIdx + 4)).toEqual([
       "registry-initialize",
@@ -281,6 +314,115 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       "registry-tools-call",
       "registry-delete",
     ]);
+  });
+
+  it("maps registry 403 to 424 without settle", async () => {
+    const challenge = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      },
+    );
+    expect(challenge.status).toBe(402);
+    const paymentRequiredHeader =
+      challenge.headers.get("PAYMENT-REQUIRED") ||
+      challenge.headers.get("payment-required");
+    const decoded = decodePaymentRequiredHeader(paymentRequiredHeader!);
+    const accepts = decoded.accepts as Array<Record<string, unknown>>;
+    const accepted = accepts[0]!;
+    const paymentPayload = {
+      x402Version: 2,
+      resource: decoded.resource,
+      accepted,
+      payload: {
+        signature: "0x",
+        authorization: {
+          from: PAYER,
+          to: accepted.payTo,
+          value: accepted.amount,
+          validAfter: "0",
+          validBefore: "9999999999",
+          nonce: "0x02",
+        },
+      },
+    };
+
+    const originalFetchInner = globalThis.fetch;
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (
+        url.startsWith(REGISTRY_PREFIX) ||
+        url.includes("/registry/btc-insights")
+      ) {
+        const headers = new Headers(init?.headers);
+        const mcpMethod = headers.get("Mcp-Method") ?? "";
+        const httpMethod = (init?.method ?? "POST").toUpperCase();
+        if (httpMethod === "DELETE") {
+          hopLog.push("registry-delete");
+          return new Response(null, { status: 405 });
+        }
+        if (mcpMethod === "initialize") {
+          hopLog.push("registry-initialize");
+          return Response.json(
+            { jsonrpc: "2.0", id: "x402-mcp-init", result: { ok: true } },
+            {
+              status: 200,
+              headers: { "mcp-session-id": "test-mcp-session" },
+            },
+          );
+        }
+        if (mcpMethod === "notifications/initialized") {
+          hopLog.push("registry-initialized");
+          return new Response(null, { status: 202 });
+        }
+        hopLog.push("registry-tools-call-403");
+        return new Response("forbidden", { status: 403 });
+      }
+      return originalFetchInner(input, init);
+    }) as typeof fetch;
+
+    try {
+      const paid = await SELF.fetch(
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(
+              paymentPayload as never,
+            ),
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "get_network_overview", arguments: {} },
+          }),
+        },
+      );
+      expect(paid.status).toBe(424);
+      const body = (await paid.json()) as { error?: string };
+      expect(body.error).toBe("registry_forbidden");
+      expect(settleCalls).toBe(0);
+      expect(intakePosts).toBe(0);
+      expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    } finally {
+      globalThis.fetch = originalFetchInner;
+    }
   });
 
   it("keeps free initialize closed under settle arm (no registry)", async () => {

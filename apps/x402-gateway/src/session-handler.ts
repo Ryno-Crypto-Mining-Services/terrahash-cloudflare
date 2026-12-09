@@ -30,6 +30,7 @@ import {
   parseJsonRpcBody,
   rejectsStreamingAccept,
 } from "./mcp-method";
+import { assertAllowedToolsCall } from "./tool-allowlist";
 import {
   extractPaymentSignature,
   forgetSettledProof,
@@ -90,6 +91,19 @@ export type SessionPaymentProof = {
   grantId?: string;
 };
 
+/**
+ * Verified (not settled) Exact payment for session opening.
+ * Opaque `matched` is the facilitator requirement object from verify.
+ */
+export type VerifiedSessionPayment = {
+  payer: string;
+  verifyPayer: string | null;
+  idempotencyKey: string;
+  paymentPayload: unknown;
+  matched: unknown;
+  cacheKey: string;
+};
+
 function proofFromGrant(grant: SessionGrant): SessionPaymentProof {
   return {
     payer: grant.payer,
@@ -100,6 +114,25 @@ function proofFromGrant(grant: SessionGrant): SessionPaymentProof {
 }
 
 export type SessionPaymentGate = {
+  /**
+   * Unpaid → 402; paid → verify only (no on-chain settle).
+   * Prefer {@link settleVerifiedPayment} after a successful registry hop.
+   */
+  verifyOpeningPayment(input: {
+    request: Request;
+    row: PaidRouteRow;
+    requestId: string;
+  }): Promise<Response | VerifiedSessionPayment>;
+  /** Settle a previously verified opening payment → `tx:{hash}` proof. */
+  settleVerifiedPayment(input: {
+    verified: VerifiedSessionPayment;
+    row: PaidRouteRow;
+    requestId: string;
+  }): Promise<Response | SessionPaymentProof>;
+  /**
+   * Legacy verify+settle in one step (tests / challenge-only mocks).
+   * Production opening path uses verify → registry → settle.
+   */
   requirePayment(input: {
     request: Request;
     row: PaidRouteRow;
@@ -134,6 +167,19 @@ export type SessionHandlerDeps = {
     price: string;
     jti: string;
   }) => Promise<{ ok: boolean; reason?: string }>;
+  /**
+   * Residual: settle/grant existed but MCP result was not delivered.
+   * Prefer verify→registry→settle so this is rare.
+   */
+  onPaidUndelivered?: (input: {
+    settleRef: string;
+    payer: string;
+    slug: string;
+    kind: PaidRouteKind;
+    price: string;
+    requestId: string;
+    reason: string;
+  }) => Promise<void>;
   /**
    * Schedule background work (Worker `ctx.waitUntil`). Used for N-1 orphan
    * reservation release after a ledger stall that may have committed.
@@ -620,12 +666,50 @@ async function scheduleOrphanRelease(
  * keeps the reservation (including JSON-RPC tool errors as HTTP 200).
  * N-3: clear open reconcile id whenever the unit is kept.
  */
-/** Client-visible fields on Worker-authored paid 502 bodies (AppSec L2). */
+/** Client-visible fields on Worker-authored paid error bodies (AppSec L2). */
 const WORKER_AUTHORED_ERROR_FIELDS = [
   "error",
   "upstream_stage",
   "reason",
 ] as const;
+
+/**
+ * Registry authz deny after (or instead of) settle — not a bad gateway.
+ * Prefer 424 Failed Dependency with stable `registry_forbidden`.
+ */
+function registryForbiddenResponse(
+  requestId: string,
+  options?: {
+    sessionToken?: string;
+    paymentResponseHeader?: string;
+    toolName?: string | null;
+    settleRef?: string | null;
+    stage?: string;
+  },
+): Response {
+  const stage = options?.stage ?? "registry_tools_call";
+  const tool = options?.toolName?.trim() || "-";
+  const tx = options?.settleRef?.toLowerCase().startsWith("tx:")
+    ? options.settleRef.slice(3)
+    : "-";
+  console.warn(
+    `[x402-session] event=registry_forbidden request_id=${requestId} upstream_stage=${stage} upstream_status=403 tool=${tool} tx=${tx} session_issued=${options?.sessionToken ? "true" : "false"}`,
+  );
+  const body: Record<string, unknown> = {
+    error: "registry_forbidden",
+    upstream_stage: stage,
+    reason: "registry_forbidden",
+  };
+  if (options?.sessionToken) {
+    body.session_issued = true;
+  }
+  return withHeaders(
+    jsonResponse(body, 424, requestId),
+    requestId,
+    options?.sessionToken,
+    options?.paymentResponseHeader,
+  );
+}
 
 /**
  * Keep Worker-authored JSON error bodies (prime / registry unavailable) so
@@ -661,13 +745,15 @@ async function withSessionOnWorkerAuthoredError(
       : "upstream_error";
   const reason =
     typeof body.reason === "string" ? body.reason : "worker_authored";
+  const status =
+    body.error === "registry_forbidden" || upstream.status === 424 ? 424 : 502;
   console.warn(
-    `[x402-session] event=post_grant_5xx request_id=${requestId} upstream_stage=${stage} content_type=${contentType} reason=${reason} session_issued=true`,
+    `[x402-session] event=${status === 424 ? "registry_forbidden" : "post_grant_5xx"} request_id=${requestId} upstream_stage=${stage} content_type=${contentType} reason=${reason} session_issued=true`,
   );
   cancelUpstreamBody(upstream);
   body.session_issued = true;
   return withHeaders(
-    jsonResponse(body, 502, requestId),
+    jsonResponse(body, status, requestId),
     requestId,
     sessionToken,
     paymentResponseHeader,
@@ -684,6 +770,15 @@ async function finishReservedPaidUpstream(
   sessionToken: string | undefined,
   upstreamError: Response,
   paymentResponseHeader?: string,
+  undelivered?: {
+    settleRef: string;
+    payer: string;
+    slug: string;
+    kind: PaidRouteKind;
+    price: string;
+    onPaidUndelivered?: SessionHandlerDeps["onPaidUndelivered"];
+    toolName?: string | null;
+  },
 ): Promise<Response> {
   const hopSent = wasPaidHopDispatched(upstream);
   if (upstream.status >= 400) {
@@ -699,6 +794,34 @@ async function finishReservedPaidUpstream(
         sessionToken,
         paymentResponseHeader,
       );
+    }
+    if (sessionToken && (upstream.status === 403 || upstream.status === 401)) {
+      if (undelivered?.onPaidUndelivered) {
+        const tx = undelivered.settleRef;
+        console.warn(
+          `[x402-session] event=paid_undelivered request_id=${requestId} reason=registry_forbidden tool=${undelivered.toolName ?? "-"} tx=${tx.startsWith("tx:") ? tx.slice(3) : "-"}`,
+        );
+        try {
+          await undelivered.onPaidUndelivered({
+            settleRef: undelivered.settleRef,
+            payer: undelivered.payer,
+            slug: undelivered.slug,
+            kind: undelivered.kind,
+            price: undelivered.price,
+            requestId,
+            reason: "registry_forbidden",
+          });
+        } catch {
+          // Best-effort ledger only.
+        }
+      }
+      return registryForbiddenResponse(requestId, {
+        sessionToken,
+        paymentResponseHeader,
+        toolName: undelivered?.toolName,
+        settleRef: undelivered?.settleRef,
+        stage: "registry_tools_call",
+      });
     }
     if (sessionToken) {
       console.warn(
@@ -847,6 +970,19 @@ export async function handlePaidSessionRequest(
   }
 
   const classification = classifyMethod(parsed.method, row.kind);
+  const toolsCallGate = assertAllowedToolsCall({
+    method: parsed.method,
+    body: parsed.body,
+    allowedTools: row.allowedTools,
+    rowKind: row.kind,
+  });
+  if (!toolsCallGate.ok) {
+    return jsonResponse({ error: toolsCallGate.reason }, 400, requestId);
+  }
+  const toolsCallName =
+    toolsCallGate.name && toolsCallGate.name.length > 0
+      ? toolsCallGate.name
+      : null;
   const nowMs = (deps.nowMs ?? Date.now)();
   const nowSec = Math.floor(nowMs / 1000);
   const freeLimit = deps.freeRateLimitPerMinute ?? 60;
@@ -1051,6 +1187,8 @@ export async function handlePaidSessionRequest(
       );
       return paidUpstreamErrorResponseLogged(requestId, existingToken);
     }
+    // Session reuse: settle_id was already reported ok at grant create —
+    // do not re-post paid_undelivered under the same settle_id (Luxor).
     return finishReservedPaidUpstream(
       deps.store,
       verified.claims.jti,
@@ -1092,6 +1230,15 @@ export async function handlePaidSessionRequest(
   // CDP settle so lost responses / entitlement 503s do not re-charge EIP-3009.
   // Re-check resource origin + accepted network (digest covers auth only).
   let paymentOrChallenge: Response | SessionPaymentProof | null = null;
+  /** Set when verify→registry→settle already delivered the MCP result. */
+  let deferredUpstream: Response | null = null;
+  /**
+   * Pre-settle remint used paydigest as the limiter key. When remint failed
+   * but probe reused, re-stamp against grant.jti after put so session reuse
+   * remint accounting matches settle-first behavior (Copilot #87).
+   */
+  let deferredRemintFailedForJti = false;
+  let deferredRemintPaydigestSlot: IdpRemintSlot | null = null;
   const signatureHeader = extractPaymentSignature(request);
   if (signatureHeader) {
     const replayKeys = await paymentSignatureReplayKeys(
@@ -1136,11 +1283,204 @@ export async function handlePaidSessionRequest(
     }
   }
   if (!paymentOrChallenge) {
-    paymentOrChallenge = await deps.paymentGate.requirePayment({
+    // Gate 2 Q5: verify → registry 2xx → settle (no charge on registry deny).
+    const verifiedOrChallenge = await deps.paymentGate.verifyOpeningPayment({
       request,
       row,
       requestId,
     });
+    if (verifiedOrChallenge instanceof Response) {
+      return verifiedOrChallenge;
+    }
+    const verified = verifiedOrChallenge;
+
+    let openingRemintSlot: IdpRemintSlot | null = null;
+    if (shouldPrimeMcpSession(row.kind, parsed.method)) {
+      openingRemintSlot = tryReserveIdpRemintSlot(
+        verified.idempotencyKey,
+        row.sessionRateLimit,
+        nowMs,
+      );
+      if (!openingRemintSlot) {
+        console.warn(
+          `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=false`,
+        );
+        return remintRateLimitedResponse(requestId);
+      }
+      if (!attachIdpRemintGlobalSlot(openingRemintSlot, nowMs)) {
+        releaseIdpRemintSlot(openingRemintSlot);
+        console.warn(
+          `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=false`,
+        );
+        return remintRateLimitedResponse(requestId);
+      }
+    }
+
+    let idpAccessToken = probe.accessToken;
+    /** Remint failed but probe reused — re-stamp against grant.jti after settle. */
+    let openingRemintFailed = false;
+    if (openingRemintSlot) {
+      const reminted = await idpProbe.getAccessToken(mintScope, {
+        forceRefresh: true,
+      });
+      if (!reminted.ok) {
+        if (!isUnexpiredAccessToken(probe.expiresAtMs, nowMs)) {
+          releaseIdpRemintSlot(openingRemintSlot);
+          console.warn(
+            `[x402-session] event=force_refresh_fail request_id=${requestId} session_issued=false`,
+          );
+          return jsonResponse(
+            {
+              error: "idp_unavailable",
+              message: "Keycloak remint failed before registry hop.",
+            },
+            503,
+            requestId,
+          );
+        }
+        openingRemintFailed = true;
+        deferredRemintFailedForJti = true;
+        deferredRemintPaydigestSlot = openingRemintSlot;
+        console.warn(
+          `[x402-session] event=force_refresh_fallback request_id=${requestId}`,
+        );
+      } else {
+        releaseIdpRemintSlot(openingRemintSlot);
+        openingRemintSlot = null;
+        idpAccessToken = reminted.accessToken;
+      }
+    }
+
+    /** Drop pre-settle remint (incl. global) on uncharged failure paths. */
+    const releaseUnchargedRemint = (): void => {
+      // Failed remint sets both refs to the same slot — release once.
+      const slot = openingRemintSlot ?? deferredRemintPaydigestSlot;
+      if (slot) {
+        releaseIdpRemintSlot(slot);
+      }
+      openingRemintSlot = null;
+      deferredRemintPaydigestSlot = null;
+      deferredRemintFailedForJti = false;
+      openingRemintFailed = false;
+    };
+
+    let upstream: Response;
+    try {
+      // No Payment-Context until settle — registry authz is Keycloak Bearer.
+      upstream = await deps.forwarder.forward(
+        {
+          requestId,
+          kind: row.kind,
+          slug: row.slug,
+          gatewayPath: row.gatewayPath,
+          idpAccessToken,
+          onBearerRejected: () => {
+            idpProbe.clearCache();
+          },
+        },
+        request,
+      );
+    } catch {
+      releaseUnchargedRemint();
+      console.warn(
+        `[x402-session] event=forward_throw request_id=${requestId} session_issued=false tool=${toolsCallName ?? "-"}`,
+      );
+      return jsonResponse(
+        {
+          error: "upstream_error",
+          upstream_stage: "registry_fetch",
+          reason: "registry_fetch_failed",
+        },
+        502,
+        requestId,
+      );
+    }
+
+    const registryForbidden =
+      upstream.status === 401 ||
+      upstream.status === 403 ||
+      (upstream.status === 424 && isWorkerAuthoredUpstreamError(upstream));
+    if (registryForbidden) {
+      releaseUnchargedRemint();
+      idpProbe.clearCache();
+      const stage = isWorkerAuthoredUpstreamError(upstream)
+        ? "mcp_session_prime"
+        : "registry_tools_call";
+      cancelUpstreamBody(upstream);
+      return registryForbiddenResponse(requestId, {
+        toolName: toolsCallName,
+        stage,
+      });
+    }
+    if (upstream.status >= 400) {
+      releaseUnchargedRemint();
+      const status = upstream.status;
+      if (isWorkerAuthoredUpstreamError(upstream)) {
+        // Allowlisted prime/forwarder fields only; no session yet (AppSec #85).
+        const body: Record<string, unknown> = { error: "upstream_error" };
+        try {
+          const parsed: unknown = await upstream.clone().json();
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const source = parsed as Record<string, unknown>;
+            for (const key of WORKER_AUTHORED_ERROR_FIELDS) {
+              const value = source[key];
+              if (typeof value === "string" && value.length > 0) {
+                body[key] = value;
+              }
+            }
+          }
+        } catch {
+          // Keep default upstream_error when body is non-JSON.
+        }
+        const stage =
+          typeof body.upstream_stage === "string"
+            ? body.upstream_stage
+            : "upstream_error";
+        const reason =
+          typeof body.reason === "string" ? body.reason : "worker_authored";
+        const outStatus =
+          body.error === "registry_forbidden" || upstream.status === 424
+            ? 424
+            : 502;
+        console.warn(
+          `[x402-session] event=registry_pre_settle_fail request_id=${requestId} upstream_status=${status} upstream_stage=${stage} reason=${reason} tool=${toolsCallName ?? "-"} session_issued=false worker_authored=true`,
+        );
+        cancelUpstreamBody(upstream);
+        return jsonResponse(body, outStatus, requestId);
+      }
+      cancelUpstreamBody(upstream);
+      console.warn(
+        `[x402-session] event=registry_pre_settle_fail request_id=${requestId} upstream_status=${status} tool=${toolsCallName ?? "-"} session_issued=false`,
+      );
+      return jsonResponse(
+        {
+          error: "upstream_error",
+          upstream_stage: "registry_tools_call",
+          reason: `paid_upstream_status_${status}`,
+        },
+        502,
+        requestId,
+      );
+    }
+
+    const settled = await deps.paymentGate.settleVerifiedPayment({
+      verified,
+      row,
+      requestId,
+    });
+    if (settled instanceof Response) {
+      // Registry delivered but settle failed — return the payment failure,
+      // not the unpaid upstream body (Bugbot: hop must not look paid).
+      releaseUnchargedRemint();
+      cancelUpstreamBody(upstream);
+      console.warn(
+        `[x402-session] event=settle_fail_after_delivery request_id=${requestId} tool=${toolsCallName ?? "-"}`,
+      );
+      return withHeaders(settled, requestId);
+    }
+
+    paymentOrChallenge = settled;
+    deferredUpstream = upstream;
   }
   if (paymentOrChallenge instanceof Response) {
     return paymentOrChallenge;
@@ -1220,6 +1560,15 @@ export async function handlePaidSessionRequest(
     forgetSettledProof(proofCacheKey);
   }
 
+  if (deferredRemintFailedForJti) {
+    // Keep the paydigest remint slot (including isolate-wide global stamp)
+    // until the remint window evicts it — releasing would drop the global
+    // count and break AppSec #87 residual 2. Also stamp grant.jti so
+    // session-reuse remint limiting still sees the failed open remint.
+    deferredRemintPaydigestSlot = null;
+    tryReserveIdpRemintSlot(grant.jti, row.sessionRateLimit, nowMs);
+  }
+
   // Authoritative x402 settle proof for buyers (Autopilot probe). Same tx as
   // Layer B settle_ref — never invent when settle_ref is malformed.
   const paymentResponseHeader =
@@ -1232,9 +1581,8 @@ export async function handlePaidSessionRequest(
   // Report after grant put. Intake is settle_id-idempotent; retries after a
   // fail-closed 503 re-post without re-settling when the grant is still
   // findable (DO-backed store across isolates; memory only within isolate).
-  // AppSec (Gate 2 G6): keep fail-closed without session_issued /
-  // X-TerraHash-Session-Token on entitlement 503 — Autopilot ledger miss
-  // must not look like a usable paid session.
+  // When MCP already delivered (deferred settle), keep the grant + session on
+  // entitlement miss so the client can retry free (Q5 paid_undelivered policy).
   if (deps.onGrantCreated) {
     const reported = await deps.onGrantCreated({
       settleRef: paymentOrChallenge.settleRef,
@@ -1245,7 +1593,6 @@ export async function handlePaidSessionRequest(
       jti: grant.jti,
     });
     if (!reported.ok) {
-      // Cross-isolate paydigest replay is safe only with DurableSessionStore.
       const sessionGrantDurable = deps.store instanceof DurableSessionStore;
       const reason = (reported.reason ?? "entitlement_report_failed").replace(
         /[^a-zA-Z0-9_.:-]/g,
@@ -1254,15 +1601,79 @@ export async function handlePaidSessionRequest(
       console.warn(
         `[x402-session] event=entitlement_report_fail request_id=${requestId} reason=${reason || "entitlement_report_failed"} session_grant_durable=${sessionGrantDurable ? "true" : "false"}`,
       );
-      return jsonResponse(
-        {
-          error: "entitlement_ledger_unavailable",
-          message: "Fail closed: entitlement ledger unreachable.",
-        },
-        503,
+      if (!deferredUpstream) {
+        // AppSec G6: no session token when MCP has not been delivered yet.
+        return jsonResponse(
+          {
+            error: "entitlement_ledger_unavailable",
+            message: "Fail closed: entitlement ledger unreachable.",
+          },
+          503,
+          requestId,
+        );
+      }
+    }
+  }
+
+  if (deferredUpstream) {
+    // Count the delivered opening call against the new grant, then apply the
+    // same streaming/SSE disposition as the post-settle forward path.
+    const reservationId = newReservationId();
+    let reservedAtMs = nowMs;
+    try {
+      const reserved = await deps.store.increment(
+        grant.jti,
+        nowMs,
+        reservationId,
+      );
+      if (!reserved.ok) {
+        console.warn(
+          `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"} call_cap=exhausted`,
+        );
+        return withHeaders(
+          deferredUpstream,
+          requestId,
+          sessionJwt,
+          paymentResponseHeader,
+        );
+      }
+      reservedAtMs = reserved.reservedAtMs;
+    } catch {
+      console.warn(
+        `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"} ledger=unavailable`,
+      );
+      return withHeaders(
+        deferredUpstream,
         requestId,
+        sessionJwt,
+        paymentResponseHeader,
       );
     }
+    console.warn(
+      `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"}`,
+    );
+    return finishReservedPaidUpstream(
+      deps.store,
+      grant.jti,
+      reservedAtMs,
+      reservationId,
+      deferredUpstream,
+      requestId,
+      sessionJwt,
+      paidUpstreamErrorResponse(requestId, sessionJwt, {
+        paymentResponseHeader,
+      }),
+      paymentResponseHeader,
+      {
+        settleRef: grant.settleRef,
+        payer: grant.payer,
+        slug: row.slug,
+        kind: row.kind,
+        price: row.price,
+        onPaidUndelivered: deps.onPaidUndelivered,
+        toolName: toolsCallName,
+      },
+    );
   }
 
   // Remint slot before buyer increment (Copilot #87): exhausted limiter must
@@ -1420,6 +1831,8 @@ export async function handlePaidSessionRequest(
   // Buyer already paid and grant exists — still return the session token on
   // upstream_error so the client can retry within the entitlement window.
   // Do not echo upstream_status (internal registry/IdP codes).
+  // Grant already reported ok (opening settle / replay) — undelivered marks
+  // stay on the deferred-settle opening path only (Luxor settle_id conflict).
   return finishReservedPaidUpstream(
     deps.store,
     grant.jti,
@@ -1440,31 +1853,71 @@ export async function handlePaidSessionRequest(
  * Not wired in production index.ts — unit/integration tests only.
  */
 export function createHeaderMockPaymentGate(): SessionPaymentGate {
+  const requirePayment = async ({
+    request,
+    row,
+    requestId,
+  }: {
+    request: Request;
+    row: PaidRouteRow;
+    requestId: string;
+  }): Promise<Response | SessionPaymentProof> => {
+    const raw = request.headers.get("X-Mock-Payment");
+    if (!raw) {
+      return challenge402(row, requestId);
+    }
+    const [payer, settleRef, idempotencyKey] = raw.split("|");
+    if (!payer || !settleRef || !idempotencyKey) {
+      return challenge402(row, requestId);
+    }
+    return {
+      payer: payer.trim(),
+      settleRef: settleRef.trim(),
+      idempotencyKey: idempotencyKey.trim(),
+    };
+  };
   return {
-    async requirePayment({ request, row, requestId }) {
-      const raw = request.headers.get("X-Mock-Payment");
-      if (!raw) {
-        return challenge402(row, requestId);
-      }
-      const [payer, settleRef, idempotencyKey] = raw.split("|");
-      if (!payer || !settleRef || !idempotencyKey) {
-        return challenge402(row, requestId);
+    async verifyOpeningPayment(input) {
+      const proof = await requirePayment(input);
+      if (proof instanceof Response) {
+        return proof;
       }
       return {
-        payer: payer.trim(),
-        settleRef: settleRef.trim(),
-        idempotencyKey: idempotencyKey.trim(),
+        payer: proof.payer,
+        verifyPayer: proof.payer,
+        idempotencyKey: proof.idempotencyKey,
+        paymentPayload: {
+          mockSettleRef: proof.settleRef,
+          mockGrantId: proof.grantId,
+        },
+        matched: { mock: true },
+        cacheKey: `mock|${proof.idempotencyKey}`,
       };
     },
+    async settleVerifiedPayment({ verified }) {
+      const payload = verified.paymentPayload as {
+        mockSettleRef?: string;
+        mockGrantId?: string;
+      };
+      return {
+        payer: verified.payer,
+        settleRef: payload.mockSettleRef ?? verified.idempotencyKey,
+        idempotencyKey: verified.idempotencyKey,
+        grantId: payload.mockGrantId ?? verified.idempotencyKey,
+      };
+    },
+    requirePayment,
   };
 }
 
 /** Stub settle mode: session-opening stays closed (404). */
 export function createStubPaymentGate(): SessionPaymentGate {
+  const closed = async ({ requestId }: { requestId: string }) =>
+    textResponse("Not Found", 404, requestId);
   return {
-    async requirePayment({ requestId }) {
-      return textResponse("Not Found", 404, requestId);
-    },
+    verifyOpeningPayment: closed,
+    settleVerifiedPayment: async ({ requestId }) => closed({ requestId }),
+    requirePayment: closed,
   };
 }
 
@@ -1475,9 +1928,17 @@ export function createStubPaymentGate(): SessionPaymentGate {
  * Full CDP session settle remains founder-gated separately.
  */
 export function createChallengeOnlyPaymentGate(): SessionPaymentGate {
+  const challenge = async ({
+    row,
+    requestId,
+  }: {
+    row: PaidRouteRow;
+    requestId: string;
+  }) => challenge402(row, requestId);
   return {
-    async requirePayment({ row, requestId }) {
-      return challenge402(row, requestId);
-    },
+    verifyOpeningPayment: challenge,
+    settleVerifiedPayment: async ({ row, requestId }) =>
+      challenge({ row, requestId }),
+    requirePayment: challenge,
   };
 }

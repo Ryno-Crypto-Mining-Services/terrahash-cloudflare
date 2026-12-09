@@ -366,7 +366,7 @@ describe("MCP session prime (post-#81 tools/call 400)", () => {
     expect(toolsCallSeen).toBe(true);
   });
 
-  it("notifies onBearerRejected when initialize returns 401 (Security #87)", async () => {
+  it("notifies onBearerRejected when initialize returns 401 → 424 (Security #87)", async () => {
     let bearerRejected = 0;
     const forwarder = new RegistryGatewayForwarder({
       baseUrl: "http://127.0.0.1:9",
@@ -412,15 +412,16 @@ describe("MCP session prime (post-#81 tools/call 400)", () => {
       }),
     );
 
-    expect(res.status).toBe(502);
+    expect(res.status).toBe(424);
     const body = (await res.json()) as {
+      error?: string;
       upstream_stage?: string;
       reason?: string;
     };
     expect(body.upstream_stage).toBe("mcp_session_prime");
-    // 401 responses usually omit mcp-session-id; prime prefers that message.
-    expect(body.reason).toMatch(/mcp-session-id|initialize rejected/i);
-    // Prime maps registry 401 → Worker 502; eviction must still fire.
+    expect(body.error).toBe("registry_forbidden");
+    expect(body.reason).toBe("registry_forbidden");
+    // Prime maps registry 401 → Worker 424; eviction must still fire.
     expect(bearerRejected).toBe(1);
   });
 
@@ -469,7 +470,13 @@ describe("MCP session prime (post-#81 tools/call 400)", () => {
       }),
     );
 
-    expect(res.status).toBe(502);
+    expect(res.status).toBe(424);
+    const body = (await res.json()) as {
+      error?: string;
+      reason?: string;
+    };
+    expect(body.error).toBe("registry_forbidden");
+    expect(body.reason).toBe("registry_forbidden");
     expect(bearerRejected).toBe(1);
   });
 

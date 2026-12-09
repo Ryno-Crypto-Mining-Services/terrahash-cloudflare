@@ -90,12 +90,14 @@ export type SessionSettleReportInput = {
 export function sessionDeliverable(input: {
   slug: string;
   kind: PaidRouteKind;
+  /** Default `ok`; use `paid_undelivered` when settle landed without MCP result. */
+  status?: "ok" | "paid_undelivered";
 }): Record<string, unknown> {
   return {
     resource: sessionResourceId(input.kind, input.slug),
     kind: input.kind,
     slug: input.slug,
-    status: "ok",
+    status: input.status ?? "ok",
     session: true,
   };
 }
@@ -459,6 +461,75 @@ export function entitlementFailReasonCode(
  * Failure `reason` values are Worker-authored codes only (Gate 2 G6
  * observability) — safe to log as `event=entitlement_report_fail`.
  */
+/**
+ * Best-effort Autopilot ledger mark when settle/grant existed but MCP failed.
+ * Never throws to the paid response path.
+ */
+export function createPaidUndeliveredReporter(options: {
+  client: EntitlementClient;
+  reportExpected: boolean;
+  network: string;
+  payTo: string;
+  resourceUrlFor: (input: { kind: PaidRouteKind; slug: string }) => string;
+}): (input: {
+  settleRef: string;
+  payer: string;
+  slug: string;
+  kind: PaidRouteKind;
+  price: string;
+  requestId: string;
+  reason: string;
+}) => Promise<void> {
+  return async (input) => {
+    if (!options.client.isEnabled || !options.reportExpected) {
+      console.warn(
+        `[x402-session] event=paid_undelivered request_id=${input.requestId} reason=${input.reason.replace(/[^a-zA-Z0-9_.:-]/g, "_")} tx=${input.settleRef.startsWith("tx:") ? input.settleRef.slice(3) : "-"} ledger=local_only`,
+      );
+      return;
+    }
+    try {
+      const result = await reportSessionSettleEvidence({
+        client: options.client,
+        settleRef: input.settleRef,
+        network: options.network,
+        price: input.price,
+        payTo: options.payTo,
+        resourceUrl: options.resourceUrlFor({
+          kind: input.kind,
+          slug: input.slug,
+        }),
+        slug: input.slug,
+        kind: input.kind,
+        requestId: input.requestId,
+        deliverable: {
+          ...sessionDeliverable({
+            slug: input.slug,
+            kind: input.kind,
+            status: "paid_undelivered",
+          }),
+          denial_reason: input.reason.replace(/[^a-zA-Z0-9_.:-]/g, "_"),
+        },
+      });
+      if (result.kind === "disabled") {
+        // Replayed / refused settle_id must not look like a successful mark.
+        console.warn(
+          `[x402-session] event=paid_undelivered_skipped request_id=${input.requestId} reason=disabled tx=${input.settleRef.startsWith("tx:") ? input.settleRef.slice(3) : "-"}`,
+        );
+        return;
+      }
+      if (result.kind === "transport_error" || result.kind === "rejected") {
+        console.warn(
+          `[x402-session] event=paid_undelivered_report_fail request_id=${input.requestId} reason=${entitlementFailReasonCode(result.kind, result.message)}`,
+        );
+      }
+    } catch {
+      console.warn(
+        `[x402-session] event=paid_undelivered_report_fail request_id=${input.requestId}`,
+      );
+    }
+  };
+}
+
 export function createSessionGrantEntitlementReporter(options: {
   client: EntitlementClient;
   /**

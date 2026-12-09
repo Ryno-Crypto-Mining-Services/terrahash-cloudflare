@@ -414,6 +414,18 @@ export async function teardownRegistryMcpSession(
       redirect: "manual",
       signal: deps.signal,
     });
+    // FastMCP / btc-insights often return 405 for Streamable HTTP DELETE —
+    // treat as successful teardown (session already complete).
+    if (
+      response.status !== 200 &&
+      response.status !== 204 &&
+      response.status !== 404 &&
+      response.status !== 405
+    ) {
+      console.warn(
+        `[x402-mcp-teardown] event=teardown_unexpected_status status=${response.status}`,
+      );
+    }
     cancelUpstreamBody(response);
   } catch {
     // Best-effort only.
@@ -424,22 +436,21 @@ export function mcpSessionPrimeFailureResponse(
   result: McpSessionPrimeErr,
   requestId: string,
 ): Response {
-  void result.status;
+  const isForbidden = result.status === 401 || result.status === 403;
   // Fixed-string reason only (never upstream body / status echo).
   console.warn(
-    `[x402-mcp-prime] event=prime_failed request_id=${requestId} reason=${result.message}`,
+    `[x402-mcp-prime] event=prime_failed request_id=${requestId} reason=${result.message} upstream_status=${result.status ?? "-"}`,
   );
   return markWorkerAuthoredUpstreamError(
     new Response(
       JSON.stringify({
-        error: "upstream_error",
+        error: isForbidden ? "registry_forbidden" : "upstream_error",
         upstream_stage: "mcp_session_prime",
-        reason: result.message,
+        reason: isForbidden ? "registry_forbidden" : result.message,
       }),
       {
-        // Normalize like other registry/MCP failures — session-handler maps
-        // ≥400 to paid 502 + session_issued after grant.
-        status: 502,
+        // Authz deny → 424; other prime failures stay 502 for session-handler.
+        status: isForbidden ? 424 : 502,
         headers: {
           "content-type": "application/json",
           [REQUEST_ID_HEADER]: requestId,

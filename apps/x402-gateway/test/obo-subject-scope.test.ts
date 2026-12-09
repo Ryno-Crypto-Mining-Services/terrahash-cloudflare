@@ -31,6 +31,11 @@ function enabledRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
     sessionCallCap: 5,
     sessionRateLimit: 10,
     requiredScope: "mcp-servers-restricted/dummy-fixture",
+    allowedTools: [
+      "fixture_tool",
+      "get_network_overview",
+      "get_network_hashrate",
+    ],
     ...overrides,
   };
 }
@@ -117,6 +122,7 @@ describe("session mint posts assembled scope", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "rid-obo-1",
@@ -289,6 +295,7 @@ describe("OBO subject token only sent to allowlisted registry host", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "rid-obo-host-1",

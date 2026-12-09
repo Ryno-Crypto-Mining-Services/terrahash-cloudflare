@@ -2,11 +2,12 @@
  * CDP Path B payment gate for paid session routes (Gate 2 / paid MCP).
  *
  * Unpaid → 402 challenge (JSON body + PAYMENT-REQUIRED header).
- * Paid → decode PAYMENT-SIGNATURE → verify → settle via CDP facilitator →
- * SessionPaymentProof with settleRef `tx:{hash}` (TA-250). No homemade
- * facilitator. Base mainnet is admitted only when `resolveCdpConfig` already
- * required `X402_MAINNET_OPT_IN` (mirrors product Gate B1). Malformed tx →
- * fail closed (no invented id).
+ * Paid opening path (Gate 2 Q5): decode PAYMENT-SIGNATURE → **verify** →
+ * registry hop → **settle** on 2xx → SessionPaymentProof `tx:{hash}` (TA-250).
+ * Product Path B already verify→handler→settle; session now matches that
+ * buyer-safe order. No homemade facilitator. Base mainnet is admitted only
+ * when `resolveCdpConfig` already required `X402_MAINNET_OPT_IN`. Malformed
+ * tx → fail closed (no invented id).
  */
 
 import { createFacilitatorConfig } from "@coinbase/x402";
@@ -23,6 +24,7 @@ import type { PaidRouteRow } from "./paid-routes";
 import type {
   SessionPaymentGate,
   SessionPaymentProof,
+  VerifiedSessionPayment,
 } from "./session-handler";
 import { usdMoneyToAtomicUsdc } from "./settle-evidence";
 import {
@@ -543,177 +545,267 @@ export type CdpSessionPaymentGateOptions = {
 };
 
 /**
- * CDP Path B SessionPaymentGate: challenge unpaid; verify+settle paid.
- * Network must match the resolved CDP config (mainnet only when that config
- * was admitted with `X402_MAINNET_OPT_IN`). Does not free-forward.
+ * CDP Path B SessionPaymentGate: challenge unpaid; verify then settle after
+ * registry 2xx. Network must match the resolved CDP config (mainnet only when
+ * that config was admitted with `X402_MAINNET_OPT_IN`). Does not free-forward.
  */
 export function createCdpSessionPaymentGate(
   options: CdpSessionPaymentGateOptions,
 ): SessionPaymentGate {
   const getServer = options.getServer ?? getOrCreateSessionCdpServer;
 
-  return {
-    async requirePayment({ request, row, requestId }) {
-      if (row.network !== options.config.network) {
-        return paymentUnavailable(requestId);
+  async function prepareServer(
+    request: Request,
+    row: PaidRouteRow,
+    requestId: string,
+  ): Promise<
+    | Response
+    | {
+        server: x402ResourceServer;
+        resourceUrl: string;
+        resourcePath: string;
+        requirements: Awaited<
+          ReturnType<x402ResourceServer["buildPaymentRequirements"]>
+        >;
       }
-      // Exact EVM cannot bind resource.url; refuse session amount that collides
-      // with ping (always on Path B) or product (when settle-open).
-      if (sessionExactCollidesWithOpenSkus(row.price, options.config)) {
-        return paymentUnavailable(requestId);
-      }
+  > {
+    if (row.network !== options.config.network) {
+      return paymentUnavailable(requestId);
+    }
+    if (sessionExactCollidesWithOpenSkus(row.price, options.config)) {
+      return paymentUnavailable(requestId);
+    }
+    let server: x402ResourceServer;
+    try {
+      server = await getServer(options.config);
+    } catch {
+      return paymentUnavailable(requestId);
+    }
+    const resourceUrl = serverAuthoredSessionResourceUrl(request, row);
+    const resourcePath = paidSessionResourcePath(row);
+    const requirements = await server.buildPaymentRequirements({
+      scheme: "exact",
+      payTo: options.config.payToAddress,
+      price: row.price,
+      network: row.network,
+      maxTimeoutSeconds: 300,
+    });
+    return { server, resourceUrl, resourcePath, requirements };
+  }
 
-      let server: x402ResourceServer;
-      try {
-        server = await getServer(options.config);
-      } catch {
-        return paymentUnavailable(requestId);
-      }
+  async function verifyOpeningPayment({
+    request,
+    row,
+    requestId,
+  }: {
+    request: Request;
+    row: PaidRouteRow;
+    requestId: string;
+  }): Promise<Response | VerifiedSessionPayment> {
+    const prepared = await prepareServer(request, row, requestId);
+    if (prepared instanceof Response) {
+      return prepared;
+    }
+    const { server, resourceUrl, resourcePath, requirements } = prepared;
 
-      const resourceUrl = serverAuthoredSessionResourceUrl(request, row);
-      const resourcePath = paidSessionResourcePath(row);
-
-      const requirements = await server.buildPaymentRequirements({
-        scheme: "exact",
-        payTo: options.config.payToAddress,
-        price: row.price,
-        network: row.network,
-        maxTimeoutSeconds: 300,
-      });
-
-      const signatureHeader = extractPaymentSignature(request);
-      if (!signatureHeader) {
-        const paymentRequired = await server.createPaymentRequiredResponse(
-          requirements,
-          {
-            url: resourceUrl,
-            description: `Session access to ${row.kind}/${row.slug}`,
-            mimeType: "application/json",
-          },
-          "Payment required",
-        );
-        return challenge402(
-          row,
-          requestId,
-          encodePaymentRequiredHeader(paymentRequired),
-        );
-      }
-
-      let paymentPayload: PaymentPayload;
-      try {
-        paymentPayload = decodePaymentSignatureHeader(signatureHeader);
-      } catch {
-        return challenge402(row, requestId);
-      }
-
-      if (
-        !paymentResourceBoundToSession(
-          paymentPayload,
-          resourceUrl,
-          resourcePath,
-        )
-      ) {
-        return challenge402(row, requestId);
-      }
-
-      if (
-        !paymentAcceptedMatchesRow(paymentPayload, row, {
-          payTo: options.config.payToAddress,
-        })
-      ) {
-        return challenge402(row, requestId);
-      }
-
-      const matched = server.findMatchingRequirements(
+    const signatureHeader = extractPaymentSignature(request);
+    if (!signatureHeader) {
+      const paymentRequired = await server.createPaymentRequiredResponse(
         requirements,
-        paymentPayload,
+        {
+          url: resourceUrl,
+          description: `Session access to ${row.kind}/${row.slug}`,
+          mimeType: "application/json",
+        },
+        "Payment required",
       );
-      if (!matched) {
-        return challenge402(row, requestId);
-      }
+      return challenge402(
+        row,
+        requestId,
+        encodePaymentRequiredHeader(paymentRequired),
+      );
+    }
 
-      const digest = await paymentPayloadIdempotencyKey(paymentPayload);
-      const cacheKey = settleCacheKey({
-        digest,
-        kind: row.kind,
-        slug: row.slug,
-        price: row.price,
-        network: row.network,
-      });
-      const cachedProof = settledProofByKey.get(cacheKey);
-      if (cachedProof) {
-        return cachedProof;
-      }
-      const inflight = inflightSettlesByKey.get(cacheKey);
-      if (inflight) {
-        return responseFromSharedOutcome(await inflight, row, requestId);
-      }
+    let paymentPayload: PaymentPayload;
+    try {
+      paymentPayload = decodePaymentSignatureHeader(signatureHeader);
+    } catch {
+      return challenge402(row, requestId);
+    }
 
-      const settleWork = (async (): Promise<SharedSettleOutcome> => {
-        const transportContext = {
-          request: {
-            path: resourcePath,
-            method: "POST",
-          },
-        };
+    if (
+      !paymentResourceBoundToSession(paymentPayload, resourceUrl, resourcePath)
+    ) {
+      return challenge402(row, requestId);
+    }
 
-        let verifyResult: { isValid: boolean; payer?: string };
-        try {
-          verifyResult = await server.verifyPayment(
-            paymentPayload,
-            matched,
-            undefined,
-            transportContext,
-          );
-        } catch {
-          return { kind: "unavailable" };
-        }
-        if (!verifyResult.isValid) {
-          return { kind: "challenge" };
-        }
+    if (
+      !paymentAcceptedMatchesRow(paymentPayload, row, {
+        payTo: options.config.payToAddress,
+      })
+    ) {
+      return challenge402(row, requestId);
+    }
 
-        let settle: SettleResponse;
-        try {
-          settle = await server.settlePayment(
-            paymentPayload,
-            matched,
-            undefined,
-            transportContext,
-          );
-        } catch {
-          return { kind: "unavailable" };
-        }
+    const matched = server.findMatchingRequirements(
+      requirements,
+      paymentPayload,
+    );
+    if (!matched) {
+      return challenge402(row, requestId);
+    }
 
-        // After verify, do not return unpaid 402 — that prompts a new auth and
-        // a second charge. Fail closed so the client retries the same payload
-        // (handler can recover via paydigest grant replay when settle did land).
-        if (!settle.success) {
-          return { kind: "unavailable" };
-        }
+    const digest = await paymentPayloadIdempotencyKey(paymentPayload);
+    const cacheKey = settleCacheKey({
+      digest,
+      kind: row.kind,
+      slug: row.slug,
+      price: row.price,
+      network: row.network,
+    });
+    const cachedProof = settledProofByKey.get(cacheKey);
+    if (cachedProof) {
+      // Already settled in this isolate — surface as verified+settled via
+      // settleVerifiedPayment short-circuit on cache.
+      return {
+        payer: cachedProof.payer,
+        verifyPayer: cachedProof.payer,
+        idempotencyKey: cachedProof.idempotencyKey,
+        paymentPayload,
+        matched,
+        cacheKey,
+      };
+    }
 
-        const proof = await sessionProofFromSettle({
-          settle,
-          network: row.network,
-          paymentPayload,
-          verifyPayer: verifyResult.payer ?? null,
-        });
-        if ("error" in proof) {
-          // Buyer may have paid on-chain but we refuse grants without a valid
-          // tx:{hash} settle_ref (AppSec: do not invent settle_id).
-          return { kind: "unavailable" };
-        }
-        rememberSettledProof(cacheKey, proof);
-        return { kind: "proof", proof };
-      })();
+    const transportContext = {
+      request: {
+        path: resourcePath,
+        method: "POST",
+      },
+    };
 
-      inflightSettlesByKey.set(cacheKey, settleWork);
+    let verifyResult: { isValid: boolean; payer?: string };
+    try {
+      verifyResult = await server.verifyPayment(
+        paymentPayload,
+        matched,
+        undefined,
+        transportContext,
+      );
+    } catch {
+      return paymentUnavailable(requestId);
+    }
+    if (!verifyResult.isValid) {
+      return challenge402(row, requestId);
+    }
+
+    const payer =
+      normalizePayerCaip10(row.network, verifyResult.payer) ??
+      payerFromPaymentPayload(row.network, paymentPayload);
+    if (!payer) {
+      return paymentUnavailable(requestId);
+    }
+
+    return {
+      payer,
+      verifyPayer: verifyResult.payer ?? null,
+      idempotencyKey: digest,
+      paymentPayload,
+      matched,
+      cacheKey,
+    };
+  }
+
+  async function settleVerifiedPayment({
+    verified,
+    row,
+    requestId,
+  }: {
+    verified: VerifiedSessionPayment;
+    row: PaidRouteRow;
+    requestId: string;
+  }): Promise<Response | SessionPaymentProof> {
+    const cachedProof = settledProofByKey.get(verified.cacheKey);
+    if (cachedProof) {
+      return cachedProof;
+    }
+    const inflight = inflightSettlesByKey.get(verified.cacheKey);
+    if (inflight) {
+      return responseFromSharedOutcome(await inflight, row, requestId);
+    }
+
+    let server: x402ResourceServer;
+    try {
+      server = await getServer(options.config);
+    } catch {
+      return paymentUnavailable(requestId);
+    }
+
+    const paymentPayload = verified.paymentPayload as PaymentPayload;
+    const matched = verified.matched as Parameters<
+      x402ResourceServer["settlePayment"]
+    >[1];
+    const resourcePath = paidSessionResourcePath(row);
+
+    const settleWork = (async (): Promise<SharedSettleOutcome> => {
+      const transportContext = {
+        request: {
+          path: resourcePath,
+          method: "POST",
+        },
+      };
+      let settle: SettleResponse;
       try {
-        return responseFromSharedOutcome(await settleWork, row, requestId);
-      } finally {
-        if (inflightSettlesByKey.get(cacheKey) === settleWork) {
-          inflightSettlesByKey.delete(cacheKey);
-        }
+        settle = await server.settlePayment(
+          paymentPayload,
+          matched,
+          undefined,
+          transportContext,
+        );
+      } catch {
+        return { kind: "unavailable" };
       }
+      // After verify, do not return unpaid 402 — that prompts a new auth and
+      // a second charge. Fail closed so the client retries the same payload.
+      if (!settle.success) {
+        return { kind: "unavailable" };
+      }
+      const proof = await sessionProofFromSettle({
+        settle,
+        network: row.network,
+        paymentPayload,
+        verifyPayer: verified.verifyPayer,
+      });
+      if ("error" in proof) {
+        return { kind: "unavailable" };
+      }
+      rememberSettledProof(verified.cacheKey, proof);
+      return { kind: "proof", proof };
+    })();
+
+    inflightSettlesByKey.set(verified.cacheKey, settleWork);
+    try {
+      return responseFromSharedOutcome(await settleWork, row, requestId);
+    } finally {
+      if (inflightSettlesByKey.get(verified.cacheKey) === settleWork) {
+        inflightSettlesByKey.delete(verified.cacheKey);
+      }
+    }
+  }
+
+  return {
+    verifyOpeningPayment,
+    settleVerifiedPayment,
+    async requirePayment(input) {
+      const verified = await verifyOpeningPayment(input);
+      if (verified instanceof Response) {
+        return verified;
+      }
+      return settleVerifiedPayment({
+        verified,
+        row: input.row,
+        requestId: input.requestId,
+      });
     },
   };
 }

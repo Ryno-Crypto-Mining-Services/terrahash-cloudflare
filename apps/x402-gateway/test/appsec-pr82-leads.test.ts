@@ -52,6 +52,11 @@ function enabledRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
     sessionCallCap: 5,
     sessionRateLimit: 10,
     requiredScope: "mcp-servers-restricted/dummy-fixture",
+    allowedTools: [
+      "fixture_tool",
+      "get_network_overview",
+      "get_network_hashrate",
+    ],
     ...overrides,
   };
 }
@@ -298,6 +303,7 @@ describe("AppSec PR #82 Lead 2 — overall deadline + DELETE teardown", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
     );
@@ -360,6 +366,7 @@ describe("AppSec PR #82 Lead 2 — overall deadline + DELETE teardown", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
     );
@@ -421,6 +428,7 @@ describe("AppSec PR #82 Lead 2 — overall deadline + DELETE teardown", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
     );
@@ -443,7 +451,7 @@ describe("AppSec PR #82 Lead 4 — reserve + release on upstream failure", () =>
     resetFreeRateWindowForTests();
   });
 
-  it("does not burn callCount when initialize returns 500 after settle", async () => {
+  it("does not settle or burn callCount when initialize returns 500", async () => {
     const store = new InMemorySessionStore();
     const forwarder = new RegistryGatewayForwarder({
       baseUrl: "http://127.0.0.1:9",
@@ -485,14 +493,15 @@ describe("AppSec PR #82 Lead 4 — reserve + release on upstream failure", () =>
       },
     );
 
+    // Q5: verify→registry→settle — prime 500 is pre-settle (no charge/session).
     expect(res?.status).toBe(502);
-    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
     const body = (await res?.json()) as {
       error?: string;
       session_issued?: boolean;
     };
     expect(body.error).toBe("upstream_error");
-    expect(body.session_issued).toBe(true);
+    expect(body.session_issued).toBeUndefined();
 
     const grant = await store.getByIdempotency(
       "idem-lead4-fail",
@@ -501,8 +510,7 @@ describe("AppSec PR #82 Lead 4 — reserve + release on upstream failure", () =>
       "dummy-fixture",
       "$0.01",
     );
-    expect(grant).toBeTruthy();
-    expect(grant!.callCount).toBe(0);
+    expect(grant).toBeNull();
   });
 
   it("keeps callCount after successful primed tools/call", async () => {
@@ -597,6 +605,7 @@ describe("AppSec PR #82 Lead A — reserve before forward (no over-serve)", () =
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "rid-a-open",
@@ -638,6 +647,7 @@ describe("AppSec PR #82 Lead A — reserve before forward (no over-serve)", () =
             jsonrpc: "2.0",
             id: 1,
             method: "tools/call",
+            params: { name: "get_network_overview", arguments: {} },
           }),
         }),
         requestId,
@@ -697,46 +707,44 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
       },
     };
 
-    let threw: unknown;
-    try {
-      await handlePaidSessionRequest(
-        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "Mcp-Method": "tools/call",
-            "X-Mock-Payment":
-              "eip155:84532:0xabc|tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|idem-b",
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-          }),
-        }),
-        "rid-b",
-        {
-          rows: [enabledRow()],
-          store,
-          forwarder: {
-            forward: async () => {
-              forwarded += 1;
-              return new Response("{}", {
-                status: 200,
-                headers: { "content-type": "application/json" },
-              });
-            },
-          },
-          idpFor: () => mockIdp(),
-          paymentGate: createHeaderMockPaymentGate(),
-          sessionSigningKey: SIGNING_KEY,
+    // Q5: registry hop runs before settle/increment. Ledger throw on the
+    // post-delivery increment is swallowed so the client keeps the MCP result.
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|idem-b",
         },
-      );
-    } catch (err) {
-      threw = err;
-    }
-    expect(threw).toBeInstanceOf(SessionStoreUnavailableError);
-    expect(forwarded).toBe(0);
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      }),
+      "rid-b",
+      {
+        rows: [enabledRow()],
+        store,
+        forwarder: {
+          forward: async () => {
+            forwarded += 1;
+            return new Response("{}", {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          },
+        },
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(200);
+    expect(forwarded).toBe(1);
 
     const grant = await store.getByIdempotency(
       "idem-b",
@@ -761,6 +769,7 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "rid-b-retry",
@@ -853,6 +862,7 @@ describe("AppSec PR #82 Lead C — DELETE via scheduleBackground", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
     );
@@ -923,6 +933,7 @@ describe("AppSec PR #82 Lead C — DELETE via scheduleBackground", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
     );
@@ -1048,6 +1059,7 @@ describe("AppSec PR #82 re-review Lead 2 — keep unit after tools/call sent", (
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "rid-l2keep",
@@ -1070,8 +1082,8 @@ describe("AppSec PR #82 re-review Lead 2 — keep unit after tools/call sent", (
       "dummy-fixture",
       "$0.01",
     );
-    // Unit kept because tools/call was dispatched before abort (Lead 2).
-    expect(grant!.callCount).toBe(1);
+    // Q5: abort is pre-settle — no grant/charge even though tools/call started.
+    expect(grant).toBeNull();
   });
 });
 
@@ -1136,6 +1148,7 @@ describe("AppSec PR #82 re-review Lead 3 — dedicated teardown deadline", () =>
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
     );
@@ -1222,6 +1235,7 @@ describe("AppSec PR #82 review — protocol version + framing", () => {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
+      params: { name: "get_network_overview", arguments: {} },
     });
     const res = await forwarder.forward(
       {
@@ -1288,6 +1302,7 @@ describe("AppSec PR #82 re-review Lead 5 — scheduleBackground throw", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
     );
@@ -1347,6 +1362,7 @@ describe("AppSec PR #82 N1 — do not charge when hop never invoked", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "rid-n1sync",
@@ -1370,7 +1386,8 @@ describe("AppSec PR #82 N1 — do not charge when hop never invoked", () => {
       "dummy-fixture",
       "$0.01",
     );
-    expect(grant!.callCount).toBe(0);
+    // Q5: pre-settle failure — no grant.
+    expect(grant).toBeNull();
   });
 
   it("deadline_used_up_by_prime_then_call_aborted_unsent refunds", async () => {
@@ -1429,6 +1446,7 @@ describe("AppSec PR #82 N1 — do not charge when hop never invoked", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "rid-n1dead",
@@ -1442,7 +1460,7 @@ describe("AppSec PR #82 N1 — do not charge when hop never invoked", () => {
       },
     );
 
-    // Prime fails (initialize aborted) → no tools/call, unit refunded.
+    // Prime fails (initialize aborted) → no tools/call, no settle/grant.
     expect(res?.status).toBe(502);
     expect(toolsCallAttempts).toBe(0);
     const grant = await store.getByIdempotency(
@@ -1452,7 +1470,7 @@ describe("AppSec PR #82 N1 — do not charge when hop never invoked", () => {
       "dummy-fixture",
       "$0.01",
     );
-    expect(grant!.callCount).toBe(0);
+    expect(grant).toBeNull();
   });
 });
 
@@ -1482,6 +1500,7 @@ describe("AppSec PR #82 N2 — throw after dispatch keeps unit", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
         }),
       }),
       "rid-n2",
@@ -1495,16 +1514,15 @@ describe("AppSec PR #82 N2 — throw after dispatch keeps unit", () => {
       },
     );
 
-    // Gate 2: after grant, forward throws become session-bearing 502 (not
-    // unhandled reject) so Hermes can still see X-TerraHash-Session-Token.
+    // Q5: forward throw is pre-settle — no charge, no session token.
     expect(res!.status).toBe(502);
-    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeTruthy();
+    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeNull();
     const body = (await res!.json()) as {
       error?: string;
       session_issued?: boolean;
     };
     expect(body.error).toBe("upstream_error");
-    expect(body.session_issued).toBe(true);
+    expect(body.session_issued).toBeUndefined();
 
     const grant = await store.getByIdempotency(
       "idem-n2",
@@ -1513,9 +1531,7 @@ describe("AppSec PR #82 N2 — throw after dispatch keeps unit", () => {
       "dummy-fixture",
       "$0.01",
     );
-    // Stub does not mark — handler refunds. Production forwarder mark covered
-    // in appsec-pr82-postmerge-leads.test.ts (L1).
-    expect(grant!.callCount).toBe(0);
+    expect(grant).toBeNull();
   });
 });
 
