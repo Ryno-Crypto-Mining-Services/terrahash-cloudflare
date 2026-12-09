@@ -44,10 +44,10 @@ explorer and builds the Option B envelope; stale/unavailable → ≥400 so
 
 **Checked-in Wrangler defaults (F-06 / TA-242):**
 
-| Env             | Settle / network / ping               | Product flags   | Paid MCP `btc-insights`                       | Session settle arm                               | Notes                                                                                  |
-| --------------- | ------------------------------------- | --------------- | --------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| local (default) | `stub` / `eip155:8453` / `$0.01`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | `X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`     | Offline / dry-run safe                                                                 |
-| **staging**     | **`cdp` / `eip155:84532` / `$0.001`** | **both `true`** | **`X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`** | **`X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`** | Mint-smoke overlay (402 unpaid); CDP session settle is a separate founder arm (Gate 2) |
+| Env             | Settle / network / ping               | Product flags   | Paid MCP `btc-insights`                       | Session settle arm                               | Notes                                                                                                        |
+| --------------- | ------------------------------------- | --------------- | --------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| local (default) | `stub` / `eip155:8453` / `$0.01`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | `X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`     | Offline / dry-run safe                                                                                       |
+| **staging**     | **`cdp` / `eip155:84532` / `$0.001`** | **both `true`** | **`X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`** | **`X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`** | Mint-smoke overlay (402 unpaid); CDP session settle is a separate founder arm (Gate 2)                       |
 | production      | `stub` / `eip155:8453` / `$0.01`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | `false`                                          | **Fail-closed** checked-in; live arm may set `cdp` + `MAINNET_OPT_IN`; paid-MCP needs Q4 flags + code unlock |
 
 Merging checked-in staging defaults does **not** authorize apply/deploy.
