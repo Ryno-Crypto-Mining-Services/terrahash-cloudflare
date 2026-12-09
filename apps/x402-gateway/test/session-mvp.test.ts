@@ -1715,6 +1715,138 @@ describe("session handler acceptance", () => {
     expect(body.upstream_status).toBeUndefined();
   });
 
+  it("returns settle failure Response instead of unpaid upstream body", async () => {
+    resetIdpRemintRateWindowForTests();
+    const store = new InMemorySessionStore();
+    const settleFail = new Response(
+      JSON.stringify({
+        error: "payment_settle_failed",
+        reason: "facilitator_unavailable",
+      }),
+      {
+        status: 502,
+        headers: { "content-type": "application/json; charset=utf-8" },
+      },
+    );
+    const gate = {
+      async verifyOpeningPayment() {
+        return {
+          payer: "eip155:84532:0xabc",
+          verifyPayer: "eip155:84532:0xabc",
+          idempotencyKey: "idem-settle-fail",
+          paymentPayload: {},
+          matched: {},
+          cacheKey: "idem-settle-fail",
+        };
+      },
+      async settleVerifiedPayment() {
+        return settleFail;
+      },
+      async requirePayment() {
+        return settleFail;
+      },
+    };
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-settle-fail",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-settle-fail",
+      {
+        rows: [enabledRow()],
+        store,
+        forwarder: mockForwarder(
+          () =>
+            new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                result: { should_not_leak: true },
+              }),
+              {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              },
+            ),
+        ),
+        idpFor: () => mockIdp(),
+        paymentGate: gate,
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(502);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    const body = (await res!.json()) as {
+      error?: string;
+      result?: { should_not_leak?: boolean };
+    };
+    expect(body.error).toBe("payment_settle_failed");
+    expect(body.result?.should_not_leak).toBeUndefined();
+    const grant = await store.getByIdempotency(
+      "idem-settle-fail",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(grant).toBeNull();
+  });
+
+  it("releases remint global stamp when pre-settle registry hop fails after remint fallback", async () => {
+    resetIdpRemintRateWindowForTests();
+    const store = new InMemorySessionStore();
+    let networkOkLeft = 1;
+    const idp = new KeycloakClientCredentials({
+      tokenUrl: "http://127.0.0.1:9/token",
+      kind: "mcp",
+      scope: "mcp-servers-restricted/dummy-fixture",
+      clientSecret: "dummy",
+      fetchImpl: async () => {
+        if (networkOkLeft > 0) {
+          networkOkLeft -= 1;
+          return new Response(
+            JSON.stringify({ access_token: "kc-probe", expires_in: 300 }),
+            { status: 200 },
+          );
+        }
+        return new Response("down", { status: 500 });
+      },
+    });
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|idem-remint-release",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-remint-release",
+      {
+        rows: [enabledRow({ sessionRateLimit: 10 })],
+        store,
+        forwarder: mockForwarder(
+          () => new Response("forbidden", { status: 403 }),
+        ),
+        idpFor: () => idp,
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(424);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    // Uncharged failure must not hold the isolate-wide remint cap.
+    expect(idpRemintGlobalCountForTests()).toBe(0);
+  });
+
   it("falls back to cached probe token when post-settle forceRefresh fails (AppSec L1)", async () => {
     let tokenHits = 0;
     let forwardedToken = "";

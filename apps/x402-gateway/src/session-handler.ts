@@ -1359,6 +1359,19 @@ export async function handlePaidSessionRequest(
       }
     }
 
+    /** Drop pre-settle remint (incl. global) on uncharged failure paths. */
+    const releaseUnchargedRemint = (): void => {
+      // Failed remint sets both refs to the same slot — release once.
+      const slot = openingRemintSlot ?? deferredRemintPaydigestSlot;
+      if (slot) {
+        releaseIdpRemintSlot(slot);
+      }
+      openingRemintSlot = null;
+      deferredRemintPaydigestSlot = null;
+      deferredRemintFailedForJti = false;
+      openingRemintFailed = false;
+    };
+
     let upstream: Response;
     try {
       // No Payment-Context until settle — registry authz is Keycloak Bearer.
@@ -1376,6 +1389,7 @@ export async function handlePaidSessionRequest(
         request,
       );
     } catch {
+      releaseUnchargedRemint();
       console.warn(
         `[x402-session] event=forward_throw request_id=${requestId} session_issued=false tool=${toolsCallName ?? "-"}`,
       );
@@ -1395,6 +1409,7 @@ export async function handlePaidSessionRequest(
       upstream.status === 403 ||
       (upstream.status === 424 && isWorkerAuthoredUpstreamError(upstream));
     if (registryForbidden) {
+      releaseUnchargedRemint();
       idpProbe.clearCache();
       const stage = isWorkerAuthoredUpstreamError(upstream)
         ? "mcp_session_prime"
@@ -1406,6 +1421,7 @@ export async function handlePaidSessionRequest(
       });
     }
     if (upstream.status >= 400) {
+      releaseUnchargedRemint();
       const status = upstream.status;
       if (isWorkerAuthoredUpstreamError(upstream)) {
         // Allowlisted prime/forwarder fields only; no session yet (AppSec #85).
@@ -1461,11 +1477,14 @@ export async function handlePaidSessionRequest(
       requestId,
     });
     if (settled instanceof Response) {
-      // Registry already delivered; settle failed — buyer-safe (no charge).
+      // Registry delivered but settle failed — return the payment failure,
+      // not the unpaid upstream body (Bugbot: hop must not look paid).
+      releaseUnchargedRemint();
+      cancelUpstreamBody(upstream);
       console.warn(
         `[x402-session] event=settle_fail_after_delivery request_id=${requestId} tool=${toolsCallName ?? "-"}`,
       );
-      return withHeaders(upstream, requestId);
+      return withHeaders(settled, requestId);
     }
 
     paymentOrChallenge = settled;
