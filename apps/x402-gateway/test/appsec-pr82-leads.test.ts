@@ -708,7 +708,8 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
     };
 
     // Q5: registry hop runs before settle/increment. Ledger throw on the
-    // post-delivery increment is swallowed so the client keeps the MCP result.
+    // post-delivery increment must withhold the uncounted body (AppSec #98
+    // medium) while keeping the grant/session so replay can charge correctly.
     const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
@@ -732,10 +733,17 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
         forwarder: {
           forward: async () => {
             forwarded += 1;
-            return new Response("{}", {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            });
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                result: { must_not_leak: true },
+              }),
+              {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              },
+            );
           },
         },
         idpFor: () => mockIdp(),
@@ -743,7 +751,14 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
         sessionSigningKey: SIGNING_KEY,
       },
     );
-    expect(res?.status).toBe(200);
+    expect(res?.status).toBe(503);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    const withheld = (await res!.json()) as {
+      error?: string;
+      result?: { must_not_leak?: boolean };
+    };
+    expect(withheld.error).toBe("session_ledger_unavailable");
+    expect(withheld.result?.must_not_leak).toBeUndefined();
     expect(forwarded).toBe(1);
 
     const grant = await store.getByIdempotency(

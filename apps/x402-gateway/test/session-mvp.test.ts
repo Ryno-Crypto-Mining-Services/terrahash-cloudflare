@@ -32,6 +32,7 @@ import {
   handlePaidSessionRequest,
   resetFreeRateWindowForTests,
   resetIdpRemintRateWindowForTests,
+  resetOpeningHopInflightForTests,
   idpRemintGlobalCapForTests,
   idpRemintGlobalCountForTests,
 } from "../src/session-handler";
@@ -1848,6 +1849,148 @@ describe("session handler acceptance", () => {
       "$0.01",
     );
     expect(grant).toBeNull();
+  });
+
+  it("coalesces concurrent opening hops for the same paydigest", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const store = new InMemorySessionStore();
+    let forwardCount = 0;
+    let releaseForward!: () => void;
+    const holdForward = new Promise<void>((resolve) => {
+      releaseForward = resolve;
+    });
+    let enteredForward!: () => void;
+    const sawForward = new Promise<void>((resolve) => {
+      enteredForward = resolve;
+    });
+    const forwarder = mockForwarder(async () => {
+      forwardCount += 1;
+      enteredForward();
+      await holdForward;
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { hop: "leader-only" },
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+    const payment =
+      "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-hop-coalesce";
+    const deps = {
+      rows: [enabledRow({ sessionCallCap: 1, sessionRateLimit: 100 })],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const open = (requestId: string) =>
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment": payment,
+          },
+          body: rpc("tools/call"),
+        }),
+        requestId,
+        deps,
+      );
+
+    const first = open("rid-hop-a");
+    await sawForward;
+    const second = open("rid-hop-b");
+    // Yield so the waiter can attach to inflightOpeningHopsByKey.
+    await new Promise((r) => setTimeout(r, 10));
+    // Only the leader runs the pre-grant registry hop while waiters await.
+    expect(forwardCount).toBe(1);
+    releaseForward();
+    const responses = await Promise.all([first, second]);
+    const bodies = await Promise.all(
+      responses.map(async (res) => ({
+        status: res!.status,
+        body: (await res!.json()) as Record<string, unknown>,
+        session: res!.headers.get(SESSION_TOKEN_HEADER),
+      })),
+    );
+    const delivered = bodies.filter(
+      (entry) =>
+        entry.status === 200 &&
+        (entry.body.result as { hop?: string } | undefined)?.hop ===
+          "leader-only",
+    );
+    expect(delivered).toHaveLength(1);
+    // Waiter takes counted post-grant path; with callCap 1 that is 402, not a
+    // second uncounted MCP body.
+    const rejected = bodies.filter((entry) => entry.status !== 200);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.body.result).toBeUndefined();
+    expect(forwardCount).toBe(1);
+  });
+
+  it("withholds deferred upstream body when opening callCap increment fails", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const inner = new InMemorySessionStore();
+    const store: SessionStore = {
+      getByJti: (jti) => inner.getByJti(jti),
+      getByIdempotency: (...args) => inner.getByIdempotency(...args),
+      put: (input) => inner.put(input),
+      increment: async () => ({ ok: false, reason: "cap" }),
+      release: (...args) => inner.release(...args),
+      clearReservation: (...args) => inner.clearReservation(...args),
+      revoke: (jti) => inner.revoke(jti),
+    };
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-deferred-cap",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-deferred-cap",
+      {
+        rows: [enabledRow({ sessionCallCap: 1 })],
+        store,
+        forwarder: mockForwarder(
+          () =>
+            new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                result: { must_not_leak: true },
+              }),
+              {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              },
+            ),
+        ),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(402);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    const body = (await res!.json()) as {
+      error?: string;
+      result?: { must_not_leak?: boolean };
+    };
+    expect(body.error).toBe("payment_required");
+    expect(body.result?.must_not_leak).toBeUndefined();
   });
 
   it("releases remint global stamp when pre-settle registry hop fails after remint fallback", async () => {
