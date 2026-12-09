@@ -335,8 +335,9 @@ type OpeningHopSharedOutcome =
 /**
  * Isolate-local in-flight opening hops keyed by verified payment cacheKey.
  * Serializes concurrent identical opens so only one registry tools/call runs
- * before grant + callCap increment. Entry stays until the durable grant is
- * visible (or the hop fails) so settle→put cannot mint a second leader
+ * before grant + callCap increment. Entry stays until the deferred callCap
+ * increment settles (or the hop fails). Late verify peers re-check durable
+ * grant before becoming leader so map-delete cannot mint a second hop
  * (AppSec #99 medium).
  */
 const inflightOpeningHopsByKey = new Map<
@@ -1290,11 +1291,12 @@ export async function handlePaidSessionRequest(
   let deferredRemintPaydigestSlot: IdpRemintSlot | null = null;
   /**
    * Leader-only: release opening-hop coalesce after the opening hop is counted
-   * (deferred callCap increment) or the hop failed. Waiters await the held
-   * promise so they cannot re-lead in settle→put or steal cap before the
-   * leader increments (AppSec #99).
+   * (deferred callCap increment) or the hop failed. Optional override wakes
+   * waiters with an error when deferred increment fail-closes so they cannot
+   * take the counted remint+forward path (AppSec #99).
    */
-  let finishOpeningCoalesce: (() => void) | null = null;
+  let finishOpeningCoalesce:
+    ((override?: OpeningHopSharedOutcome) => void) | null = null;
   const signatureHeader = extractPaymentSignature(request);
   if (signatureHeader) {
     const replayKeys = await paymentSignatureReplayKeys(
@@ -1385,6 +1387,25 @@ export async function handlePaidSessionRequest(
       // Waiter: reuse settle proof; deliver via counted post-grant path only.
       paymentOrChallenge = resolved;
     } else {
+      // Late verify peers can finish after the leader deleted the coalesce
+      // map. Re-check durable grant before becoming leader so we cannot run
+      // another pre-increment registry hop (AppSec #99 r4862035377).
+      const priorAfterVerify = await deps.store.getByIdempotency(
+        verified.idempotencyKey,
+        verified.payer,
+        row.kind,
+        row.slug,
+        row.price,
+      );
+      if (priorAfterVerify?.revoked) {
+        forgetSettledProof(openingKey);
+        return challenge402(row, requestId);
+      }
+      if (priorAfterVerify) {
+        paymentOrChallenge = proofFromGrant(priorAfterVerify);
+      }
+    }
+    if (!paymentOrChallenge) {
       /** Leader-only: captured MCP body after settle success. */
       let leaderUpstream: Response | null = null;
       let resolveHopDone!: (outcome: OpeningHopSharedOutcome) => void;
@@ -1395,6 +1416,8 @@ export async function handlePaidSessionRequest(
       const grantVisible = new Promise<void>((resolve) => {
         resolveGrantVisible = resolve;
       });
+      /** When set, waiters receive this instead of hopDone's settled proof. */
+      let openingOutcomeOverride: OpeningHopSharedOutcome | null = null;
       // Register before remint/forward so mid-verify peers join this leader.
       // Hold settled outcomes until deferred callCap increment so waiters /
       // replay cannot steal the unit (AppSec / Bugbot #99).
@@ -1403,10 +1426,13 @@ export async function handlePaidSessionRequest(
         if (outcome.kind === "settled") {
           await grantVisible;
         }
-        return outcome;
+        return openingOutcomeOverride ?? outcome;
       })();
       inflightOpeningHopsByKey.set(openingKey, coalesceWait);
-      finishOpeningCoalesce = (): void => {
+      finishOpeningCoalesce = (override?: OpeningHopSharedOutcome): void => {
+        if (override) {
+          openingOutcomeOverride = override;
+        }
         resolveGrantVisible();
         if (inflightOpeningHopsByKey.get(openingKey) === coalesceWait) {
           inflightOpeningHopsByKey.delete(openingKey);
@@ -1835,10 +1861,16 @@ export async function handlePaidSessionRequest(
         );
         if (!reserved.ok) {
           // Never return an uncounted opening hop body (AppSec #98 medium).
+          // Fail-close waiters too — do not wake them as settled (AppSec #99).
           cancelUpstreamBody(deferredUpstream);
           console.warn(
             `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"} call_cap=exhausted`,
           );
+          finishOpeningCoalesce?.({
+            kind: "error",
+            status: 402,
+            body: { error: "payment_required" },
+          });
           return withHeaders(
             challenge402(row, requestId),
             requestId,
@@ -1848,20 +1880,24 @@ export async function handlePaidSessionRequest(
         }
         reservedAtMs = reserved.reservedAtMs;
       } catch {
+        // Ledger throw: withhold body and wake waiters with error so they
+        // cannot remint+forward a second tools/call (AppSec #99 r4862035417).
         cancelUpstreamBody(deferredUpstream);
         console.warn(
           `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"} ledger=unavailable`,
         );
+        const ledgerUnavailableBody = {
+          error: "session_ledger_unavailable",
+          message:
+            "Fail closed: session ledger unreachable after paid delivery.",
+        };
+        finishOpeningCoalesce?.({
+          kind: "error",
+          status: 503,
+          body: ledgerUnavailableBody,
+        });
         return withHeaders(
-          jsonResponse(
-            {
-              error: "session_ledger_unavailable",
-              message:
-                "Fail closed: session ledger unreachable after paid delivery.",
-            },
-            503,
-            requestId,
-          ),
+          jsonResponse(ledgerUnavailableBody, 503, requestId),
           requestId,
           sessionJwt,
           paymentResponseHeader,
