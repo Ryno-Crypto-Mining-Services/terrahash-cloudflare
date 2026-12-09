@@ -39,12 +39,12 @@ if (config.vars?.ORIGIN_BASE_URL !== undefined) {
 }
 const logs = config.observability?.logs;
 if (
-  logs?.enabled !== false ||
-  logs?.invocation_logs !== false ||
-  logs?.persist !== false
+  logs?.enabled !== true ||
+  logs?.invocation_logs !== true ||
+  logs?.persist !== true
 ) {
   throw new Error(
-    "registry-gateway-proxy must keep Workers observability logs disabled until telemetry is approved (Authorization-bearing hops).",
+    "registry-gateway-proxy must enable Workers observability logs (enabled/invocation_logs/persist) for Gate 2 paid-MCP diagnosis; never log Authorization/body values in app code.",
   );
 }
 

@@ -399,8 +399,38 @@ export function entitlementFailReasonCode(
       }
       return "transport_error";
     }
-    case "rejected":
+    case "rejected": {
+      // Allowlist-parse Autopilot adapter mismatch messages into Worker-authored
+      // codes (Q5: CF Observability showed bare reason=rejected with no fields).
+      const mismatch =
+        /^settle evidence does not match configured expectation: ([a-z_,]+)$/.exec(
+          msg,
+        );
+      if (mismatch) {
+        const fields = mismatch[1]
+          .split(",")
+          .map((field) => field.trim())
+          .filter((field) => /^(network|amount|asset|pay_to)$/.test(field))
+          .sort()
+          .join("_");
+        if (fields.length > 0) {
+          return `rejected_expectation_mismatch_${fields}`;
+        }
+      }
+      if (msg.includes("from_facilitator_receipt")) {
+        return "rejected_unsealed_receipt";
+      }
+      if (msg.startsWith("settle failed")) {
+        return "rejected_settle_failed";
+      }
+      if (msg.startsWith("settle_status must be")) {
+        return "rejected_settle_status";
+      }
+      if (msg.startsWith("invalid settle evidence fields:")) {
+        return "rejected_invalid_evidence_fields";
+      }
       return "rejected";
+    }
     case "disabled":
       return "entitlement_report_disabled_path";
     case "misconfigured":

@@ -6,8 +6,9 @@
  * Service bindings may rewrite the Request hostname to this Worker name —
  * rebuild https://ALLOWED_REGISTRY_HOST + path/query before upstream fetch.
  *
- * Staging-only ops pin today; production script exists but is unbound until
- * Elvis yes. No Access/DNS/Tunnel changes. Never log bodies or credentials.
+ * Service-binding target for staging/production (wrangler env name is the
+ * ops pin). No Access/DNS/Tunnel changes. Observability logs may be on for
+ * hop diagnosis — never log bodies, Authorization, or credentials.
  *
  * AppSec #90: path prefix + method allowlist + header allowlist (default-deny).
  */
