@@ -6,8 +6,7 @@
  */
 
 export type ToolsCallNameResult =
-  | { ok: true; name: string }
-  | { ok: false; reason: string };
+  { ok: true; name: string } | { ok: false; reason: string };
 
 /**
  * Extract JSON-RPC `params.name` for `tools/call`.

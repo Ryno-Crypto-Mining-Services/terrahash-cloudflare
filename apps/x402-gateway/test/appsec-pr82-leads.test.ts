@@ -642,7 +642,7 @@ describe("AppSec PR #82 Lead A — reserve before forward (no over-serve)", () =
             jsonrpc: "2.0",
             id: 1,
             method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
+            params: { name: "get_network_overview", arguments: {} },
           }),
         }),
         requestId,
@@ -1230,7 +1230,7 @@ describe("AppSec PR #82 review — protocol version + framing", () => {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
+      params: { name: "get_network_overview", arguments: {} },
     });
     const res = await forwarder.forward(
       {

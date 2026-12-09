@@ -299,10 +299,10 @@ Upstream authz deny maps to **424** `registry_forbidden` (not 502).
 Residual settle-without-delivery writes a `paid_undelivered` ledger mark
 and keeps the session grant for free retry. MCP session DELETE **405** is
 treated as successful teardown.
-   That script name is the ops identity pin. HTTP service bindings
-   **cannot** target an arbitrary external hostname or URL — use hostname
-   split for non-Worker registry origins. Production remains unbound until
-   Elvis yes.
+That script name is the ops identity pin. HTTP service bindings
+**cannot** target an arbitrary external hostname or URL — use hostname
+split for non-Worker registry origins. Production remains unbound until
+Elvis yes.
 
 ```jsonc
 {

@@ -689,10 +689,9 @@ function registryForbiddenResponse(
 ): Response {
   const stage = options?.stage ?? "registry_tools_call";
   const tool = options?.toolName?.trim() || "-";
-  const tx =
-    options?.settleRef?.toLowerCase().startsWith("tx:")
-      ? options.settleRef.slice(3)
-      : "-";
+  const tx = options?.settleRef?.toLowerCase().startsWith("tx:")
+    ? options.settleRef.slice(3)
+    : "-";
   console.warn(
     `[x402-session] event=registry_forbidden request_id=${requestId} upstream_stage=${stage} upstream_status=403 tool=${tool} tx=${tx} session_issued=${options?.sessionToken ? "true" : "false"}`,
   );

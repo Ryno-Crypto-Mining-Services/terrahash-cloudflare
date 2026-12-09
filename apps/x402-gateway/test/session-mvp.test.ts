@@ -102,7 +102,12 @@ function mockForwarder(
 }
 
 function rpc(method: string, extra: Record<string, unknown> = {}): string {
-  const body: Record<string, unknown> = { jsonrpc: "2.0", id: 1, method, ...extra };
+  const body: Record<string, unknown> = {
+    jsonrpc: "2.0",
+    id: 1,
+    method,
+    ...extra,
+  };
   if (method === "tools/call" && body.params === undefined) {
     body.params = { name: "fixture_tool", arguments: {} };
   }
@@ -637,8 +642,12 @@ describe("upstream headers + allowlist", () => {
           "Mcp-Method": "tools/call",
           "X-Mock-Payment": `eip155:84532:0xabc|tx:${settleTx}|idem-settle-strip`,
         },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} } }),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
       }),
       "rid-paid-settle-inject",
       {
@@ -687,8 +696,12 @@ describe("upstream headers + allowlist", () => {
           "Mcp-Method": "tools/call",
           "X-Mock-Payment": `eip155:84532:0xabc|tx:${settleTx}|idem-f2-open`,
         },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} } }),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
       }),
       "rid-f2-open",
       {
@@ -712,8 +725,12 @@ describe("upstream headers + allowlist", () => {
           "Mcp-Method": "tools/call",
           [SESSION_TOKEN_HEADER]: session,
         },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} } }),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
       }),
       "rid-f2-reuse-ok",
       {
@@ -748,8 +765,12 @@ describe("upstream headers + allowlist", () => {
           "Mcp-Method": "tools/call",
           [SESSION_TOKEN_HEADER]: session,
         },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} } }),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
       }),
       "rid-f2-reuse-502",
       {
