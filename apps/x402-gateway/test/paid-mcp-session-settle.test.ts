@@ -236,6 +236,9 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
 
     expect(paid.status).toBe(200);
     expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    // Authoritative x402 settle proof for buyers (not JWT-only).
+    const paymentResponse = paid.headers.get("PAYMENT-RESPONSE");
+    expect(paymentResponse).toBeTruthy();
     // Upstream mcp-session-id must stay Worker-internal.
     expect(paid.headers.get("mcp-session-id")).toBeNull();
     expect(verifyCalls).toBeGreaterThanOrEqual(1);
