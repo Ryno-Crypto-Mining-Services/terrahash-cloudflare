@@ -119,11 +119,12 @@ npx wrangler secret put CDP_FACILITATOR_ENDPOINT --name terrahash-x402-gateway-p
    tests. **Do not enable live settle casually.**
 7. Bazaar: metadata is already declared on `/v1/paid/ping`; indexing still
    needs one successful CDP settle against the public URL (authorized separately).
-8. Keep production `X402_PRODUCT_*` false until TA-221 staging proof + separate
-   mainnet/product prod yes (TA-223). Staging checked-in Wrangler defaults pin
-   dual product flags true (aligned with TA-239 live arm); a staging redeploy
-   still needs **Elvis yes** and does not authorize production product open
-   (Option B only; HI fields still forbidden).
+8. Production product HTTP: Gate B1 removes the Base-mainnet code hard-close so
+   dual `X402_PRODUCT_*` flags + `X402_MAINNET_OPT_IN` can unpaid-**402** on
+   `eip155:8453`. Checked-in Wrangler production vars may still pin product
+   flags false; live arm + **B3 deploy OK** remain separate from the code PR.
+   Staging checked-in Wrangler defaults pin dual product flags true (TA-239);
+   Option B only; HI fields still forbidden.
 
 **Agents must not mint, revoke, or paste CDP secrets.**
 

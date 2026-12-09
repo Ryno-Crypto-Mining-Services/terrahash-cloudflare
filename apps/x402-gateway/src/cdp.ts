@@ -11,8 +11,9 @@
  *
  * TA-221: product settle registration opens only when both
  * `X402_PRODUCT_ENABLED` and `X402_PRODUCT_DELIVERY_READY` are truthy.
- * TA-223: Base mainnet (`eip155:8453`) stays fail-closed for product settle
- * until a separate founder arm — dual flags alone must not open mainnet.
+ * Base mainnet (`eip155:8453`) product settle uses the same dual-flag gate;
+ * `resolveCdpConfig` still requires `X402_MAINNET_OPT_IN=true` before a
+ * mainnet `CdpRuntimeConfig` exists (broader GO Q2 / Gate B1).
  */
 
 import { Hono } from "hono";
@@ -31,14 +32,12 @@ import type { EntitlementClient } from "./entitlement-client";
 import {
   entitlementIntakeUrl,
   entitlementReportEnabled,
-  NETWORK_BASE_MAINNET,
   PAID_PING_PATH,
   PAID_PRODUCT_PATH,
   PAID_PRODUCT_ROUTE,
   productDeliveryReady,
   productEnabled,
   resolveCdpConfig,
-  resolveConfiguredNetwork,
 } from "./env";
 import {
   attachProductEntitlementReporter,
@@ -66,19 +65,13 @@ let paidAppCache: PaidAppCache | null = null;
 
 /**
  * Both flags required before the product route may settle-register.
- * Mainnet product settle remains closed until TA-223 (fail closed).
+ * Network is whatever `resolveCdpConfig` already admitted (Sepolia, or
+ * mainnet only with `X402_MAINNET_OPT_IN`).
  */
 export function productSettleRegistrationOpen(
   config: CdpRuntimeConfig,
 ): boolean {
-  if (!config.productEnabled || !config.productDeliveryReady) {
-    return false;
-  }
-  // Dual product flags must never open settle registration on Base mainnet.
-  if (config.network === NETWORK_BASE_MAINNET) {
-    return false;
-  }
-  return true;
+  return config.productEnabled && config.productDeliveryReady;
 }
 
 type PaidRouteConfig = ReturnType<typeof buildPaidPingRouteConfig> &
@@ -361,11 +354,8 @@ export async function handleCdpRequest(
 
   if (url.pathname === PAID_PRODUCT_PATH) {
     // Dual flags gate settle registration even before CDP config resolves.
+    // Mainnet still requires X402_MAINNET_OPT_IN via resolveCdpConfig.
     if (!productEnabled(env) || !productDeliveryReady(env)) {
-      return productFailClosedResponse(requestId);
-    }
-    // TA-223: product settle stays off on Base mainnet until founder arm.
-    if (resolveConfiguredNetwork(env) === NETWORK_BASE_MAINNET) {
       return productFailClosedResponse(requestId);
     }
     return handlePaidPath(request, env, requestId);

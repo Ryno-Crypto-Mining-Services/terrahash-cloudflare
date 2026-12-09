@@ -89,7 +89,7 @@ export function proposedNetworkOverviewContract(): ProposedProductContract {
       network: NETWORK_BASE_SEPOLIA,
       recipientBinding: "Worker pay-to binding aliases",
       approved: true,
-      note: "Founder-approved $0.01 intro on Base Sepolia (Decision 1). Distinct from diagnostic X402_PRICE / ping. Product settle registration requires dual TA-221 flags; mainnet remains separately gated (TA-223).",
+      note: "Founder-approved $0.01 intro (Decision 1 / broader GO Q2). Distinct from diagnostic X402_PRICE / ping. Product settle registration requires dual TA-221 flags; Base mainnet also requires X402_MAINNET_OPT_IN via resolveCdpConfig.",
     },
     upstream: {
       repo: "btc-insights-mcp-server",

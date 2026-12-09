@@ -848,15 +848,20 @@ describe("product settle registration gating (TA-221)", () => {
     );
   });
 
-  it("Lead 2 / TA-223: dual flags on eip155:8453 do not settle-register product", () => {
+  it("Gate B1: dual flags on eip155:8453 settle-register product", () => {
     const routes = buildPaidRoutes({
       ...baseConfig,
       network: NETWORK_BASE_MAINNET,
       productEnabled: true,
       productDeliveryReady: true,
     });
-    expect(PAID_PRODUCT_ROUTE in routes).toBe(false);
-    expect(routes).not.toHaveProperty("GET /v1/paid/insights/network-overview");
-    expect(Object.keys(routes)).toEqual(["GET /v1/paid/ping"]);
+    expect(PAID_PRODUCT_ROUTE in routes).toBe(true);
+    expect(routes).toHaveProperty("GET /v1/paid/insights/network-overview");
+    expect(routes[PAID_PRODUCT_ROUTE]?.accepts.network).toBe(
+      NETWORK_BASE_MAINNET,
+    );
+    expect(routes[PAID_PRODUCT_ROUTE]?.accepts.price).toBe(
+      DEFAULT_PRODUCT_PRICE,
+    );
   });
 });

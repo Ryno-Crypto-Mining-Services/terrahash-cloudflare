@@ -134,6 +134,39 @@ export default defineConfig({
                 X402_SETTLE_MODE: "cdp",
                 MONETIZATION_GATEWAY_MODE: "stub",
                 SERVICE_NAME: "x402-gateway",
+                // Gate B1: dual product flags + MAINNET_OPT_IN → unpaid 402.
+                X402_NETWORK: "eip155:8453",
+                X402_PRICE: "$0.01",
+                X402_PRODUCT_PRICE: "$0.01",
+                X402_MAINNET_OPT_IN: "true",
+                X402_PRODUCT_ENABLED: "true",
+                X402_PRODUCT_DELIVERY_READY: "true",
+                CDP_API_KEY: "organizations/test/apiKeys/test-key-id",
+                CDP_API_SECRET: dummyCdpSecret,
+                PAY_TO_ADDRESS: dummyPayTo,
+                CF_VERSION_METADATA: {
+                  id: "vitest-cdp-mainnet-product-armed-worker-version",
+                },
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "cdp-mainnet-product-armed",
+          include: ["test/cdp-mainnet-product-armed.test.ts"],
+        },
+      },
+      {
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.json",
+            },
+            miniflare: {
+              bindings: {
+                X402_SETTLE_MODE: "cdp",
+                MONETIZATION_GATEWAY_MODE: "stub",
+                SERVICE_NAME: "x402-gateway",
                 X402_NETWORK: "eip155:84532",
                 X402_PRICE: "$0.01",
                 X402_PRODUCT_PRICE: "$0.01",
