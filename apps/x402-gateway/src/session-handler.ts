@@ -422,6 +422,9 @@ const REQUEST_ID_HEADER = "X-Request-ID";
 /**
  * Attach request id, optional Layer B session token, and optional x402
  * ``PAYMENT-RESPONSE`` (authoritative settle proof for buyers).
+ *
+ * ``PAYMENT-RESPONSE`` is only attached on settle/grant-opening payment hops
+ * (not session-token reuse). Session responses are never shared-cacheable.
  */
 function withHeaders(
   response: Response,
@@ -431,6 +434,8 @@ function withHeaders(
 ): Response {
   const headers = sanitizeUpstreamResponseHeaders(response.headers);
   headers.set(REQUEST_ID_HEADER, requestId);
+  // Paid-session responses must stay private; no-store matches jsonResponse.
+  headers.set("Cache-Control", "private, no-store");
   if (sessionToken) {
     headers.set(SESSION_TOKEN_HEADER, sessionToken);
   }
@@ -955,12 +960,10 @@ export async function handlePaidSessionRequest(
     if (!grant || grant.revoked || grant.price !== row.price) {
       return challenge402(row, requestId);
     }
-    const reusePaymentResponseHeader =
-      encodePaymentResponseFromSettleRef({
-        settleRef: grant.settleRef,
-        network: row.network,
-        payer: grant.payer,
-      }) ?? undefined;
+    // Session-token reuse: do not re-emit PAYMENT-RESPONSE (CISO F2). Settle
+    // proof was already delivered on the grant-opening payment hop; Layer B
+    // JWT carries settle_ref for session continuity. Avoid success:true settle
+    // headers on 502/429 reuse paths.
     // Remint capacity reserved synchronously before buyer increment / IdP
     // await (Copilot #87 concurrency + all paid session-reuse hops).
     const remintSlot = tryReserveIdpRemintSlot(
@@ -972,11 +975,7 @@ export async function handlePaidSessionRequest(
       console.warn(
         `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=true`,
       );
-      return remintRateLimitedResponse(
-        requestId,
-        existingToken,
-        reusePaymentResponseHeader,
-      );
+      return remintRateLimitedResponse(requestId, existingToken);
     }
     // Reserve call unit before forward (closes concurrent over-serve + ledger
     // throw before paid work). Release if the paid hop never dispatched.
@@ -1013,11 +1012,7 @@ export async function handlePaidSessionRequest(
       console.warn(
         `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=true`,
       );
-      return remintRateLimitedResponse(
-        requestId,
-        existingToken,
-        reusePaymentResponseHeader,
-      );
+      return remintRateLimitedResponse(requestId, existingToken);
     }
     let upstream: Response;
     try {
@@ -1054,11 +1049,7 @@ export async function handlePaidSessionRequest(
       console.warn(
         `[x402-session] event=${idpFail ? "idp_unavailable" : "forward_throw"} request_id=${requestId} session_issued=true`,
       );
-      return paidUpstreamErrorResponseLogged(
-        requestId,
-        existingToken,
-        reusePaymentResponseHeader,
-      );
+      return paidUpstreamErrorResponseLogged(requestId, existingToken);
     }
     return finishReservedPaidUpstream(
       deps.store,
@@ -1068,10 +1059,7 @@ export async function handlePaidSessionRequest(
       upstream,
       requestId,
       existingToken,
-      paidUpstreamErrorResponse(requestId, existingToken, {
-        paymentResponseHeader: reusePaymentResponseHeader,
-      }),
-      reusePaymentResponseHeader,
+      paidUpstreamErrorResponse(requestId, existingToken),
     );
   }
 
@@ -1447,7 +1435,10 @@ export async function handlePaidSessionRequest(
   );
 }
 
-/** Test/mock payment gate: header X-Mock-Payment: payer|settleRef|idem */
+/**
+ * Test-only mock payment gate (header ``X-Mock-Payment: payer|settleRef|idem``).
+ * Not wired in production index.ts — unit/integration tests only.
+ */
 export function createHeaderMockPaymentGate(): SessionPaymentGate {
   return {
     async requirePayment({ request, row, requestId }) {
