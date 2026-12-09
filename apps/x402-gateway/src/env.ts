@@ -71,7 +71,8 @@ export type WorkerEnv = {
   /**
    * Founder arm for CDP Path B **session settle** on paid MCP (Gate 2).
    * Default-off everywhere — mint-smoke overlay can stay 402-only until
-   * Elvis sets this true with CDP secrets + Sepolia pin. Never opens mainnet.
+   * Elvis sets this true with CDP secrets. Base mainnet also needs
+   * `X402_MAINNET_OPT_IN=true` (via paidMcpBtcInsightsEnabled / resolveCdpConfig).
    */
   X402_PAID_MCP_SESSION_SETTLE_ENABLED?: string;
   /**
@@ -253,14 +254,17 @@ export function productDeliveryReady(env: WorkerEnv): boolean {
 }
 
 /**
- * Staging opt-in for paid MCP `btc-insights` session path (TA-303).
+ * Opt-in for paid MCP `btc-insights` session path (TA-303 / Q4 C3).
  * Checked-in `paid-routes.json` keeps `enabled=false`; this flag overlays
  * enablement at request time without baking production-open into the table.
  *
  * Runtime allowlist (defense in depth beyond Wrangler defaults): flag must be
- * truthy **and** the Worker must already be on the staging Sepolia + CDP pin.
- * Production checked-in vars are stub + `eip155:8453`, so a stray
- * `…_ENABLED=true` on production still fails closed.
+ * truthy **and** settle mode `cdp`, **and** either:
+ * - Base Sepolia (`eip155:84532`), or
+ * - Base mainnet (`eip155:8453`) with `X402_MAINNET_OPT_IN=true`
+ *   (mirrors product Gate B1 / resolveCdpConfig).
+ * Checked-in production Wrangler vars stay stub + MCP flags false; a stray
+ * `…_ENABLED=true` without CDP + (Sepolia | mainnet+opt-in) still fails closed.
  */
 export function paidMcpBtcInsightsEnabled(env: WorkerEnv): boolean {
   if (!isTruthyFlag(env.X402_PAID_MCP_BTC_INSIGHTS_ENABLED)) {
@@ -269,13 +273,21 @@ export function paidMcpBtcInsightsEnabled(env: WorkerEnv): boolean {
   if (settleMode(env) !== "cdp") {
     return false;
   }
-  return trim(env.X402_NETWORK).toLowerCase() === NETWORK_BASE_SEPOLIA;
+  const network = trim(env.X402_NETWORK).toLowerCase();
+  if (network === NETWORK_BASE_SEPOLIA) {
+    return true;
+  }
+  if (network === NETWORK_BASE_MAINNET) {
+    return mainnetOptIn(env);
+  }
+  return false;
 }
 
 /**
- * CDP session settle for paid MCP (Gate 2). Requires the btc-insights overlay
- * pin **and** an explicit settle arm flag **and** resolved CDP Path B config.
- * Mainnet remains fail-closed via resolveCdpConfig / paidMcpBtcInsightsEnabled.
+ * CDP session settle for paid MCP (Gate 2 / Q4 C4). Requires the btc-insights
+ * overlay pin **and** an explicit settle arm flag **and** resolved CDP Path B
+ * config. Base mainnet still requires `X402_MAINNET_OPT_IN` via
+ * paidMcpBtcInsightsEnabled / resolveCdpConfig.
  */
 export function paidMcpSessionSettleEnabled(env: WorkerEnv): boolean {
   if (!isTruthyFlag(env.X402_PAID_MCP_SESSION_SETTLE_ENABLED)) {
@@ -286,6 +298,14 @@ export function paidMcpSessionSettleEnabled(env: WorkerEnv): boolean {
   }
   return pathBArmed(env);
 }
+
+/**
+ * Session Exact USD used when the btc-insights overlay opens on Base mainnet.
+ * Live prod ping + product are both `$0.01`; Exact EVM cannot bind resource URL,
+ * so session must be Exact-distinct (Q4 C4 / Gate 2 arming). Staging keeps the
+ * checked-in table `$0.01` (ping there is `$0.001`).
+ */
+export const MAINNET_PAID_MCP_SESSION_PRICE = "$0.001";
 
 /** TA-218: settle-evidence → Autopilot reporter (default off). */
 export function entitlementReportEnabled(env: WorkerEnv): boolean {

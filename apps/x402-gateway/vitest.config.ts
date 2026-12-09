@@ -167,6 +167,49 @@ export default defineConfig({
                 X402_SETTLE_MODE: "cdp",
                 MONETIZATION_GATEWAY_MODE: "stub",
                 SERVICE_NAME: "x402-gateway",
+                // Q4 unlock: mainnet + MAINNET_OPT_IN + MCP C3/C4 flags.
+                // Ping/product stay $0.01; session overlays to $0.001.
+                X402_NETWORK: "eip155:8453",
+                X402_PRICE: "$0.01",
+                X402_PRODUCT_PRICE: "$0.01",
+                X402_MAINNET_OPT_IN: "true",
+                X402_PRODUCT_ENABLED: "true",
+                X402_PRODUCT_DELIVERY_READY: "true",
+                X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+                X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
+                REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",
+                KEYCLOAK_TOKEN_URL:
+                  "http://keycloak.localhost:9/realms/mcp-gateway/protocol/openid-connect/token",
+                X402_SESSION_SIGNING_KEY: "test-session-signing-key-not-secret",
+                X402_PAYMENT_CONTEXT_SIGNING_KEY:
+                  "test-payment-context-key-not-secret",
+                X402_IDP_CLIENT_SECRET_MCP: "dummy-local-test-secret",
+                CDP_API_KEY: "organizations/test/apiKeys/test-key-id",
+                CDP_API_SECRET: dummyCdpSecret,
+                PAY_TO_ADDRESS: dummyPayTo,
+                CF_VERSION_METADATA: {
+                  id: "vitest-cdp-mainnet-paid-mcp-armed-worker-version",
+                },
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "cdp-mainnet-paid-mcp-armed",
+          include: ["test/cdp-mainnet-paid-mcp-armed.test.ts"],
+        },
+      },
+      {
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.json",
+            },
+            miniflare: {
+              bindings: {
+                X402_SETTLE_MODE: "cdp",
+                MONETIZATION_GATEWAY_MODE: "stub",
+                SERVICE_NAME: "x402-gateway",
                 X402_NETWORK: "eip155:84532",
                 X402_PRICE: "$0.01",
                 X402_PRODUCT_PRICE: "$0.01",

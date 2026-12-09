@@ -125,6 +125,13 @@ npx wrangler secret put CDP_FACILITATOR_ENDPOINT --name terrahash-x402-gateway-p
    flags false; live arm + **B3 deploy OK** remain separate from the code PR.
    Staging checked-in Wrangler defaults pin dual product flags true (TA-239);
    Option B only; HI fields still forbidden.
+9. Production paid MCP: code unlock (Q4) admits Base mainnet session
+   challenge/settle when `X402_PAID_MCP_*` flags + `X402_MAINNET_OPT_IN` + CDP
+   resolve (mirrors product Gate B1). Overlay remaps `btc-insights` row network
+   to Worker `X402_NETWORK` and session Exact to `$0.001` on mainnet so it does
+   not collide with live ping/product `$0.01`. Checked-in Wrangler MCP flags stay
+   false; **Q4 C3–C6 PATCH + separate deploy OK** remain separate from the code
+   PR. **Do not settle** from the unlock PR.
 
 **Agents must not mint, revoke, or paste CDP secrets.**
 
