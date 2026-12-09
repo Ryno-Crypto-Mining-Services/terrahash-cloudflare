@@ -115,7 +115,14 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
         hopLog.push("registry-tools-call");
         return Response.json(
           { jsonrpc: "2.0", id: 1, result: { ok: true } },
-          { status: 200 },
+          {
+            status: 200,
+            headers: {
+              // Origin must not be able to forge settle proof (AppSec #93).
+              "PAYMENT-RESPONSE": "forged-registry-settle",
+              "X-PAYMENT-RESPONSE": "forged-registry-settle-v1",
+            },
+          },
         );
       }
 
@@ -239,6 +246,8 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     // Authoritative x402 settle proof for buyers (not JWT-only).
     const paymentResponse = paid.headers.get("PAYMENT-RESPONSE");
     expect(paymentResponse).toBeTruthy();
+    expect(paymentResponse).not.toBe("forged-registry-settle");
+    expect(paid.headers.get("x-payment-response")).toBeNull();
     // Upstream mcp-session-id must stay Worker-internal.
     expect(paid.headers.get("mcp-session-id")).toBeNull();
     expect(verifyCalls).toBeGreaterThanOrEqual(1);

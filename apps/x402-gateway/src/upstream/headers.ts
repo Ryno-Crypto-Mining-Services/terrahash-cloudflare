@@ -66,7 +66,15 @@ const STRIP_PREFIXES = [
 ] as const;
 
 /** Upstream response headers that must never reach the public x402 host. */
-const RESPONSE_DROP_EXACT = new Set(["set-cookie", "mcp-session-id"]);
+const RESPONSE_DROP_EXACT = new Set([
+  "set-cookie",
+  "mcp-session-id",
+  // x402 settle proof is Worker-authored only (AppSec #93). An allowlisted
+  // registry must not inject PAYMENT-RESPONSE / X-PAYMENT-RESPONSE — buyers
+  // treat those as authoritative spend receipts.
+  "payment-response",
+  "x-payment-response",
+]);
 const RESPONSE_DROP_PREFIXES = ["cf-access-", "access-control-"] as const;
 
 export const SIGNED_PAYMENT_HEADER = "X-TerraHash-Payment-Context";
@@ -185,8 +193,9 @@ export function cancelUpstreamBody(response: Response): void {
 }
 
 /**
- * Drop Set-Cookie, cf-access-*, and Access-Control-* from registry/Access
- * responses so the public Worker host does not inherit CORS or cookies.
+ * Drop Set-Cookie, cf-access-*, Access-Control-*, and x402 settle-response
+ * headers from registry/Access responses so the public Worker host does not
+ * inherit CORS, cookies, or origin-forged spend receipts.
  */
 export function sanitizeUpstreamResponseHeaders(source: Headers): Headers {
   const headers = new Headers();
