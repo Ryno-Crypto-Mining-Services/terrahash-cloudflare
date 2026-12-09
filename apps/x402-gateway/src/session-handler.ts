@@ -10,7 +10,9 @@
  * even on timeout/5xx (AppSec PR #82 Lead 2). IdP remint attempts during an
  * outage are capped by a separate jti remint limiter that does not charge
  * buyer call/rate units. Concurrent callers cannot over-serve a callCap
- * (A/B); durable ledger RMW is serialized (Lead 1).
+ * (A/B); durable ledger RMW is serialized (Lead 1). Opening-path registry
+ * hops for the same paydigest are isolate-coalesced like Exact settle so
+ * one facilitator-valid PAYMENT-SIGNATURE cannot burst uncounted MCP work.
  */
 
 import {
@@ -319,6 +321,54 @@ export function resetFreeRateWindowForTests(): void {
 /** Test helper: number of live free-rate caller buckets. */
 export function freeCallerWindowCountForTests(): number {
   return freeWindowsByCaller.size;
+}
+
+/**
+ * Shared outcome for isolate-local opening hop coalesce (verify→registry→settle).
+ * Waiters rebuild Responses from structured error bodies (Response bodies are
+ * single-consume).
+ */
+type OpeningHopSharedOutcome =
+  | { kind: "settled"; proof: SessionPaymentProof }
+  | { kind: "error"; status: number; body: Record<string, unknown> };
+
+/**
+ * Isolate-local in-flight opening hops keyed by verified payment cacheKey.
+ * Serializes concurrent identical opens so only one registry tools/call runs
+ * before grant + callCap increment. Entry stays until the deferred callCap
+ * increment settles (or the hop fails). Late verify peers re-check durable
+ * grant before becoming leader so map-delete cannot mint a second hop
+ * (AppSec #99 medium).
+ */
+const inflightOpeningHopsByKey = new Map<
+  string,
+  Promise<OpeningHopSharedOutcome>
+>();
+
+/** Test-only: clear opening-hop coalesce memo. */
+export function resetOpeningHopInflightForTests(): void {
+  inflightOpeningHopsByKey.clear();
+}
+
+/** Test-only: whether an opening coalesce entry is still held. */
+export function openingHopInflightHasForTests(cacheKey: string): boolean {
+  return inflightOpeningHopsByKey.has(cacheKey);
+}
+
+function responseFromOpeningHopOutcome(
+  outcome: OpeningHopSharedOutcome,
+  requestId: string,
+): Response | SessionPaymentProof {
+  switch (outcome.kind) {
+    case "settled":
+      return outcome.proof;
+    case "error":
+      return jsonResponse(outcome.body, outcome.status, requestId);
+    default: {
+      const _exhaustive: never = outcome;
+      return _exhaustive;
+    }
+  }
 }
 
 type IdpRemintSlot = {
@@ -1239,6 +1289,14 @@ export async function handlePaidSessionRequest(
    */
   let deferredRemintFailedForJti = false;
   let deferredRemintPaydigestSlot: IdpRemintSlot | null = null;
+  /**
+   * Leader-only: release opening-hop coalesce after the opening hop is counted
+   * (deferred callCap increment) or the hop failed. Optional override wakes
+   * waiters with an error when deferred increment fail-closes so they cannot
+   * take the counted remint+forward path (AppSec #99).
+   */
+  let finishOpeningCoalesce:
+    ((override?: OpeningHopSharedOutcome) => void) | null = null;
   const signatureHeader = extractPaymentSignature(request);
   if (signatureHeader) {
     const replayKeys = await paymentSignatureReplayKeys(
@@ -1277,13 +1335,35 @@ export async function handlePaidSessionRequest(
           return challenge402(row, requestId);
         }
         if (prior) {
-          paymentOrChallenge = proofFromGrant(prior);
+          // Replay found a grant — drain in-flight opening hop and honor
+          // deferred-increment fail-close (402/503) like verify waiters
+          // (AppSec #99 r4862139255). Do not discard a shared error outcome.
+          const replayOpeningKey = settleCacheKey({
+            digest: replayKeys.idempotencyKey,
+            kind: row.kind,
+            slug: row.slug,
+            price: row.price,
+            network: row.network,
+          });
+          const inflightOpening =
+            inflightOpeningHopsByKey.get(replayOpeningKey);
+          if (inflightOpening) {
+            const shared = await inflightOpening;
+            const resolved = responseFromOpeningHopOutcome(shared, requestId);
+            if (resolved instanceof Response) {
+              return resolved;
+            }
+            paymentOrChallenge = resolved;
+          } else {
+            paymentOrChallenge = proofFromGrant(prior);
+          }
         }
       }
     }
   }
   if (!paymentOrChallenge) {
     // Gate 2 Q5: verify → registry 2xx → settle (no charge on registry deny).
+    // Concurrent same-paydigest opens coalesce the registry hop (AppSec #98).
     const verifiedOrChallenge = await deps.paymentGate.verifyOpeningPayment({
       request,
       row,
@@ -1293,194 +1373,346 @@ export async function handlePaidSessionRequest(
       return verifiedOrChallenge;
     }
     const verified = verifiedOrChallenge;
+    // Use settleCacheKey (not gate cacheKey) so PAYMENT-SIGNATURE replay and
+    // verify-path waiters share one isolate coalesce map.
+    const openingKey = settleCacheKey({
+      digest: verified.idempotencyKey,
+      kind: row.kind,
+      slug: row.slug,
+      price: row.price,
+      network: row.network,
+    });
 
-    let openingRemintSlot: IdpRemintSlot | null = null;
-    if (shouldPrimeMcpSession(row.kind, parsed.method)) {
-      openingRemintSlot = tryReserveIdpRemintSlot(
-        verified.idempotencyKey,
-        row.sessionRateLimit,
-        nowMs,
-      );
-      if (!openingRemintSlot) {
-        console.warn(
-          `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=false`,
-        );
-        return remintRateLimitedResponse(requestId);
+    // Claim coalesce synchronously before any await so two map-miss peers
+    // cannot both become leaders during getByIdempotency (AppSec #99
+    // r4862139274). Existing entry → waiter; empty → register then grant check.
+    const existingOpening = inflightOpeningHopsByKey.get(openingKey);
+    if (existingOpening) {
+      const shared = await existingOpening;
+      const resolved = responseFromOpeningHopOutcome(shared, requestId);
+      if (resolved instanceof Response) {
+        return resolved;
       }
-      if (!attachIdpRemintGlobalSlot(openingRemintSlot, nowMs)) {
-        releaseIdpRemintSlot(openingRemintSlot);
-        console.warn(
-          `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=false`,
-        );
-        return remintRateLimitedResponse(requestId);
-      }
-    }
-
-    let idpAccessToken = probe.accessToken;
-    /** Remint failed but probe reused — re-stamp against grant.jti after settle. */
-    let openingRemintFailed = false;
-    if (openingRemintSlot) {
-      const reminted = await idpProbe.getAccessToken(mintScope, {
-        forceRefresh: true,
+      // Waiter: reuse settle proof; deliver via counted post-grant path only.
+      paymentOrChallenge = resolved;
+    } else {
+      /** Leader-only: captured MCP body after settle success. */
+      let leaderUpstream: Response | null = null;
+      let resolveHopDone!: (outcome: OpeningHopSharedOutcome) => void;
+      const hopDone = new Promise<OpeningHopSharedOutcome>((resolve) => {
+        resolveHopDone = resolve;
       });
-      if (!reminted.ok) {
-        if (!isUnexpiredAccessToken(probe.expiresAtMs, nowMs)) {
-          releaseIdpRemintSlot(openingRemintSlot);
-          console.warn(
-            `[x402-session] event=force_refresh_fail request_id=${requestId} session_issued=false`,
-          );
-          return jsonResponse(
-            {
-              error: "idp_unavailable",
-              message: "Keycloak remint failed before registry hop.",
-            },
-            503,
-            requestId,
-          );
+      let resolveGrantVisible!: () => void;
+      const grantVisible = new Promise<void>((resolve) => {
+        resolveGrantVisible = resolve;
+      });
+      /** When set, waiters receive this instead of hopDone's settled proof. */
+      let openingOutcomeOverride: OpeningHopSharedOutcome | null = null;
+      // Register before remint/forward / durable grant await so mid-verify
+      // peers and concurrent map-miss peers join this leader. Hold settled
+      // outcomes until deferred callCap increment (AppSec / Bugbot #99).
+      const coalesceWait = (async (): Promise<OpeningHopSharedOutcome> => {
+        const outcome = await hopDone;
+        if (outcome.kind === "settled") {
+          await grantVisible;
         }
-        openingRemintFailed = true;
-        deferredRemintFailedForJti = true;
-        deferredRemintPaydigestSlot = openingRemintSlot;
-        console.warn(
-          `[x402-session] event=force_refresh_fallback request_id=${requestId}`,
-        );
+        return openingOutcomeOverride ?? outcome;
+      })();
+      inflightOpeningHopsByKey.set(openingKey, coalesceWait);
+      finishOpeningCoalesce = (override?: OpeningHopSharedOutcome): void => {
+        if (override) {
+          openingOutcomeOverride = override;
+        }
+        resolveGrantVisible();
+        if (inflightOpeningHopsByKey.get(openingKey) === coalesceWait) {
+          inflightOpeningHopsByKey.delete(openingKey);
+        }
+        finishOpeningCoalesce = null;
+      };
+
+      // Late verify / concurrent peers: durable grant may already exist.
+      // Re-check after claiming the map so we skip a second pre-increment hop
+      // without leaving a window where another peer can also claim leadership.
+      const priorAfterVerify = await deps.store.getByIdempotency(
+        verified.idempotencyKey,
+        verified.payer,
+        row.kind,
+        row.slug,
+        row.price,
+      );
+      if (priorAfterVerify?.revoked) {
+        forgetSettledProof(openingKey);
+        resolveHopDone({
+          kind: "error",
+          status: 402,
+          body: { error: "payment_required" },
+        });
+        finishOpeningCoalesce();
+        return challenge402(row, requestId);
+      }
+      if (priorAfterVerify) {
+        const proof = proofFromGrant(priorAfterVerify);
+        resolveHopDone({ kind: "settled", proof });
+        finishOpeningCoalesce();
+        paymentOrChallenge = proof;
       } else {
-        releaseIdpRemintSlot(openingRemintSlot);
-        openingRemintSlot = null;
-        idpAccessToken = reminted.accessToken;
-      }
-    }
-
-    /** Drop pre-settle remint (incl. global) on uncharged failure paths. */
-    const releaseUnchargedRemint = (): void => {
-      // Failed remint sets both refs to the same slot — release once.
-      const slot = openingRemintSlot ?? deferredRemintPaydigestSlot;
-      if (slot) {
-        releaseIdpRemintSlot(slot);
-      }
-      openingRemintSlot = null;
-      deferredRemintPaydigestSlot = null;
-      deferredRemintFailedForJti = false;
-      openingRemintFailed = false;
-    };
-
-    let upstream: Response;
-    try {
-      // No Payment-Context until settle — registry authz is Keycloak Bearer.
-      upstream = await deps.forwarder.forward(
-        {
-          requestId,
-          kind: row.kind,
-          slug: row.slug,
-          gatewayPath: row.gatewayPath,
-          idpAccessToken,
-          onBearerRejected: () => {
-            idpProbe.clearCache();
-          },
-        },
-        request,
-      );
-    } catch {
-      releaseUnchargedRemint();
-      console.warn(
-        `[x402-session] event=forward_throw request_id=${requestId} session_issued=false tool=${toolsCallName ?? "-"}`,
-      );
-      return jsonResponse(
-        {
-          error: "upstream_error",
-          upstream_stage: "registry_fetch",
-          reason: "registry_fetch_failed",
-        },
-        502,
-        requestId,
-      );
-    }
-
-    const registryForbidden =
-      upstream.status === 401 ||
-      upstream.status === 403 ||
-      (upstream.status === 424 && isWorkerAuthoredUpstreamError(upstream));
-    if (registryForbidden) {
-      releaseUnchargedRemint();
-      idpProbe.clearCache();
-      const stage = isWorkerAuthoredUpstreamError(upstream)
-        ? "mcp_session_prime"
-        : "registry_tools_call";
-      cancelUpstreamBody(upstream);
-      return registryForbiddenResponse(requestId, {
-        toolName: toolsCallName,
-        stage,
-      });
-    }
-    if (upstream.status >= 400) {
-      releaseUnchargedRemint();
-      const status = upstream.status;
-      if (isWorkerAuthoredUpstreamError(upstream)) {
-        // Allowlisted prime/forwarder fields only; no session yet (AppSec #85).
-        const body: Record<string, unknown> = { error: "upstream_error" };
-        try {
-          const parsed: unknown = await upstream.clone().json();
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            const source = parsed as Record<string, unknown>;
-            for (const key of WORKER_AUTHORED_ERROR_FIELDS) {
-              const value = source[key];
-              if (typeof value === "string" && value.length > 0) {
-                body[key] = value;
-              }
+        const hopWork = (async (): Promise<OpeningHopSharedOutcome> => {
+          let openingRemintSlot: IdpRemintSlot | null = null;
+          if (shouldPrimeMcpSession(row.kind, parsed.method)) {
+            openingRemintSlot = tryReserveIdpRemintSlot(
+              verified.idempotencyKey,
+              row.sessionRateLimit,
+              nowMs,
+            );
+            if (!openingRemintSlot) {
+              console.warn(
+                `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=false`,
+              );
+              return {
+                kind: "error",
+                status: 429,
+                body: { error: "idp_remint_rate_limited" },
+              };
+            }
+            if (!attachIdpRemintGlobalSlot(openingRemintSlot, nowMs)) {
+              releaseIdpRemintSlot(openingRemintSlot);
+              console.warn(
+                `[x402-session] event=idp_remint_rate_limited request_id=${requestId} session_issued=false`,
+              );
+              return {
+                kind: "error",
+                status: 429,
+                body: { error: "idp_remint_rate_limited" },
+              };
             }
           }
+
+          let idpAccessToken = probe.accessToken;
+          if (openingRemintSlot) {
+            const reminted = await idpProbe.getAccessToken(mintScope, {
+              forceRefresh: true,
+            });
+            if (!reminted.ok) {
+              if (!isUnexpiredAccessToken(probe.expiresAtMs, nowMs)) {
+                releaseIdpRemintSlot(openingRemintSlot);
+                console.warn(
+                  `[x402-session] event=force_refresh_fail request_id=${requestId} session_issued=false`,
+                );
+                return {
+                  kind: "error",
+                  status: 503,
+                  body: {
+                    error: "idp_unavailable",
+                    message: "Keycloak remint failed before registry hop.",
+                  },
+                };
+              }
+              // Remint failed but probe reused — re-stamp against grant.jti after settle.
+              deferredRemintFailedForJti = true;
+              deferredRemintPaydigestSlot = openingRemintSlot;
+              console.warn(
+                `[x402-session] event=force_refresh_fallback request_id=${requestId}`,
+              );
+            } else {
+              releaseIdpRemintSlot(openingRemintSlot);
+              openingRemintSlot = null;
+              idpAccessToken = reminted.accessToken;
+            }
+          }
+
+          /** Drop pre-settle remint (incl. global) on uncharged failure paths. */
+          const releaseUnchargedRemint = (): void => {
+            // Failed remint sets both refs to the same slot — release once.
+            const slot = openingRemintSlot ?? deferredRemintPaydigestSlot;
+            if (slot) {
+              releaseIdpRemintSlot(slot);
+            }
+            openingRemintSlot = null;
+            deferredRemintPaydigestSlot = null;
+            deferredRemintFailedForJti = false;
+          };
+
+          let upstream: Response;
+          try {
+            // No Payment-Context until settle — registry authz is Keycloak Bearer.
+            upstream = await deps.forwarder.forward(
+              {
+                requestId,
+                kind: row.kind,
+                slug: row.slug,
+                gatewayPath: row.gatewayPath,
+                idpAccessToken,
+                onBearerRejected: () => {
+                  idpProbe.clearCache();
+                },
+              },
+              request,
+            );
+          } catch {
+            releaseUnchargedRemint();
+            console.warn(
+              `[x402-session] event=forward_throw request_id=${requestId} session_issued=false tool=${toolsCallName ?? "-"}`,
+            );
+            return {
+              kind: "error",
+              status: 502,
+              body: {
+                error: "upstream_error",
+                upstream_stage: "registry_fetch",
+                reason: "registry_fetch_failed",
+              },
+            };
+          }
+
+          const registryForbidden =
+            upstream.status === 401 ||
+            upstream.status === 403 ||
+            (upstream.status === 424 &&
+              isWorkerAuthoredUpstreamError(upstream));
+          if (registryForbidden) {
+            releaseUnchargedRemint();
+            idpProbe.clearCache();
+            const stage = isWorkerAuthoredUpstreamError(upstream)
+              ? "mcp_session_prime"
+              : "registry_tools_call";
+            cancelUpstreamBody(upstream);
+            const forbidden = registryForbiddenResponse(requestId, {
+              toolName: toolsCallName,
+              stage,
+            });
+            let body: Record<string, unknown> = { error: "registry_forbidden" };
+            try {
+              const parsed: unknown = await forbidden.clone().json();
+              if (
+                parsed &&
+                typeof parsed === "object" &&
+                !Array.isArray(parsed)
+              ) {
+                body = parsed as Record<string, unknown>;
+              }
+            } catch {
+              // Keep default registry_forbidden when body is non-JSON.
+            }
+            return { kind: "error", status: forbidden.status, body };
+          }
+          if (upstream.status >= 400) {
+            releaseUnchargedRemint();
+            const status = upstream.status;
+            if (isWorkerAuthoredUpstreamError(upstream)) {
+              // Allowlisted prime/forwarder fields only; no session yet (AppSec #85).
+              const body: Record<string, unknown> = { error: "upstream_error" };
+              try {
+                const parsed: unknown = await upstream.clone().json();
+                if (
+                  parsed &&
+                  typeof parsed === "object" &&
+                  !Array.isArray(parsed)
+                ) {
+                  const source = parsed as Record<string, unknown>;
+                  for (const key of WORKER_AUTHORED_ERROR_FIELDS) {
+                    const value = source[key];
+                    if (typeof value === "string" && value.length > 0) {
+                      body[key] = value;
+                    }
+                  }
+                }
+              } catch {
+                // Keep default upstream_error when body is non-JSON.
+              }
+              const stage =
+                typeof body.upstream_stage === "string"
+                  ? body.upstream_stage
+                  : "upstream_error";
+              const reason =
+                typeof body.reason === "string"
+                  ? body.reason
+                  : "worker_authored";
+              const outStatus =
+                body.error === "registry_forbidden" || upstream.status === 424
+                  ? 424
+                  : 502;
+              console.warn(
+                `[x402-session] event=registry_pre_settle_fail request_id=${requestId} upstream_status=${status} upstream_stage=${stage} reason=${reason} tool=${toolsCallName ?? "-"} session_issued=false worker_authored=true`,
+              );
+              cancelUpstreamBody(upstream);
+              return { kind: "error", status: outStatus, body };
+            }
+            cancelUpstreamBody(upstream);
+            console.warn(
+              `[x402-session] event=registry_pre_settle_fail request_id=${requestId} upstream_status=${status} tool=${toolsCallName ?? "-"} session_issued=false`,
+            );
+            return {
+              kind: "error",
+              status: 502,
+              body: {
+                error: "upstream_error",
+                upstream_stage: "registry_tools_call",
+                reason: `paid_upstream_status_${status}`,
+              },
+            };
+          }
+
+          const settled = await deps.paymentGate.settleVerifiedPayment({
+            verified,
+            row,
+            requestId,
+          });
+          if (settled instanceof Response) {
+            // Registry delivered but settle failed — return the payment failure,
+            // not the unpaid upstream body (Bugbot: hop must not look paid).
+            releaseUnchargedRemint();
+            cancelUpstreamBody(upstream);
+            console.warn(
+              `[x402-session] event=settle_fail_after_delivery request_id=${requestId} tool=${toolsCallName ?? "-"}`,
+            );
+            let body: Record<string, unknown> = {
+              error: "payment_settle_failed",
+            };
+            try {
+              const parsed: unknown = await settled.clone().json();
+              if (
+                parsed &&
+                typeof parsed === "object" &&
+                !Array.isArray(parsed)
+              ) {
+                body = parsed as Record<string, unknown>;
+              }
+            } catch {
+              // Keep default payment_settle_failed when body is non-JSON.
+            }
+            return { kind: "error", status: settled.status, body };
+          }
+
+          leaderUpstream = upstream;
+          return { kind: "settled", proof: settled };
+        })();
+
+        let shared: OpeningHopSharedOutcome;
+        try {
+          shared = await hopWork;
         } catch {
-          // Keep default upstream_error when body is non-JSON.
+          // Rejecting hopWork must not leave coalesceWait pending forever
+          // (Bugbot #99: failed hop wedges payment coalesce).
+          shared = {
+            kind: "error",
+            status: 502,
+            body: {
+              error: "upstream_error",
+              upstream_stage: "registry_fetch",
+              reason: "opening_hop_rejected",
+            },
+          };
         }
-        const stage =
-          typeof body.upstream_stage === "string"
-            ? body.upstream_stage
-            : "upstream_error";
-        const reason =
-          typeof body.reason === "string" ? body.reason : "worker_authored";
-        const outStatus =
-          body.error === "registry_forbidden" || upstream.status === 424
-            ? 424
-            : 502;
-        console.warn(
-          `[x402-session] event=registry_pre_settle_fail request_id=${requestId} upstream_status=${status} upstream_stage=${stage} reason=${reason} tool=${toolsCallName ?? "-"} session_issued=false worker_authored=true`,
-        );
-        cancelUpstreamBody(upstream);
-        return jsonResponse(body, outStatus, requestId);
+        resolveHopDone(shared);
+        if (shared.kind === "error") {
+          finishOpeningCoalesce?.();
+          return responseFromOpeningHopOutcome(shared, requestId) as Response;
+        }
+        paymentOrChallenge = shared.proof;
+        deferredUpstream = leaderUpstream;
+        // Coalesce stays held until deferred callCap increment below.
       }
-      cancelUpstreamBody(upstream);
-      console.warn(
-        `[x402-session] event=registry_pre_settle_fail request_id=${requestId} upstream_status=${status} tool=${toolsCallName ?? "-"} session_issued=false`,
-      );
-      return jsonResponse(
-        {
-          error: "upstream_error",
-          upstream_stage: "registry_tools_call",
-          reason: `paid_upstream_status_${status}`,
-        },
-        502,
-        requestId,
-      );
     }
-
-    const settled = await deps.paymentGate.settleVerifiedPayment({
-      verified,
-      row,
-      requestId,
-    });
-    if (settled instanceof Response) {
-      // Registry delivered but settle failed — return the payment failure,
-      // not the unpaid upstream body (Bugbot: hop must not look paid).
-      releaseUnchargedRemint();
-      cancelUpstreamBody(upstream);
-      console.warn(
-        `[x402-session] event=settle_fail_after_delivery request_id=${requestId} tool=${toolsCallName ?? "-"}`,
-      );
-      return withHeaders(settled, requestId);
-    }
-
-    paymentOrChallenge = settled;
-    deferredUpstream = upstream;
   }
   if (paymentOrChallenge instanceof Response) {
     return paymentOrChallenge;
@@ -1494,70 +1726,88 @@ export async function handlePaidSessionRequest(
     network: row.network,
   });
 
-  let grant = await deps.store.getByIdempotency(
-    paymentOrChallenge.idempotencyKey,
-    paymentOrChallenge.payer,
-    row.kind,
-    row.slug,
-    row.price,
-  );
-  let sessionJwt: string;
+  let grant: SessionGrant | null = null;
+  let sessionJwt = "";
+  let grantDurable = false;
+  try {
+    grant = await deps.store.getByIdempotency(
+      paymentOrChallenge.idempotencyKey,
+      paymentOrChallenge.payer,
+      row.kind,
+      row.slug,
+      row.price,
+    );
 
-  if (grant?.revoked) {
-    // Isolate settle-proof cache can outlive a revoke. Refuse remint on the
-    // same paydigest; buyer needs a new PAYMENT-SIGNATURE (Copilot #76).
-    forgetSettledProof(proofCacheKey);
-    return challenge402(row, requestId);
+    if (grant?.revoked) {
+      // Isolate settle-proof cache can outlive a revoke. Refuse remint on the
+      // same paydigest; buyer needs a new PAYMENT-SIGNATURE (Copilot #76).
+      forgetSettledProof(proofCacheKey);
+      finishOpeningCoalesce?.();
+      return challenge402(row, requestId);
+    }
+
+    if (grant) {
+      // AppSec PR #53 L1: stores do not keep the bearer JWT. Re-sign from
+      // grant metadata (same jti/exp) for idempotent payment replay.
+      sessionJwt = await signLayerBJwt(
+        buildLayerBClaimsFromGrant(grant, nowSec),
+        deps.sessionSigningKey,
+      );
+      // Durable grant owns replay; drop settle→put bridge entry.
+      forgetSettledProof(proofCacheKey);
+    } else {
+      const claims = buildLayerBClaims({
+        payerCaip10: paymentOrChallenge.payer,
+        kind: row.kind,
+        slug: row.slug,
+        price: row.price,
+        settleRef: paymentOrChallenge.settleRef,
+        grantId: paymentOrChallenge.grantId ?? paymentOrChallenge.settleRef,
+        windowSeconds: row.sessionWindowSeconds,
+        cap: row.sessionCallCap,
+        nowSec,
+      });
+      sessionJwt = await signLayerBJwt(claims, deps.sessionSigningKey);
+
+      // Persist grant before entitlement report so a report 503 can replay
+      // without a second CDP settle (Bugbot: settle-before-replay).
+      grant = await deps.store.put({
+        jti: claims.jti,
+        // Intentionally not persisted by createGrantFromPut / durable write.
+        token: sessionJwt,
+        settleRef: paymentOrChallenge.settleRef,
+        payer: paymentOrChallenge.payer,
+        slug: row.slug,
+        kind: row.kind,
+        price: row.price,
+        idempotencyKey: paymentOrChallenge.idempotencyKey,
+        expiresAtMs: claims.exp * 1000,
+        callCap: row.sessionCallCap,
+        rateLimit: row.sessionRateLimit,
+        grantId: claims.grant_id,
+      });
+      // Re-sign from the grant the store actually kept (concurrent put may
+      // return a different jti). Never return a JWT whose jti is not stored.
+      sessionJwt = await signLayerBJwt(
+        buildLayerBClaimsFromGrant(grant, nowSec),
+        deps.sessionSigningKey,
+      );
+      // Settle-proof cache is settle→persist only (Copilot #76).
+      forgetSettledProof(proofCacheKey);
+    }
+    grantDurable = true;
+  } finally {
+    // Opening-hop leaders keep coalesce held through deferred callCap
+    // increment so waiters cannot steal the unit and run a second registry
+    // hop (AppSec #99). Release on non-deferred paths or grant failures.
+    if (!deferredUpstream || !grantDurable) {
+      finishOpeningCoalesce?.();
+    }
   }
 
-  if (grant) {
-    // AppSec PR #53 L1: stores do not keep the bearer JWT. Re-sign from
-    // grant metadata (same jti/exp) for idempotent payment replay.
-    sessionJwt = await signLayerBJwt(
-      buildLayerBClaimsFromGrant(grant, nowSec),
-      deps.sessionSigningKey,
-    );
-    // Durable grant owns replay; drop settle→put bridge entry.
-    forgetSettledProof(proofCacheKey);
-  } else {
-    const claims = buildLayerBClaims({
-      payerCaip10: paymentOrChallenge.payer,
-      kind: row.kind,
-      slug: row.slug,
-      price: row.price,
-      settleRef: paymentOrChallenge.settleRef,
-      grantId: paymentOrChallenge.grantId ?? paymentOrChallenge.settleRef,
-      windowSeconds: row.sessionWindowSeconds,
-      cap: row.sessionCallCap,
-      nowSec,
-    });
-    sessionJwt = await signLayerBJwt(claims, deps.sessionSigningKey);
-
-    // Persist grant before entitlement report so a report 503 can replay
-    // without a second CDP settle (Bugbot: settle-before-replay).
-    grant = await deps.store.put({
-      jti: claims.jti,
-      // Intentionally not persisted by createGrantFromPut / durable write.
-      token: sessionJwt,
-      settleRef: paymentOrChallenge.settleRef,
-      payer: paymentOrChallenge.payer,
-      slug: row.slug,
-      kind: row.kind,
-      price: row.price,
-      idempotencyKey: paymentOrChallenge.idempotencyKey,
-      expiresAtMs: claims.exp * 1000,
-      callCap: row.sessionCallCap,
-      rateLimit: row.sessionRateLimit,
-      grantId: claims.grant_id,
-    });
-    // Re-sign from the grant the store actually kept (concurrent put may
-    // return a different jti). Never return a JWT whose jti is not stored.
-    sessionJwt = await signLayerBJwt(
-      buildLayerBClaimsFromGrant(grant, nowSec),
-      deps.sessionSigningKey,
-    );
-    // Settle-proof cache is settle→persist only (Copilot #76).
-    forgetSettledProof(proofCacheKey);
+  if (!grant || grant.revoked) {
+    finishOpeningCoalesce?.();
+    return challenge402(row, requestId);
   }
 
   if (deferredRemintFailedForJti) {
@@ -1618,62 +1868,89 @@ export async function handlePaidSessionRequest(
   if (deferredUpstream) {
     // Count the delivered opening call against the new grant, then apply the
     // same streaming/SSE disposition as the post-settle forward path.
-    const reservationId = newReservationId();
-    let reservedAtMs = nowMs;
+    // Keep opening coalesce held until this increment settles so waiters
+    // cannot consume callCap and forward a second tools/call (AppSec #99).
     try {
-      const reserved = await deps.store.increment(
-        grant.jti,
-        nowMs,
-        reservationId,
-      );
-      if (!reserved.ok) {
-        console.warn(
-          `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"} call_cap=exhausted`,
+      const reservationId = newReservationId();
+      let reservedAtMs = nowMs;
+      try {
+        const reserved = await deps.store.increment(
+          grant.jti,
+          nowMs,
+          reservationId,
         );
+        if (!reserved.ok) {
+          // Never return an uncounted opening hop body (AppSec #98 medium).
+          // Fail-close waiters too — do not wake them as settled (AppSec #99).
+          cancelUpstreamBody(deferredUpstream);
+          console.warn(
+            `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"} call_cap=exhausted`,
+          );
+          finishOpeningCoalesce?.({
+            kind: "error",
+            status: 402,
+            body: { error: "payment_required" },
+          });
+          return withHeaders(
+            challenge402(row, requestId),
+            requestId,
+            sessionJwt,
+            paymentResponseHeader,
+          );
+        }
+        reservedAtMs = reserved.reservedAtMs;
+      } catch {
+        // Ledger throw: withhold body and wake waiters with error so they
+        // cannot remint+forward a second tools/call (AppSec #99 r4862035417).
+        cancelUpstreamBody(deferredUpstream);
+        console.warn(
+          `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"} ledger=unavailable`,
+        );
+        const ledgerUnavailableBody = {
+          error: "session_ledger_unavailable",
+          message:
+            "Fail closed: session ledger unreachable after paid delivery.",
+        };
+        finishOpeningCoalesce?.({
+          kind: "error",
+          status: 503,
+          body: ledgerUnavailableBody,
+        });
         return withHeaders(
-          deferredUpstream,
+          jsonResponse(ledgerUnavailableBody, 503, requestId),
           requestId,
           sessionJwt,
           paymentResponseHeader,
         );
       }
-      reservedAtMs = reserved.reservedAtMs;
-    } catch {
       console.warn(
-        `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"} ledger=unavailable`,
+        `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"}`,
       );
-      return withHeaders(
+      return finishReservedPaidUpstream(
+        deps.store,
+        grant.jti,
+        reservedAtMs,
+        reservationId,
         deferredUpstream,
         requestId,
         sessionJwt,
+        paidUpstreamErrorResponse(requestId, sessionJwt, {
+          paymentResponseHeader,
+        }),
         paymentResponseHeader,
+        {
+          settleRef: grant.settleRef,
+          payer: grant.payer,
+          slug: row.slug,
+          kind: row.kind,
+          price: row.price,
+          onPaidUndelivered: deps.onPaidUndelivered,
+          toolName: toolsCallName,
+        },
       );
+    } finally {
+      finishOpeningCoalesce?.();
     }
-    console.warn(
-      `[x402-session] event=deferred_settle_ok request_id=${requestId} tool=${toolsCallName ?? "-"} tx=${grant.settleRef.startsWith("tx:") ? grant.settleRef.slice(3) : "-"}`,
-    );
-    return finishReservedPaidUpstream(
-      deps.store,
-      grant.jti,
-      reservedAtMs,
-      reservationId,
-      deferredUpstream,
-      requestId,
-      sessionJwt,
-      paidUpstreamErrorResponse(requestId, sessionJwt, {
-        paymentResponseHeader,
-      }),
-      paymentResponseHeader,
-      {
-        settleRef: grant.settleRef,
-        payer: grant.payer,
-        slug: row.slug,
-        kind: row.kind,
-        price: row.price,
-        onPaidUndelivered: deps.onPaidUndelivered,
-        toolName: toolsCallName,
-      },
-    );
   }
 
   // Remint slot before buyer increment (Copilot #87): exhausted limiter must

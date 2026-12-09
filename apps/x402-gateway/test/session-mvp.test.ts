@@ -1,5 +1,7 @@
 import { decodePaymentResponseHeader } from "@x402/core/http";
+import { encodePaymentSignatureHeader } from "@x402/core/http";
 import { describe, expect, it, beforeEach } from "vitest";
+import type { PaymentPayload } from "@x402/core/types";
 import { idpClientIdForKind } from "../src/env";
 import {
   KeycloakClientCredentials,
@@ -26,15 +28,22 @@ import {
   withPaidRouteEnvOverrides,
 } from "../src/paid-routes";
 import {
+  paymentPayloadIdempotencyKey,
+  settleCacheKey,
+} from "../src/cdp-session-gate";
+import {
   createChallengeOnlyPaymentGate,
   createHeaderMockPaymentGate,
   createStubPaymentGate,
   handlePaidSessionRequest,
   resetFreeRateWindowForTests,
   resetIdpRemintRateWindowForTests,
+  resetOpeningHopInflightForTests,
+  openingHopInflightHasForTests,
   idpRemintGlobalCapForTests,
   idpRemintGlobalCountForTests,
 } from "../src/session-handler";
+import type { SessionPaymentGate } from "../src/session-handler";
 import { createInMemoryDurableSessionStore } from "../src/durable-session-store";
 import { InMemorySessionStore } from "../src/session-store";
 import type { SessionStore } from "../src/session-store";
@@ -1848,6 +1857,992 @@ describe("session handler acceptance", () => {
       "$0.01",
     );
     expect(grant).toBeNull();
+  });
+
+  it("coalesces concurrent opening hops for the same paydigest", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const store = new InMemorySessionStore();
+    let forwardCount = 0;
+    let releaseForward!: () => void;
+    const holdForward = new Promise<void>((resolve) => {
+      releaseForward = resolve;
+    });
+    let enteredForward!: () => void;
+    const sawForward = new Promise<void>((resolve) => {
+      enteredForward = resolve;
+    });
+    const forwarder = mockForwarder(async () => {
+      forwardCount += 1;
+      enteredForward();
+      await holdForward;
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { hop: "leader-only" },
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+    const payment =
+      "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-hop-coalesce";
+    const deps = {
+      rows: [enabledRow({ sessionCallCap: 1, sessionRateLimit: 100 })],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const open = (requestId: string) =>
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment": payment,
+          },
+          body: rpc("tools/call"),
+        }),
+        requestId,
+        deps,
+      );
+
+    const first = open("rid-hop-a");
+    await sawForward;
+    const second = open("rid-hop-b");
+    // Yield so the waiter can attach to inflightOpeningHopsByKey.
+    await new Promise((r) => setTimeout(r, 10));
+    // Only the leader runs the pre-grant registry hop while waiters await.
+    expect(forwardCount).toBe(1);
+    releaseForward();
+    const responses = await Promise.all([first, second]);
+    const bodies = await Promise.all(
+      responses.map(async (res) => ({
+        status: res!.status,
+        body: (await res!.json()) as Record<string, unknown>,
+        session: res!.headers.get(SESSION_TOKEN_HEADER),
+      })),
+    );
+    const delivered = bodies.filter(
+      (entry) =>
+        entry.status === 200 &&
+        (entry.body.result as { hop?: string } | undefined)?.hop ===
+          "leader-only",
+    );
+    expect(delivered).toHaveLength(1);
+    // Waiter takes counted post-grant path; with callCap 1 that is 402, not a
+    // second uncounted MCP body.
+    const rejected = bodies.filter((entry) => entry.status !== 200);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.body.result).toBeUndefined();
+    expect(forwardCount).toBe(1);
+  });
+
+  it("holds opening coalesce through settle→put so a late peer cannot re-hop", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const inner = new InMemorySessionStore();
+    let releasePut!: () => void;
+    const holdPut = new Promise<void>((resolve) => {
+      releasePut = resolve;
+    });
+    let enteredPut!: () => void;
+    const sawPut = new Promise<void>((resolve) => {
+      enteredPut = resolve;
+    });
+    const store: SessionStore = {
+      getByJti: (jti) => inner.getByJti(jti),
+      getByIdempotency: (...args) => inner.getByIdempotency(...args),
+      put: async (input) => {
+        enteredPut();
+        await holdPut;
+        return inner.put(input);
+      },
+      increment: (...args) => inner.increment(...args),
+      release: (...args) => inner.release(...args),
+      clearReservation: (...args) => inner.clearReservation(...args),
+      revoke: (jti) => inner.revoke(jti),
+    };
+    let forwardCount = 0;
+    const forwarder = mockForwarder(() => {
+      forwardCount += 1;
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { hop: "single" },
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+    const payment =
+      "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-hold-put";
+    const cacheKey = settleCacheKey({
+      digest: "idem-hold-put",
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+      network: "eip155:84532",
+    });
+    const deps = {
+      rows: [enabledRow({ sessionCallCap: 1, sessionRateLimit: 100 })],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const open = (requestId: string) =>
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment": payment,
+          },
+          body: rpc("tools/call"),
+        }),
+        requestId,
+        deps,
+      );
+
+    const first = open("rid-hold-a");
+    await sawPut;
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(true);
+    expect(forwardCount).toBe(1);
+
+    const second = open("rid-hold-b");
+    await new Promise((r) => setTimeout(r, 15));
+    // Still in settle→put window: coalesce held, no second pre-grant hop.
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(true);
+    expect(forwardCount).toBe(1);
+
+    releasePut();
+    const responses = await Promise.all([first, second]);
+    expect(forwardCount).toBe(1);
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(false);
+    const statuses = responses.map((res) => res!.status).sort();
+    expect(statuses).toEqual([200, 402]);
+  });
+
+  it("holds opening coalesce through deferred callCap increment", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const inner = new InMemorySessionStore();
+    let releaseIncrement!: () => void;
+    const holdIncrement = new Promise<void>((resolve) => {
+      releaseIncrement = resolve;
+    });
+    let enteredIncrement!: () => void;
+    const sawIncrement = new Promise<void>((resolve) => {
+      enteredIncrement = resolve;
+    });
+    let incrementCalls = 0;
+    const store: SessionStore = {
+      getByJti: (jti) => inner.getByJti(jti),
+      getByIdempotency: (...args) => inner.getByIdempotency(...args),
+      put: (input) => inner.put(input),
+      increment: async (...args) => {
+        incrementCalls += 1;
+        if (incrementCalls === 1) {
+          enteredIncrement();
+          await holdIncrement;
+        }
+        return inner.increment(...args);
+      },
+      release: (...args) => inner.release(...args),
+      clearReservation: (...args) => inner.clearReservation(...args),
+      revoke: (jti) => inner.revoke(jti),
+    };
+    let forwardCount = 0;
+    const forwarder = mockForwarder(() => {
+      forwardCount += 1;
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { hop: "leader" },
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+    const payment =
+      "eip155:84532:0xabc|tx:1111111111111111111111111111111111111111111111111111111111111111|idem-hold-incr";
+    const cacheKey = settleCacheKey({
+      digest: "idem-hold-incr",
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+      network: "eip155:84532",
+    });
+    const deps = {
+      rows: [enabledRow({ sessionCallCap: 1, sessionRateLimit: 100 })],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const open = (requestId: string) =>
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment": payment,
+          },
+          body: rpc("tools/call"),
+        }),
+        requestId,
+        deps,
+      );
+
+    const first = open("rid-incr-a");
+    await sawIncrement;
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(true);
+    expect(forwardCount).toBe(1);
+
+    const second = open("rid-incr-b");
+    await new Promise((r) => setTimeout(r, 15));
+    // Grant is durable but callCap not yet reserved — waiter must not hop.
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(true);
+    expect(forwardCount).toBe(1);
+    expect(incrementCalls).toBe(1);
+
+    releaseIncrement();
+    const responses = await Promise.all([first, second]);
+    expect(forwardCount).toBe(1);
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(false);
+    const statuses = responses.map((res) => res!.status).sort();
+    expect(statuses).toEqual([200, 402]);
+    const grant = await inner.getByIdempotency(
+      "idem-hold-incr",
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(grant?.callCount).toBe(1);
+  });
+
+  it("PAYMENT-SIGNATURE replay waits on opening coalesce before taking callCap", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const payerAddr = "0x0000000000000000000000000000000000000abc";
+    const payerCaip = `eip155:84532:${payerAddr}`;
+    const paymentPayload = {
+      x402Version: 2,
+      resource: { url: "https://worker.test/v1/paid/mcp/dummy-fixture" },
+      accepted: {
+        scheme: "exact",
+        network: "eip155:84532",
+        amount: "10000",
+        payTo: "0x00000000000000000000000000000000000000aa",
+      },
+      payload: {
+        signature: "0x",
+        authorization: {
+          from: payerAddr,
+          to: "0x00000000000000000000000000000000000000aa",
+          value: "10000",
+          validAfter: "0",
+          validBefore: "9999999999",
+          nonce: "0xreplay01",
+        },
+      },
+    } as unknown as PaymentPayload;
+    const idem = await paymentPayloadIdempotencyKey(paymentPayload);
+    const cacheKey = settleCacheKey({
+      digest: idem,
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+      network: "eip155:84532",
+    });
+    const signature = encodePaymentSignatureHeader(paymentPayload as never);
+
+    const inner = new InMemorySessionStore();
+    let releaseIncrement!: () => void;
+    const holdIncrement = new Promise<void>((resolve) => {
+      releaseIncrement = resolve;
+    });
+    let enteredIncrement!: () => void;
+    const sawIncrement = new Promise<void>((resolve) => {
+      enteredIncrement = resolve;
+    });
+    let incrementCalls = 0;
+    const store: SessionStore = {
+      getByJti: (jti) => inner.getByJti(jti),
+      getByIdempotency: (...args) => inner.getByIdempotency(...args),
+      put: (input) => inner.put(input),
+      increment: async (...args) => {
+        incrementCalls += 1;
+        if (incrementCalls === 1) {
+          enteredIncrement();
+          await holdIncrement;
+        }
+        return inner.increment(...args);
+      },
+      release: (...args) => inner.release(...args),
+      clearReservation: (...args) => inner.clearReservation(...args),
+      revoke: (jti) => inner.revoke(jti),
+    };
+    let forwardCount = 0;
+    const forwarder = mockForwarder(() => {
+      forwardCount += 1;
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { hop: "leader" },
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+    const gate: SessionPaymentGate = createHeaderMockPaymentGate();
+    const deps = {
+      rows: [enabledRow({ sessionCallCap: 1, sessionRateLimit: 100 })],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: gate,
+      sessionSigningKey: SIGNING_KEY,
+    };
+
+    const first = handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment": `${payerCaip}|tx:2222222222222222222222222222222222222222222222222222222222222222|${idem}`,
+          "PAYMENT-SIGNATURE": signature,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-replay-leader",
+      deps,
+    );
+    await sawIncrement;
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(true);
+    expect(forwardCount).toBe(1);
+
+    // Replay-only peer: finds grant via PAYMENT-SIGNATURE, must await coalesce.
+    const second = handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "PAYMENT-SIGNATURE": signature,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-replay-peer",
+      deps,
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(true);
+    expect(forwardCount).toBe(1);
+    expect(incrementCalls).toBe(1);
+
+    releaseIncrement();
+    const responses = await Promise.all([first, second]);
+    expect(forwardCount).toBe(1);
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(false);
+    const statuses = responses.map((res) => res!.status).sort();
+    expect(statuses).toEqual([200, 402]);
+    const grant = await inner.getByIdempotency(
+      idem,
+      payerCaip,
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(grant?.callCount).toBe(1);
+  });
+
+  it("clears opening coalesce when hopWork rejects", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const idem = "idem-hop-throw";
+    const cacheKey = settleCacheKey({
+      digest: idem,
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+      network: "eip155:84532",
+    });
+    const gate: SessionPaymentGate = {
+      async verifyOpeningPayment() {
+        return {
+          payer: "eip155:84532:0xabc",
+          verifyPayer: "eip155:84532:0xabc",
+          idempotencyKey: idem,
+          paymentPayload: {},
+          matched: {},
+          cacheKey: `mock|${idem}`,
+        };
+      },
+      async settleVerifiedPayment() {
+        throw new Error("facilitator boom");
+      },
+      async requirePayment() {
+        return new Response("no", { status: 500 });
+      },
+    };
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:3333333333333333333333333333333333333333333333333333333333333333|idem-hop-throw",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-hop-throw",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(
+          () =>
+            new Response(
+              JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }),
+              {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              },
+            ),
+        ),
+        idpFor: () => mockIdp(),
+        paymentGate: gate,
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(502);
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(false);
+
+    // A follow-up open must not hang on a wedged coalesce entry.
+    const retry = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:4444444444444444444444444444444444444444444444444444444444444444|idem-hop-throw-retry",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-hop-throw-retry",
+      {
+        rows: [enabledRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(
+          () =>
+            new Response(
+              JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }),
+              {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              },
+            ),
+        ),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(retry?.status).toBe(200);
+  });
+
+  it("withholds deferred upstream body when opening callCap increment fails", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const inner = new InMemorySessionStore();
+    const store: SessionStore = {
+      getByJti: (jti) => inner.getByJti(jti),
+      getByIdempotency: (...args) => inner.getByIdempotency(...args),
+      put: (input) => inner.put(input),
+      increment: async () => ({ ok: false, reason: "cap" }),
+      release: (...args) => inner.release(...args),
+      clearReservation: (...args) => inner.clearReservation(...args),
+      revoke: (jti) => inner.revoke(jti),
+    };
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-deferred-cap",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-deferred-cap",
+      {
+        rows: [enabledRow({ sessionCallCap: 1 })],
+        store,
+        forwarder: mockForwarder(
+          () =>
+            new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                result: { must_not_leak: true },
+              }),
+              {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              },
+            ),
+        ),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(res?.status).toBe(402);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    const body = (await res!.json()) as {
+      error?: string;
+      result?: { must_not_leak?: boolean };
+    };
+    expect(body.error).toBe("payment_required");
+    expect(body.result?.must_not_leak).toBeUndefined();
+  });
+
+  it("late verify peer re-checks durable grant instead of re-leading", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const idem = "idem-late-verify";
+    const cacheKey = settleCacheKey({
+      digest: idem,
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+      network: "eip155:84532",
+    });
+    let releaseVerify!: () => void;
+    const holdVerify = new Promise<void>((resolve) => {
+      releaseVerify = resolve;
+    });
+    let verifyCalls = 0;
+    const baseGate = createHeaderMockPaymentGate();
+    const gate: SessionPaymentGate = {
+      async verifyOpeningPayment(input) {
+        verifyCalls += 1;
+        // First open is the late peer: park until the leader finishes.
+        if (verifyCalls === 1) {
+          await holdVerify;
+        }
+        return baseGate.verifyOpeningPayment(input);
+      },
+      settleVerifiedPayment: (input) => baseGate.settleVerifiedPayment(input),
+      requirePayment: (input) => baseGate.requirePayment(input),
+    };
+    let forwardCount = 0;
+    const forwarder = mockForwarder(() => {
+      forwardCount += 1;
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { hop: "leader" },
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+    const store = new InMemorySessionStore();
+    const payment = `eip155:84532:0xabc|tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|${idem}`;
+    const deps = {
+      rows: [enabledRow({ sessionCallCap: 1, sessionRateLimit: 100 })],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: gate,
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const open = (requestId: string) =>
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment": payment,
+          },
+          body: rpc("tools/call"),
+        }),
+        requestId,
+        deps,
+      );
+
+    // Peer starts first and parks inside verify; leader then completes the hop.
+    const peer = open("rid-late-peer");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(verifyCalls).toBe(1);
+
+    const leader = open("rid-late-leader");
+    const leaderRes = await leader;
+    expect(leaderRes?.status).toBe(200);
+    expect(forwardCount).toBe(1);
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(false);
+    const grant = await store.getByIdempotency(
+      idem,
+      "eip155:84532:0xabc",
+      "mcp",
+      "dummy-fixture",
+      "$0.01",
+    );
+    expect(grant?.callCount).toBe(1);
+
+    // Peer finishes verify after map delete; must reuse grant, not re-hop.
+    releaseVerify();
+    const peerRes = await peer;
+    expect(forwardCount).toBe(1);
+    expect(peerRes?.status).toBe(402);
+    expect(grant?.callCount).toBe(1);
+  });
+
+  it("increment throw fails waiters closed instead of settled remint+forward", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const inner = new InMemorySessionStore();
+    let releaseIncrement!: () => void;
+    const holdIncrement = new Promise<void>((resolve) => {
+      releaseIncrement = resolve;
+    });
+    let enteredIncrement!: () => void;
+    const sawIncrement = new Promise<void>((resolve) => {
+      enteredIncrement = resolve;
+    });
+    let incrementCalls = 0;
+    const store: SessionStore = {
+      getByJti: (jti) => inner.getByJti(jti),
+      getByIdempotency: (...args) => inner.getByIdempotency(...args),
+      put: (input) => inner.put(input),
+      increment: async (...args) => {
+        incrementCalls += 1;
+        if (incrementCalls === 1) {
+          enteredIncrement();
+          await holdIncrement;
+          throw new Error("ledger boom");
+        }
+        return inner.increment(...args);
+      },
+      release: (...args) => inner.release(...args),
+      clearReservation: (...args) => inner.clearReservation(...args),
+      revoke: (jti) => inner.revoke(jti),
+    };
+    let forwardCount = 0;
+    const forwarder = mockForwarder(() => {
+      forwardCount += 1;
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { hop: "leader-only" },
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+    const payment =
+      "eip155:84532:0xabc|tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|idem-incr-throw";
+    const deps = {
+      rows: [enabledRow({ sessionCallCap: 1, sessionRateLimit: 100 })],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const open = (requestId: string) =>
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment": payment,
+          },
+          body: rpc("tools/call"),
+        }),
+        requestId,
+        deps,
+      );
+
+    const first = open("rid-throw-leader");
+    await sawIncrement;
+    const second = open("rid-throw-waiter");
+    await new Promise((r) => setTimeout(r, 15));
+    expect(forwardCount).toBe(1);
+    expect(incrementCalls).toBe(1);
+
+    releaseIncrement();
+    const responses = await Promise.all([first, second]);
+    // Leader withheld; waiter must not remint+forward a second tools/call.
+    expect(forwardCount).toBe(1);
+    expect(incrementCalls).toBe(1);
+    const statuses = responses.map((res) => res!.status).sort();
+    expect(statuses).toEqual([503, 503]);
+    const bodies = await Promise.all(
+      responses.map(async (res) => (await res!.json()) as { error?: string }),
+    );
+    expect(bodies.every((b) => b.error === "session_ledger_unavailable")).toBe(
+      true,
+    );
+  });
+
+  it("claims opening coalesce before durable grant await so peers cannot dual-lead", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const idem = "idem-claim-before-await";
+    const inner = new InMemorySessionStore();
+    let releaseLookup!: () => void;
+    const holdLookup = new Promise<void>((resolve) => {
+      releaseLookup = resolve;
+    });
+    let enteredLookup!: () => void;
+    const sawLookup = new Promise<void>((resolve) => {
+      enteredLookup = resolve;
+    });
+    let lookupCalls = 0;
+    const store: SessionStore = {
+      getByJti: (jti) => inner.getByJti(jti),
+      getByIdempotency: async (...args) => {
+        lookupCalls += 1;
+        // First post-verify claim lookup parks; second peer must join map
+        // before this await returns (AppSec #99 r4862139274).
+        if (lookupCalls === 1) {
+          enteredLookup();
+          await holdLookup;
+        }
+        return inner.getByIdempotency(...args);
+      },
+      put: (input) => inner.put(input),
+      increment: (...args) => inner.increment(...args),
+      release: (...args) => inner.release(...args),
+      clearReservation: (...args) => inner.clearReservation(...args),
+      revoke: (jti) => inner.revoke(jti),
+    };
+    let forwardCount = 0;
+    const forwarder = mockForwarder(() => {
+      forwardCount += 1;
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { hop: "single-leader" },
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+    const payment = `eip155:84532:0xabc|tx:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|${idem}`;
+    const cacheKey = settleCacheKey({
+      digest: idem,
+      kind: "mcp",
+      slug: "dummy-fixture",
+      price: "$0.01",
+      network: "eip155:84532",
+    });
+    const deps = {
+      rows: [enabledRow({ sessionCallCap: 1, sessionRateLimit: 100 })],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const open = (requestId: string) =>
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment": payment,
+          },
+          body: rpc("tools/call"),
+        }),
+        requestId,
+        deps,
+      );
+
+    const first = open("rid-claim-a");
+    await sawLookup;
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(true);
+    expect(forwardCount).toBe(0);
+
+    const second = open("rid-claim-b");
+    await new Promise((r) => setTimeout(r, 15));
+    // Peer joined the claimed entry during the grant await — no second hop.
+    expect(openingHopInflightHasForTests(cacheKey)).toBe(true);
+    expect(forwardCount).toBe(0);
+
+    releaseLookup();
+    const responses = await Promise.all([first, second]);
+    expect(forwardCount).toBe(1);
+    const statuses = responses.map((res) => res!.status).sort();
+    expect(statuses).toEqual([200, 402]);
+  });
+
+  it("PAYMENT-SIGNATURE replay honors deferred increment fail-close", async () => {
+    resetIdpRemintRateWindowForTests();
+    resetOpeningHopInflightForTests();
+    const payerAddr = "0x0000000000000000000000000000000000000def";
+    const payerCaip = `eip155:84532:${payerAddr}`;
+    const paymentPayload = {
+      x402Version: 2,
+      resource: { url: "https://worker.test/v1/paid/mcp/dummy-fixture" },
+      accepted: {
+        scheme: "exact",
+        network: "eip155:84532",
+        amount: "10000",
+        payTo: "0x00000000000000000000000000000000000000aa",
+      },
+      payload: {
+        signature: "0x",
+        authorization: {
+          from: payerAddr,
+          to: "0x00000000000000000000000000000000000000aa",
+          value: "10000",
+          validAfter: "0",
+          validBefore: "9999999999",
+          nonce: "0xreplayfail01",
+        },
+      },
+    } as unknown as PaymentPayload;
+    const idem = await paymentPayloadIdempotencyKey(paymentPayload);
+    const signature = encodePaymentSignatureHeader(paymentPayload as never);
+
+    const inner = new InMemorySessionStore();
+    let releaseIncrement!: () => void;
+    const holdIncrement = new Promise<void>((resolve) => {
+      releaseIncrement = resolve;
+    });
+    let enteredIncrement!: () => void;
+    const sawIncrement = new Promise<void>((resolve) => {
+      enteredIncrement = resolve;
+    });
+    let incrementCalls = 0;
+    const store: SessionStore = {
+      getByJti: (jti) => inner.getByJti(jti),
+      getByIdempotency: (...args) => inner.getByIdempotency(...args),
+      put: (input) => inner.put(input),
+      increment: async (...args) => {
+        incrementCalls += 1;
+        if (incrementCalls === 1) {
+          enteredIncrement();
+          await holdIncrement;
+          throw new Error("ledger boom");
+        }
+        return inner.increment(...args);
+      },
+      release: (...args) => inner.release(...args),
+      clearReservation: (...args) => inner.clearReservation(...args),
+      revoke: (jti) => inner.revoke(jti),
+    };
+    let forwardCount = 0;
+    const forwarder = mockForwarder(() => {
+      forwardCount += 1;
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { hop: "leader" },
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    });
+    const deps = {
+      rows: [enabledRow({ sessionCallCap: 1, sessionRateLimit: 100 })],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+
+    const first = handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment": `${payerCaip}|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|${idem}`,
+          "PAYMENT-SIGNATURE": signature,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-replay-fail-leader",
+      deps,
+    );
+    await sawIncrement;
+    expect(forwardCount).toBe(1);
+
+    const second = handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "PAYMENT-SIGNATURE": signature,
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-replay-fail-peer",
+      deps,
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    expect(forwardCount).toBe(1);
+    expect(incrementCalls).toBe(1);
+
+    releaseIncrement();
+    const responses = await Promise.all([first, second]);
+    // Replay must honor 503 fail-close — no second remint+forward.
+    expect(forwardCount).toBe(1);
+    expect(incrementCalls).toBe(1);
+    const statuses = responses.map((res) => res!.status).sort();
+    expect(statuses).toEqual([503, 503]);
+    const bodies = await Promise.all(
+      responses.map(async (res) => (await res!.json()) as { error?: string }),
+    );
+    expect(bodies.every((b) => b.error === "session_ledger_unavailable")).toBe(
+      true,
+    );
   });
 
   it("releases remint global stamp when pre-settle registry hop fails after remint fallback", async () => {
