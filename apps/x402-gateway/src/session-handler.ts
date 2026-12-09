@@ -1333,6 +1333,21 @@ export async function handlePaidSessionRequest(
           return challenge402(row, requestId);
         }
         if (prior) {
+          // Replay found a grant — still drain any in-flight opening hop for
+          // this paydigest so we cannot steal callCap / forward while the
+          // leader is between put and deferred increment (Bugbot #99).
+          const replayOpeningKey = settleCacheKey({
+            digest: replayKeys.idempotencyKey,
+            kind: row.kind,
+            slug: row.slug,
+            price: row.price,
+            network: row.network,
+          });
+          const inflightOpening =
+            inflightOpeningHopsByKey.get(replayOpeningKey);
+          if (inflightOpening) {
+            await inflightOpening;
+          }
           paymentOrChallenge = proofFromGrant(prior);
         }
       }
@@ -1350,7 +1365,15 @@ export async function handlePaidSessionRequest(
       return verifiedOrChallenge;
     }
     const verified = verifiedOrChallenge;
-    const openingKey = verified.cacheKey;
+    // Use settleCacheKey (not gate cacheKey) so PAYMENT-SIGNATURE replay and
+    // verify-path waiters share one isolate coalesce map.
+    const openingKey = settleCacheKey({
+      digest: verified.idempotencyKey,
+      kind: row.kind,
+      slug: row.slug,
+      price: row.price,
+      network: row.network,
+    });
 
     const existingOpening = inflightOpeningHopsByKey.get(openingKey);
     if (existingOpening) {
@@ -1373,7 +1396,8 @@ export async function handlePaidSessionRequest(
         resolveGrantVisible = resolve;
       });
       // Register before remint/forward so mid-verify peers join this leader.
-      // Hold settled outcomes until grant put so settle→put cannot re-lead.
+      // Hold settled outcomes until deferred callCap increment so waiters /
+      // replay cannot steal the unit (AppSec / Bugbot #99).
       const coalesceWait = (async (): Promise<OpeningHopSharedOutcome> => {
         const outcome = await hopDone;
         if (outcome.kind === "settled") {
@@ -1618,7 +1642,22 @@ export async function handlePaidSessionRequest(
         return { kind: "settled", proof: settled };
       })();
 
-      const shared = await hopWork;
+      let shared: OpeningHopSharedOutcome;
+      try {
+        shared = await hopWork;
+      } catch {
+        // Rejecting hopWork must not leave coalesceWait pending forever
+        // (Bugbot #99: failed hop wedges payment coalesce).
+        shared = {
+          kind: "error",
+          status: 502,
+          body: {
+            error: "upstream_error",
+            upstream_stage: "registry_fetch",
+            reason: "opening_hop_rejected",
+          },
+        };
+      }
       resolveHopDone(shared);
       if (shared.kind === "error") {
         finishOpeningCoalesce?.();
@@ -1626,7 +1665,7 @@ export async function handlePaidSessionRequest(
       }
       paymentOrChallenge = shared.proof;
       deferredUpstream = leaderUpstream;
-      // Coalesce stays held until grant is durable below.
+      // Coalesce stays held until deferred callCap increment below.
     }
   }
   if (paymentOrChallenge instanceof Response) {
