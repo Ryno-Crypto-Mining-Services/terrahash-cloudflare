@@ -205,6 +205,21 @@ cross-isolate paydigest replay may miss the grant and re-enter settle.
 When durable is armed, recovery is paydigest / same Payment-Signature
 replay after intake is healthy — no re-settle.
 
+**Paid-before-fail-closed (Q5 / AppSec):** Entitlement intake still runs
+**after** CDP settle + session grant put. A `rejected` / transport fail
+returns `503 entitlement_ledger_unavailable` **without** delivering MCP
+(AppSec G6: do not advertise Layer B while Autopilot ledger rejected).
+That means a buyer can pay on-chain and still see 503 if Autopilot Exact
+SKU allowlists reject the evidence (e.g. session `1000` atomic while
+nexus only expected ping `10000`). Mitigations: (1) keep Autopilot
+`AUTOPILOT_CDP_EXPECTED_*` allowlists aligned with live Worker SKUs
+(comma-separated amounts/networks/pay_tos); (2) recover via paydigest
+replay once intake is healthy (no new EIP-3009); (3) **refund / free
+retry / credit is Elvis-only** — agents must not INITIATE a second pay
+or self-authorize make-good. Soft-issuing `session_issued` on entitlement
+503 remains AppSec+Elvis gated (see Project
+`gate2-g6-entitlement-503-appsec-decision.md`).
+
 **Post-#86 / #87 AppSec follow-up (unit/mocks only):** On `forceRefresh`
 remint failure, paid opening reuses this request's already-validated probe
 token (no extra Keycloak POST). Session reuse peeks the isolate cache only —
@@ -271,11 +286,15 @@ handoff still applies
    may rewrite the Request hostname). The proxy is default-deny: path must
    be under `/registry/`, methods are limited to GET/HEAD/POST/DELETE, and
    only an explicit header allowlist is forwarded (Cookie / `cf-access-*` /
-   Host never pass). Workers observability invocation logs stay off until
-   telemetry is approved. That script name is the ops identity
-   pin. HTTP service bindings **cannot** target an arbitrary external
-   hostname or URL — use hostname split for non-Worker registry origins.
-   Production remains unbound until Elvis yes.
+   Host never pass). Registry-proxy observability: persisted **console**
+   logs may be on (`enabled` + `persist`) for hop status/`x-request-id`
+   diagnosis; keep **`invocation_logs=false`** so Workers Observability
+   does not store request headers (`X-TerraHash-Payment-Context`,
+   `mcp-session-id`). App code never logs Authorization/body/Payment-Context.
+   That script name is the ops identity pin. HTTP service bindings
+   **cannot** target an arbitrary external hostname or URL — use hostname
+   split for non-Worker registry origins. Production remains unbound until
+   Elvis yes.
 
 ```jsonc
 {

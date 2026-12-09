@@ -25,6 +25,7 @@ import {
   createEntitlementClientFromEnv,
   createSessionGrantEntitlementReporter,
   deriveSettleRequestId,
+  entitlementFailReasonCode,
   extractSettleIdFromSettleResult,
   isProductSettleRequestPath,
   mcpSessionDeliverable,
@@ -723,6 +724,22 @@ describe("PR #44 AppSec leads 2–5 (entitlement-report)", () => {
 describe("Gate 2 MCP session entitlement report", () => {
   const MCP_URL = "https://terrahash-x402.example/v1/paid/mcp/btc-insights";
   const TX = `0x${"22".repeat(32)}`;
+
+  it("maps rejected expectation mismatches to Worker-authored reason codes", () => {
+    expect(
+      entitlementFailReasonCode(
+        "rejected",
+        "settle evidence does not match configured expectation: network,amount,pay_to",
+      ),
+    ).toBe("rejected_expectation_mismatch_amount_network_pay_to");
+    expect(
+      entitlementFailReasonCode(
+        "rejected",
+        "settle evidence does not match configured expectation: network, amount, pay_to",
+      ),
+    ).toBe("rejected_expectation_mismatch_amount_network_pay_to");
+    expect(entitlementFailReasonCode("rejected", "nope")).toBe("rejected");
+  });
 
   it("maps kind-scoped session resource id + deliverable", () => {
     expect(sessionResourceId("mcp", "btc-insights")).toBe(
