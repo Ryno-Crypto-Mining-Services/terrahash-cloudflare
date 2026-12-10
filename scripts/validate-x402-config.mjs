@@ -109,6 +109,7 @@ for (const secretName of [
 }
 
 const expectedAccount = "e6537b26b3f9444de8e670aa4442fd6e";
+const canonicalPublicHostname = "x402.rynocrypto.com";
 const forbiddenSecretVars = [
   "CDP_API_KEY",
   "CDP_API_SECRET",
@@ -120,6 +121,40 @@ const forbiddenSecretVars = [
   "X402_ENTITLEMENT_INTAKE_URL",
   "X402_ENTITLEMENT_SHARED_SECRET",
 ];
+
+/**
+ * Production may declare exactly one Workers custom-domain route for the
+ * canonical public hostname. workers.dev must stay enabled. Declaring the
+ * route in git does not mutate Cloudflare until an authorized apply
+ * (Dashboard custom domain preferred; wrangler deploy is a separate OK).
+ */
+function assertProductionPublicHostname(selected) {
+  const routes = selected.routes;
+  if (routes === undefined) {
+    return;
+  }
+  if (!Array.isArray(routes) || routes.length !== 1) {
+    throw new Error(
+      "x402 production routes must be exactly one custom-domain entry for x402.rynocrypto.com.",
+    );
+  }
+  const [route] = routes;
+  if (
+    typeof route !== "object" ||
+    route === null ||
+    route.pattern !== canonicalPublicHostname ||
+    route.custom_domain !== true
+  ) {
+    throw new Error(
+      'x402 production route must be { pattern: "x402.rynocrypto.com", custom_domain: true }.',
+    );
+  }
+  if (route.zone_id !== undefined || route.zone_name !== undefined) {
+    throw new Error(
+      "x402 production custom domain must omit zone_id/zone_name (Wrangler resolves the zone).",
+    );
+  }
+}
 
 /**
  * Shared env invariants for staging + production.
@@ -141,10 +176,13 @@ function assertSharedEnvShape(environment, selected) {
       `x402 ${environment} must enable workers_dev for the DNS CNAME cutover pattern.`,
     );
   }
-  if (selected.routes) {
+  if (environment === "staging" && selected.routes) {
     throw new Error(
-      `x402 ${environment} must not declare routes in-repo; use custom domain or workers.dev CNAME.`,
+      "x402 staging must not declare routes; use workers.dev only.",
     );
+  }
+  if (environment === "production") {
+    assertProductionPublicHostname(selected);
   }
   if (selected.vars?.MONETIZATION_GATEWAY_MODE !== "stub") {
     throw new Error(

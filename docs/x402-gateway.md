@@ -14,14 +14,14 @@ retail Coinbase MCP curated-catalog acceptance.
 
 ## What this Worker is
 
-| Concern                                             | Owner                                                                            |
-| --------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Interim 402 / verify / settle on `terrahash-x402.*` | **CDP Path B** — this Worker as resource server; Coinbase CDP hosted facilitator |
-| Bazaar discovery metadata                           | Declared on diagnostic ping via `@x402/extensions/bazaar` (indexing external)    |
-| Future zone 402 / settle / `PAYMENT-CONTEXT` mint   | Cloudflare **Monetization Gateway** (Path A) — not this Worker                   |
-| Autopilot paid invoke + origin auth                 | `apps/edge-gateway` → nexus origin                                               |
-| Entitlement ledger                                  | Autopilot `packages/entitlement`                                                 |
-| Free health                                         | `GET /healthz`                                                                   |
+| Concern                                                                                       | Owner                                                                            |
+| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Interim 402 / verify / settle on `x402.rynocrypto.com` (canonical; legacy `terrahash-x402.*`) | **CDP Path B** — this Worker as resource server; Coinbase CDP hosted facilitator |
+| Bazaar discovery metadata                                                                     | Declared on diagnostic ping via `@x402/extensions/bazaar` (indexing external)    |
+| Future zone 402 / settle / `PAYMENT-CONTEXT` mint                                             | Cloudflare **Monetization Gateway** (Path A) — not this Worker                   |
+| Autopilot paid invoke + origin auth                                                           | `apps/edge-gateway` → nexus origin                                               |
+| Entitlement ledger                                                                            | Autopilot `packages/entitlement`                                                 |
+| Free health                                                                                   | `GET /healthz`                                                                   |
 
 ## Modes
 
@@ -374,6 +374,7 @@ reporting is enabled and intake fails, grant create still fail-closes.
 ## Related docs
 
 - [`docs/runbooks/x402-cutover.md`](./runbooks/x402-cutover.md)
+- [`docs/runbooks/x402-public-hostname.md`](./runbooks/x402-public-hostname.md)
 - [`docs/runbooks/x402-opt-in-verification.md`](./runbooks/x402-opt-in-verification.md)
 - [`docs/x402-bazaar-discovery.md`](./x402-bazaar-discovery.md)
 - [`docs/x402-retail-coinbase-mcp-admission.md`](./x402-retail-coinbase-mcp-admission.md)
@@ -386,8 +387,10 @@ reporting is enabled and intake fails, grant create still fail-closes.
 | staging         | `terrahash-x402-gateway-staging`    | `e6537b26b3f9444de8e670aa4442fd6e` |
 | production      | `terrahash-x402-gateway-production` | `e6537b26b3f9444de8e670aa4442fd6e` |
 
-Staging/production set `workers_dev: true` so DNS can CNAME to
-`*.elvis-nuno.workers.dev`.
+Staging/production set `workers_dev: true` so operators keep
+`*.elvis-nuno.workers.dev`. Production also declares a Workers custom-domain
+route for canonical `x402.rynocrypto.com` (apply gated — see
+[`docs/runbooks/x402-public-hostname.md`](./runbooks/x402-public-hostname.md)).
 
 ## Local commands
 

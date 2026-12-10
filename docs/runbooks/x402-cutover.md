@@ -1,8 +1,13 @@
 # x402 Worker cutover, CDP Path B restore, and MG Path A future
 
-**Goal:** Keep repo-owned `terrahash-x402-gateway-production` on
-`terrahash-x402.rynocrypto.com`. While MG is closed beta, arm **Coinbase CDP
+**Goal:** Keep repo-owned `terrahash-x402-gateway-production` reachable on
+**canonical** `x402.rynocrypto.com` (Workers custom domain; `workers_dev`
+stays on). Legacy `terrahash-x402.rynocrypto.com` is not the customer brand
+URL (historically **522**). While MG is closed beta, arm **Coinbase CDP
 Path B** (default-off until secrets). MG Path A remains the future primary.
+
+Public-hostname apply steps and Elvis OK asks:
+[`docs/runbooks/x402-public-hostname.md`](./x402-public-hostname.md).
 
 ## Attribution (legacy replacement cutover)
 
@@ -45,13 +50,14 @@ CAIP-2 / product flags false until a settings PATCH recovers the arm.
 
 ## Preflight
 
-| Item              | Value                                                                                                        |
-| ----------------- | ------------------------------------------------------------------------------------------------------------ |
-| Zone              | `rynocrypto.com` / `3e37525faa29709ca15b87f739c881cb`                                                        |
-| Account           | `e6537b26b3f9444de8e670aa4442fd6e` (Elvis.nuno@proton.me)                                                    |
-| Workers subdomain | `elvis-nuno`                                                                                                 |
-| DNS               | `terrahash-x402.rynocrypto.com` CNAME → `terrahash-x402-gateway-production.elvis-nuno.workers.dev` (proxied) |
-| Worker            | `terrahash-x402-gateway-production`                                                                          |
+| Item              | Value                                                                                                       |
+| ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| Zone              | `rynocrypto.com` / `3e37525faa29709ca15b87f739c881cb`                                                       |
+| Account           | `e6537b26b3f9444de8e670aa4442fd6e` (Elvis.nuno@proton.me)                                                   |
+| Workers subdomain | `elvis-nuno`                                                                                                |
+| Canonical public  | `x402.rynocrypto.com` → Workers **custom domain** on `terrahash-x402-gateway-production` (`workers_dev` on) |
+| Legacy brand DNS  | `terrahash-x402.rynocrypto.com` (do not treat as canonical; may still be 522)                               |
+| Worker            | `terrahash-x402-gateway-production`                                                                         |
 
 ## 1) Deploy Path B-capable Worker (still stub)
 
@@ -69,14 +75,22 @@ curl -fsS https://terrahash-x402-gateway-production.elvis-nuno.workers.dev/healt
 # expect x402_settle_mode=stub, path_b_armed=false, monetization_gateway_mode=stub
 ```
 
-## 2) DNS (already retargeted)
+## 2) Canonical public hostname
 
-| Field   | Value                                                      |
-| ------- | ---------------------------------------------------------- |
-| Type    | CNAME                                                      |
-| Name    | `terrahash-x402`                                           |
-| Content | `terrahash-x402-gateway-production.elvis-nuno.workers.dev` |
-| Proxied | true                                                       |
+Prefer Workers **Custom Domain** `x402.rynocrypto.com` on
+`terrahash-x402-gateway-production` (auto DNS + cert). Keep
+`workers_dev=true`. See
+[`x402-public-hostname.md`](./x402-public-hostname.md) — **Elvis OK required**
+before any Cloudflare mutate; Dashboard attach preferred over redeploy.
+
+Legacy record (not canonical):
+
+| Field   | Value                                                                     |
+| ------- | ------------------------------------------------------------------------- |
+| Type    | CNAME / proxied                                                           |
+| Name    | `terrahash-x402`                                                          |
+| Content | historically → `terrahash-x402-gateway-production.elvis-nuno.workers.dev` |
+| Status  | may still **522**; separate repair if still needed                        |
 
 ## 3) Legacy Worker
 
