@@ -1053,10 +1053,6 @@
         var t = clamp(V.cur, 0, 0.999) * dur;
         if (Math.abs(V.el.currentTime - t) > eps) { try { V.el.currentTime = t; } catch (e) {} }
       }
-      if (!playheads.length) {
-        scTickFrame = 0;
-        return;
-      }
       scTickFrame = requestAnimationFrame(tick);
     }
 
@@ -1236,7 +1232,7 @@
 
     layout();
     initPointer();
-    if (playheads.length) scTickFrame = requestAnimationFrame(tick);
+    scTickFrame = requestAnimationFrame(tick);
     document.documentElement.classList.add('sc-ready');
 
     var api = { layout: layout, read: read, acts: acts, worlds: worlds, clips: playheads, lerp: LERP };

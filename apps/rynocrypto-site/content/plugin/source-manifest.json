@@ -1,0 +1,20 @@
+{
+  "repository": "https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin",
+  "sha": "6adff2eb09bef6488f9024385382970a664aab35",
+  "verifiedDate": "2026-12-11",
+  "promptHash": "cefd2fc36bca788c2fe0fa95836ec0e561711ccfadb7c70f3799de27142a4736",
+  "files": {
+    "README.md": "d46b93afe93394eb65fdc0f643748f6a0a723b03544fe83d6756cdae4cb84834",
+    "docs/chatgpt.md": "46ca8d059f6f7cb8f8603f70144f7ae777e7532479f09d1db1383c182e9e872b",
+    "docs/endpoints.md": "5aa8ca3bed60b4c1765d0c433b0436552eb7c67100b9585f280044de3a42a959",
+    "docs/grok.md": "60460d8782b9628274e568605acf376140d1a1a74a2f8915e7ce74944adf4aac",
+    "docs/hermes.md": "f9c7727b115378838118541249117d275659f12361e3d3e937728c5fcadc3f49",
+    "docs/hosts.md": "28f6b2e7f6d70fc6d310dbc86eaf27a1d4b0c7f418169415f9715ed808801d08",
+    "docs/openclaw.md": "fd6ed485b0e42c3a94dfaaabefb385f083d08a97fe857a1a9da9efda4f34645c",
+    "docs/production-endpoints.md": "219e364765949d527813a3dfb06e9099ce7d1fd3ce3a927dab9a6933c54844d4",
+    "docs/protocol-pins.md": "ea35128105139d7cc796ac1b84d17d28a977e49b264bd31b269214cb10773a52",
+    "docs/security-and-provenance.md": "6fdd3a5a60280287a4a8dfb87047f3a4811f47b45743a65de858a801cbcc8103",
+    "docs/x402-wallet.md": "9b57ac0a49510fe49f3bfb4448b77baf4ac093fc4aa5a245c233a616ec79aeda",
+    "plugins/terrahash-autopilot/pyproject.toml": "2aec746232a22f0309be838da0dbde431e351ce0d137a1f4dc8ce27886e24ea9"
+  }
+}

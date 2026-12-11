@@ -54,6 +54,59 @@ test("POST /beta is discarded with 303 and no body read", async () => {
   assert.equal(res.headers.get("Location"), "/beta");
 });
 
+test("POST /beta/ preserves the discard redirect", async () => {
+  const res = await worker.fetch(
+    new Request("https://rynocrypto.com/beta/", {
+      method: "POST",
+      body: "private",
+    }),
+    {},
+  );
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get("location"), "/beta");
+});
+
+test("beta API intercepted before assets and production stays disabled", async () => {
+  const env = {
+    ASSETS: {
+      fetch() {
+        throw Error("must not reach assets");
+      },
+    },
+  };
+  assert.equal(
+    (
+      await worker.fetch(
+        new Request("https://rynocrypto.com/beta/submit", {
+          method: "POST",
+          body: "{}",
+        }),
+        env,
+      )
+    ).status,
+    503,
+  );
+  const config = await worker.fetch(
+    new Request("https://rynocrypto.com/beta/config"),
+    env,
+  );
+  assert.equal((await config.json()).enabled, false);
+});
+
+test("HTML CSP allows only self scripts plus the authorized Turnstile exception", async () => {
+  const res = await worker.fetch(new Request("https://rynocrypto.com/beta"), {
+    ASSETS: {
+      fetch() {
+        return new Response("page");
+      },
+    },
+  });
+  const csp = res.headers.get("content-security-policy");
+  assert.match(csp, /script-src 'self' https:\/\/challenges.cloudflare.com/);
+  assert.ok(!csp.includes("unsafe-inline"));
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+});
+
 test("GET pages go to assets", async () => {
   const res = await worker.fetch(new Request("https://rynocrypto.com/"), {
     ASSETS: {
