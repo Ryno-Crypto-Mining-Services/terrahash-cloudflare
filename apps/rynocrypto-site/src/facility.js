@@ -2,17 +2,6 @@
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const videos = [...document.querySelectorAll("[data-ambient]")];
   const visible = new WeakSet();
-  function holdEnding(video) {
-    if (video.dataset.holding === "1") return;
-    video.dataset.holding = "1";
-    video.loop = false;
-    video.addEventListener("ended", () => {
-      const holdFrom = Number(video.dataset.holdFrom);
-      if (!Number.isFinite(holdFrom)) return;
-      video.currentTime = holdFrom;
-      video.play().catch(() => video.classList.remove("is-playing"));
-    });
-  }
   function run(video) {
     if (reduced.matches || document.hidden || !visible.has(video)) {
       video.pause();
@@ -28,11 +17,22 @@
         !video.canPlayType("video/mp4") && video.dataset.webm
           ? video.dataset.webm
           : mp4;
-      if (video.dataset.holdFrom) holdEnding(video);
+      video.loop = false;
+      if (!video.dataset.held) {
+        video.dataset.held = "1";
+        video.addEventListener("ended", () => {
+          video.pause();
+          if (Number.isFinite(video.duration))
+            video.currentTime = Math.max(0, video.duration - 0.04);
+        });
+      }
     }
     video
       .play()
-      .then(() => video.classList.add("is-playing"))
+      .then(() => {
+        video.classList.add("is-playing");
+        video.closest(".hero-stage")?.classList.add("is-live");
+      })
       .catch(() => video.classList.remove("is-playing"));
   }
   const observer = new IntersectionObserver(
