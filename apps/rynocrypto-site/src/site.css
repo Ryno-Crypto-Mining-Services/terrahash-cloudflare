@@ -406,25 +406,6 @@ figcaption {
   font-size: 0.75rem;
   color: var(--sc-ink);
 }
-.work-band {
-  padding-block: 72px;
-}
-.work-band h2 {
-  margin-bottom: 24px;
-}
-.work-film video {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16/9;
-  object-fit: cover;
-  background: var(--sc-surface);
-}
-.work-film figcaption,
-.comparison-status {
-  margin-top: 12px;
-  color: var(--sc-ink-soft);
-  font-size: 0.8rem;
-}
 .operations {
   display: grid;
   grid-template-columns: 0.8fr 1.2fr;
@@ -1143,21 +1124,13 @@ dd {
 .doc-body code {
   overflow-wrap: anywhere;
 }
-/* The dark walk-through fills the hero, then the modern working hall fades over it. */
+/* One film: the dark shelf fly-through is already the start of the file, then it fades to the robot hall. */
 .hero-film {
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   z-index: 1;
-}
-.hero-film.hero-modern {
-  z-index: 2;
-  opacity: 0;
-}
-.hero-film.hero-modern.is-emerging {
-  opacity: 1;
-  transition: opacity 1.8s linear;
 }
 .hero-copy,
 .hero-identity {
@@ -1177,8 +1150,10 @@ dd {
 }
 @media (max-width: 900px) and (min-width: 701px) {
   .hero-film {
-    width: 36%;
-    bottom: 360px;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    bottom: 0;
   }
   .hero-copy {
     max-width: 76%;

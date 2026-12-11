@@ -114,29 +114,26 @@ try {
     /unavailable/,
   );
   check("Clipboard unavailable selection/text fallback");
-  assert.equal(await page.locator("#facility-state").count(), 0);
+  assert.equal(await page.locator("#facility-state").count(), 1);
   assert.equal(await page.locator("[data-pause]").count(), 0);
-  const positions = await page.evaluate(() => {
-    const act = document.querySelector(".transformation");
-    document.documentElement.style.scrollBehavior = "auto";
-    const top = act.offsetTop;
-    window.scrollTo(0, top);
-    return { top, end: top + act.offsetHeight - window.innerHeight };
+  assert.equal(await page.locator(".hero-film").count(), 1);
+  assert.equal(
+    await page.locator("body").textContent(),
+    await page.locator("body").textContent().then((text) => {
+      assert.equal(text.includes("Agents in the aisle."), false);
+      assert.equal(text.includes("Concept footage, not a customer facility."), false);
+      return text;
+    }),
+  );
+  await page.locator("#facility-state").evaluate((input) => {
+    input.value = "50";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await page.waitForTimeout(150);
-  const start = await page.evaluate(() => ({
-    label: document.querySelector("[data-comparison-status]").textContent.trim(),
-    reveal: getComputedStyle(document.querySelector("[data-comparison]")).getPropertyValue("--reveal").trim(),
-  }));
-  await page.evaluate((end) => window.scrollTo({ top: end, behavior: "auto" }), positions.end);
-  await page.waitForTimeout(200);
-  const end = await page.evaluate(() => ({
-    label: document.querySelector("[data-comparison-status]").textContent.trim(),
-    reveal: getComputedStyle(document.querySelector("[data-comparison]")).getPropertyValue("--reveal").trim(),
-  }));
-  assert.equal(start.label, "Before coordination");
-  assert.equal(end.label, "With Autopilot");
-  check("Scroll reveals the hall without a slider", { start, end });
+  assert.equal(
+    (await page.locator("[data-comparison-status]").textContent()).trim(),
+    "Between the two halls",
+  );
+  check("Slider comparison is back and does not announce a percentage");
   await page.locator("[data-flow-pause]").click();
   assert.equal(
     await page.evaluate(() => document.querySelector(".connection-drawing svg").animationsPaused()),

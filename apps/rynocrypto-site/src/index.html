@@ -22,38 +22,24 @@
     <main id="main">
       <section class="hero" data-sc-act="flow" aria-labelledby="hero-title">
         <div class="hero-stage">
-          <picture class="hero-poster"
-            ><source
-              media="(max-width:700px)"
-              srcset="/assets/facility/portrait-hall-20261211.webp" />
+          <picture class="hero-poster">
             <img
-              src="/assets/facility/hall-loop-poster-20261211.webp"
+              src="/assets/facility/hero-transition-poster-20261211.webp"
               alt=""
               width="1600"
               height="900"
               fetchpriority="high"
-          /></picture>
+            />
+          </picture>
           <video
-            class="hero-film hero-dark"
+            class="hero-film"
             data-ambient
-            data-desktop="/assets/facility/hall-play-20261211.mp4"
-            data-mobile="/assets/facility/hall-phone-20261211.mp4"
-            data-webm="/assets/facility/hall-play-20261211.webm"
+            data-hold-from="4.8"
+            data-desktop="/assets/facility/hero-transition-20261211.mp4"
+            data-mobile="/assets/facility/hero-transition-phone-20261211.mp4"
             muted
             playsinline
-            loop
-            preload="metadata"
-            aria-hidden="true"
-          ></video>
-          <video
-            class="hero-film hero-modern"
-            data-ambient
-            data-desktop="/assets/facility/hero-modern-20261211.mp4"
-            data-mobile="/assets/facility/hero-modern-phone-20261211.mp4"
-            muted
-            playsinline
-            loop
-            preload="none"
+            preload="auto"
             aria-hidden="true"
           ></video>
           <div
@@ -146,7 +132,7 @@
       <section
         class="transformation"
         data-sc-act="pin"
-        data-sc-span="3.4"
+        data-sc-span="2.6"
         aria-labelledby="transform-title"
       >
         <div data-sc-stage class="transform-stage">
@@ -183,27 +169,18 @@
               <span>Before coordination</span><span>With Autopilot</span>
             </div>
           </div>
-          <p class="comparison-status" data-comparison-status role="status" aria-live="polite">
-            Before coordination
-          </p>
+          <div class="comparison-control">
+            <label for="facility-state">Inspect the transformation</label
+            ><input
+              id="facility-state"
+              type="range"
+              min="0"
+              max="100"
+              value="0"
+              aria-valuetext="Before coordination"
+            /><span data-comparison-status>Before coordination</span>
+          </div>
         </div>
-      </section>
-      <section class="work-band wrap" data-sc-act="flow" aria-labelledby="work-title">
-        <h2 id="work-title">Agents in the aisle.</h2>
-        <figure class="work-film">
-          <video
-            data-ambient
-            data-desktop="/assets/facility/hero-work-20261211.mp4"
-            data-mobile="/assets/facility/hero-work-phone-20261211.mp4"
-            muted
-            playsinline
-            loop
-            preload="none"
-            poster="/assets/facility/working-still-20261211.webp"
-            aria-label="Concept footage of stylized robots walking and working among unbranded miner racks"
-          ></video>
-          <figcaption>Robots walk the aisle and work the racks. Concept footage, not a customer facility.</figcaption>
-        </figure>
       </section>
       <section
         class="operations wrap"
