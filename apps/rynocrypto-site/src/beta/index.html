@@ -2,75 +2,186 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
-    />
-    <title>Private beta · TerraHash Autopilot</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Apply for private beta | TerraHash Autopilot</title>
     <meta
       name="description"
-      content="Request private-beta access to TerraHash Autopilot operational control. Planning tools are available now."
+      content="Tell us about your mining operation for evaluation of operational-control private-beta access."
     />
-    <link rel="canonical" href="https://rynocrypto.com/beta" />
+    <link rel="canonical" href="https://rynocrypto.com/beta/" />
     <link rel="stylesheet" href="/scrollcraft.css" />
     <link rel="stylesheet" href="/site.css" />
+    <script src="/form.js" defer></script>
   </head>
   <body>
-    <a class="skip" href="#main">Skip to content</a>
-    <nav class="folio" aria-label="Site">
-      <a class="folio__mark" href="/">Ryno Crypto</a>
-      <ol>
-        <li><a href="/">Autopilot</a></li>
-        <li><a href="/how-it-works">How it works</a></li>
-        <li><a href="/beta" aria-current="page">Private beta</a></li>
-        <li><a href="/source">Source</a></li>
-        <li><a href="/company">Company</a></li>
-        <li><a href="/contact">Contact</a></li>
-      </ol>
-      <a class="folio__cta" href="/beta">Request private-beta access</a>
-    </nav>
-    <main id="main" class="inner sc-section" data-sc-act="flow">
-      <p class="kicker">Private beta</p>
-      <h1 class="sc-display sc-display--lg">Request private-beta access</h1>
-      <ul class="availability" aria-label="Availability">
-        <li>
-          <span class="availability__tier">Available now</span> planning and
-          read-only tools
-        </li>
-        <li>
-          <span class="availability__tier">Private beta</span> operational
-          control
-        </li>
-      </ul>
-      <p class="sc-body">
-        Invitation or limited cohort. You set policies, limits, approvals, and
-        scope. Autopilot acts only inside them.
-      </p>
-      <figure>
+    <!--SITE_HEADER-->
+    <main id="main" class="page-main wrap">
+      <div class="page-title">
+        <div>
+          <h1>Build the next<br />operating chapter.</h1>
+          <p>
+            Apply for operational-control access. Applications are evaluated,
+            not automatically accepted.
+          </p>
+        </div>
         <img
-          src="/assets/05-exterior.webp"
-          width="1920"
-          height="1080"
-          alt="Generated facility exterior artwork, not a photograph of a Ryno site"
-          loading="lazy"
+          src="/assets/facility/autopilot-20261211.webp"
+          alt="TerraHash Autopilot product mark"
+          width="160"
+          height="160"
         />
-      </figure>
-      <form class="ask" data-beta-form action="/beta" method="post">
-        <label for="who">Who you are</label>
-        <input id="who" name="who" autocomplete="organization" required />
-        <label for="note">What you mine or host</label>
-        <textarea id="note" name="note" rows="4"></textarea>
-        <button type="submit">Request private-beta access</button>
-        <p
-          class="ask-status"
-          data-beta-status
-          role="status"
-          aria-live="polite"
-        ></p>
-      </form>
+      </div>
+      <div class="availability" role="group" aria-label="Product availability">
+        <p>
+          <strong>Available now</strong
+          ><span>Planning and read-only tools</span>
+        </p>
+        <p>
+          <strong>Private beta</strong
+          ><span>Operator-governed operational control</span>
+        </p>
+      </div>
+      <div class="beta-layout">
+        <aside class="beta-aside">
+          <h2>Your operation.<br />Your requirements.</h2>
+          <p>
+            Home and enthusiast setups, commercial facilities, and industrial
+            operations bring different constraints. Tell us what you run and
+            where you want help.
+          </p>
+          <p>
+            Prefer to explore the planning tools first?
+            <a href="/install/">Install the read-only plugin.</a>
+          </p>
+          <img
+            src="/assets/facility/modern-hall-20261211.webp"
+            width="1600"
+            height="900"
+            alt="Concept artwork of a coordinated fictional mining hall with stylized Autopilot agents"
+            loading="lazy"
+          />
+        </aside>
+        <div>
+          <p class="beta-notice" id="beta-mode">
+            Applications cannot be submitted on this site yet. Nothing will be
+            stored or sent. The backend and privacy arrangements require
+            approval.
+          </p>
+          <form
+            class="beta-form"
+            data-beta-form
+            action="/beta/submit"
+            method="post"
+            aria-describedby="beta-mode privacy-notice"
+          >
+            <label for="email">Email (required)</label
+            ><input
+              id="email"
+              name="email"
+              type="email"
+              autocomplete="email"
+              maxlength="254"
+              required
+              aria-describedby="email-error"
+            />
+            <p id="email-error" class="field-error"></p>
+            <label for="phone">Phone (optional)</label
+            ><input
+              id="phone"
+              name="phone"
+              type="tel"
+              autocomplete="tel"
+              maxlength="40"
+              aria-describedby="phone-error"
+            />
+            <p id="phone-error" class="field-error"></p>
+            <label for="company">Company name (optional)</label
+            ><input
+              id="company"
+              name="company"
+              autocomplete="organization"
+              maxlength="200"
+              aria-describedby="company-error"
+            />
+            <p id="company-error" class="field-error"></p>
+            <label for="operation">Tell us about your operation</label>
+            <p id="operation-hint" class="field-hint">
+              Tell us about your operation: size of mining operation; miner
+              types, manufacturers, models and firmware; whether you are a
+              home/enthusiast or commercial/industrial operator; and any other
+              questions or comments for our evaluation of private beta access.
+            </p>
+            <textarea
+              id="operation"
+              name="operation"
+              rows="7"
+              maxlength="2000"
+              aria-describedby="operation-hint operation-error"
+            ></textarea>
+            <p id="operation-error" class="field-error"></p>
+            <div class="honeypot" aria-hidden="true">
+              <label for="website">Leave this field empty</label
+              ><input
+                id="website"
+                name="website"
+                tabindex="-1"
+                autocomplete="off"
+                maxlength="200"
+              />
+            </div>
+            <div id="turnstile-container"></div>
+            <button
+              class="button"
+              type="submit"
+              disabled
+              aria-disabled="true"
+              data-beta-submit
+            >
+              Submission disabled
+            </button>
+            <p
+              class="form-status"
+              data-beta-status
+              role="status"
+              aria-live="polite"
+            ></p>
+            <noscript
+              ><p class="no-js-note">
+                Submissions are disabled. This form uses POST, so your details
+                are never placed in a query string. Nothing will be saved.
+              </p></noscript
+            >
+          </form>
+          <section class="privacy-notice" id="privacy-notice">
+            <h2>Your application data</h2>
+            <p>
+              The form asks for your email, optional phone and company name, and
+              operation notes solely to evaluate beta access. Do not include
+              passwords, wallet information, credentials or other secrets.
+            </p>
+            <p>
+              Collection is disabled. No application is stored or sent. In local
+              development, validation may run without persistence and is
+              explicitly labelled as such.
+            </p>
+            <p>
+              Before collection opens, a retention policy and deletion process
+              must be confirmed. Proposed retention is 90 days for inactive or
+              unsuccessful applications; it is not an active collection policy.
+              Deletion requests and beta questions:
+              <a href="mailto:contact@rynocrypto.com">contact@rynocrypto.com</a
+              >.
+            </p>
+            <p>
+              No analytics or tracking scripts. When enabled after approval,
+              Cloudflare Turnstile will process an anti-abuse challenge. That
+              requires requests to Cloudflare; no other third-party scripts are
+              allowed.
+            </p>
+          </section>
+        </div>
+      </div>
     </main>
-    <script src="/scrollcraft.js"></script>
-    <script src="/form.js"></script>
-    <script src="/mount.js"></script>
+    <!--SITE_FOOTER-->
   </body>
 </html>

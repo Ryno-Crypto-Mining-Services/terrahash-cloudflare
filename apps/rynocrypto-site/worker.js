@@ -1,3 +1,8 @@
+import { createBetaHandler, PAGE_CSP } from "./beta-handler.mjs";
+
+// This bounded, ephemeral limiter is shared only within this development isolate.
+const handleBeta = createBetaHandler();
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -13,7 +18,10 @@ export default {
         },
       });
     }
-    if (request.method === "POST" && url.pathname === "/beta") {
+    if (
+      request.method === "POST" &&
+      (url.pathname === "/beta" || url.pathname === "/beta/")
+    ) {
       return new Response(null, {
         status: 303,
         headers: {
@@ -23,6 +31,16 @@ export default {
         },
       });
     }
-    return env.ASSETS.fetch(request);
+    const beta = await handleBeta(request, env);
+    if (beta) return beta;
+    const asset = await env.ASSETS.fetch(request);
+    // Conditional hits already carry their own headers; re-wrapping their
+    // null body throws, so pass 304 responses through untouched.
+    if (asset.status === 304) return asset;
+    const response = new Response(asset.body, asset);
+    response.headers.set("Content-Security-Policy", PAGE_CSP);
+    response.headers.set("X-Content-Type-Options", "nosniff");
+    response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    return response;
   },
 };

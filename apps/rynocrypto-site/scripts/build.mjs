@@ -1,10 +1,114 @@
-import { cp, rm } from "node:fs/promises";
-import { resolve } from "node:path";
+import { cp, rm, readFile, writeFile, mkdir, readdir } from "node:fs/promises";
+import { resolve, relative, sep, join } from "node:path";
+import { createHash } from "node:crypto";
+import { loadPluginSource, loadInstallBody } from "./plugin-source.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const src = resolve(root, "src");
 const dist = resolve(root, "dist");
-
+const plugin = await loadPluginSource();
+if (plugin.sha !== "6adff2eb09bef6488f9024385382970a664aab35")
+  throw new Error("Unexpected plugin commit");
+const prompt = plugin.prompt;
+const promptHash = createHash("sha256").update(prompt).digest("hex");
+if (
+  promptHash !==
+  "cefd2fc36bca788c2fe0fa95836ec0e561711ccfadb7c70f3799de27142a4736"
+)
+  throw new Error("Agent prompt changed unexpectedly");
+const escape = (text) =>
+  String(text)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const header = `<a class="skip" href="#main">Skip to content</a><header class="site-header"><a class="company-mark" href="/" aria-label="Ryno Crypto Mining Services home"><img src="/assets/facility/ryno-20261211.webp" width="70" height="70" alt="Ryno Crypto Mining Services company logo"><span>Ryno Crypto<br>Mining Services</span></a><nav aria-label="Site"><a href="/">Autopilot</a><a href="/how-it-works/">How it works</a><a href="/install/">Install</a><a href="/beta/" class="nav-apply">Apply for private beta ↗</a></nav></header>`;
+const footer = `<footer class="site-footer"><div class="footer-brand"><img src="/assets/facility/ryno-20261211.webp" width="88" height="88" alt="Ryno Crypto Mining Services"><span>Ryno Crypto Mining Services<br>Bitcoin mining, considered.</span></div><div class="footer-brand footer-product"><img src="/assets/facility/autopilot-20261211.webp" width="88" height="88" alt="TerraHash Autopilot product mark"><span>TerraHash Autopilot<br>Planning and operations.</span></div><div class="footer-brand"><img src="/assets/facility/stack-20261211.webp" width="88" height="88" alt="TerraHash Stack logo"><span>Part of the<br>TerraHash Stack.</span></div><div class="footer-links"><a href="https://x.com/RynoMining">X · @RynoMining</a><a href="https://bsky.app/profile/rynocrypto.bsky.social">Bluesky · @rynocrypto.bsky.social</a><a href="https://www.linkedin.com/company/109889068/">LinkedIn</a><a href="mailto:contact@rynocrypto.com">contact@rynocrypto.com</a><a href="/source/">Sources</a><a href="/company/">Company</a><a href="/contact/">Contact and privacy</a><a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin">Plugin repository</a><p>No analytics. No tracking.</p></div></footer>`;
+function processHtml(html, route) {
+  let out = html
+    .replace("<!--SITE_HEADER-->", header)
+    .replace("<!--SITE_FOOTER-->", footer)
+    .replace("<!--AGENT_PROMPT-->", escape(prompt))
+    .replace("<!--PLUGIN_SHORT_SHA-->", plugin.sha.slice(0, 7));
+  if (!out.includes('rel="icon"'))
+    out = out.replace(
+      "</head>",
+      '<link rel="icon" href="/assets/facility/autopilot-20261211.webp"></head>',
+    );
+  out = out.replaceAll(
+    `href="${route}"`,
+    `href="${route}" aria-current="page"`,
+  );
+  if (out.includes("<!--AGENT_PROMPT-->") || out.includes("<!--SITE_HEADER-->"))
+    throw new Error("Unfilled template");
+  return out;
+}
+// Reproducible generated output only; no Worker source, source snapshots, raw media or lab artifacts become assets.
 await rm(dist, { recursive: true, force: true });
-await cp(src, dist, { recursive: true });
-console.log("copied src -> dist");
+await cp(src, dist, {
+  recursive: true,
+  filter: (source) => {
+    const parts = relative(src, source).split(sep);
+    if (parts[0] === "assets" && parts.length >= 2 && parts[1] !== "facility")
+      return false;
+    if (
+      parts[0] === "fonts" &&
+      parts.length >= 2 &&
+      !/^(archivo|geist)-latin-20261211\.woff2$/.test(parts[1])
+    )
+      return false;
+    return true;
+  },
+});
+async function walk(directory) {
+  for (const item of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, item.name);
+    if (item.isDirectory()) await walk(path);
+    else if (item.name.endsWith(".html")) {
+      const rel = relative(dist, path).replaceAll(sep, "/");
+      const route =
+        rel === "index.html" ? "/" : "/" + rel.replace(/index\.html$/, "");
+      await writeFile(path, processHtml(await readFile(path, "utf8"), route));
+    }
+  }
+}
+await walk(dist);
+const installBody = loadInstallBody()
+  .replaceAll("<pre>", '<pre tabindex="0">')
+  .replaceAll(
+    "<table>",
+    '<div class="table-scroll" tabindex="0" role="region" aria-label="Installation reference table"><table>',
+  )
+  .replaceAll("</table>", "</table></div>");
+const install = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Install the read-only plugin | TerraHash Autopilot</title><meta name="description" content="Source-pinned installation instructions, host support, read-only tools, protocol pins and security guidance."><link rel="canonical" href="https://rynocrypto.com/install/"><link rel="stylesheet" href="/scrollcraft.css"><link rel="stylesheet" href="/site.css"><script src="/copy.js" defer></script></head><body><!--SITE_HEADER--><main id="main" class="page-main wrap"><div class="page-title"><div><h1>Install the<br>read-only plugin.</h1><p>Last verified against plugin SHA <code>${plugin.sha}</code> on 2026-12-11.</p></div><img src="/assets/facility/autopilot-20261211.webp" width="160" height="160" alt="TerraHash Autopilot product mark"></div><p class="source-note">Commands are provided for you to run. Building this site does not install the plugin or call its services.</p><div class="doc-body">${installBody}</div><p role="status" aria-live="polite" data-copy-status class="copy-status"></p></main><!--SITE_FOOTER--></body></html>`;
+await mkdir(join(dist, "install"), { recursive: true });
+await writeFile(
+  join(dist, "install/index.html"),
+  processHtml(install, "/install/"),
+);
+const fonts =
+  (await readFile(join(root, "content/archivo-font.css"), "utf8")) +
+  "\n" +
+  (await readFile(join(root, "content/geist-font.css"), "utf8"));
+await writeFile(
+  join(dist, "site.css"),
+  fonts + "\n" + (await readFile(join(src, "site.css"), "utf8")),
+);
+await mkdir(join(root, "lab"), { recursive: true });
+await writeFile(
+  join(root, "lab/build-evidence.json"),
+  JSON.stringify(
+    {
+      pluginSha: plugin.sha,
+      promptBytes: Buffer.byteLength(prompt),
+      promptSha256: promptHash,
+      source: "src + content, no network or plugin execution",
+      builtAt: new Date().toISOString(),
+    },
+    null,
+    2,
+  ),
+);
+console.log(
+  `Built rynocrypto-site, plugin ${plugin.sha}, exact prompt ${Buffer.byteLength(prompt)} bytes / ${promptHash}`,
+);
