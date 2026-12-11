@@ -225,28 +225,30 @@
             <svg
               viewBox="0 0 600 330"
               role="img"
-              aria-label="An operator host connects through the read-only client to Autopilot MCP. Autopilot MCP serves the Advisor, Architect and Atlas agents and BTC Insights. HTTP 402 stops the client."
+              aria-label="An operator host connects through the read-only client to Autopilot MCP. Autopilot MCP drives the Advisor, Architect and Atlas agents, which also consume BTC Insights. HTTP 402 stops the client."
             >
               <path
                 class="route"
                 pathLength="1"
-                d="M145 75 H205 M325 75 H385 M465 105 V225 M405 105 V165 H85 V225"
+                d="M145 75 H205 M325 75 H385 M405 105 V150 M465 105 V210 M525 105 V270 M385 105 V130 H85 V250 M145 275 H365 V170 M365 170 H385 M365 230 H385 M365 290 H385"
               />
               <rect x="25" y="45" width="120" height="60" rx="4" />
               <rect x="205" y="45" width="120" height="60" rx="4" />
               <rect x="385" y="45" width="160" height="60" rx="4" />
-              <rect x="25" y="225" width="120" height="84" rx="4" />
-              <rect x="385" y="225" width="160" height="60" rx="4" />
+              <rect x="25" y="250" width="120" height="60" rx="4" />
+              <rect x="385" y="150" width="160" height="40" rx="4" />
+              <rect x="385" y="210" width="160" height="40" rx="4" />
+              <rect x="385" y="270" width="160" height="40" rx="4" />
               <text x="85" y="81">Your host</text>
               <text x="265" y="67">Read-only</text>
               <text x="265" y="87">client</text>
               <text x="465" y="81">Autopilot MCP</text>
-              <text x="465" y="261">BTC Insights</text>
-              <text x="85" y="254">Advisor</text>
-              <text x="85" y="276">Architect</text>
-              <text x="85" y="298">Atlas</text>
-              <path class="stop-rule" d="M265 115 V210" />
-              <text x="265" y="248">HTTP 402: stop</text>
+              <text x="85" y="286">BTC Insights</text>
+              <text x="465" y="175">Advisor</text>
+              <text x="465" y="235">Architect</text>
+              <text x="465" y="295">Atlas</text>
+              <path class="stop-rule" d="M265 115 V170" />
+              <text x="265" y="210">HTTP 402: stop</text>
               <g class="flow-pulses">
                 <circle r="5">
                   <animateMotion
@@ -265,18 +267,26 @@
                 </circle>
                 <circle r="5">
                   <animateMotion
-                    dur="2.8s"
+                    dur="2.6s"
                     repeatCount="indefinite"
-                    begin="0.7s"
-                    path="M465 105 V225"
+                    begin="0.6s"
+                    path="M405 105 V150"
                   />
                 </circle>
                 <circle r="5">
                   <animateMotion
-                    dur="3.4s"
+                    dur="2.8s"
                     repeatCount="indefinite"
-                    begin="1.1s"
-                    path="M405 105 V165 H85 V225"
+                    begin="0.9s"
+                    path="M525 105 V270"
+                  />
+                </circle>
+                <circle r="5">
+                  <animateMotion
+                    dur="4s"
+                    repeatCount="indefinite"
+                    begin="1.2s"
+                    path="M145 275 H365 V170 H385"
                   />
                 </circle>
               </g>
