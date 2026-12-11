@@ -1,5 +1,6 @@
 from pathlib import Path
 from PIL import Image
+import hashlib
 import re
 import shutil
 import urllib.request
@@ -24,15 +25,24 @@ for family, name in [('Archivo:wght@400;600;700', 'archivo'), ('Geist:wght@400;5
     if not matches:
         raise RuntimeError('No Latin font source')
     rules = []
+    files = {}
     for rule in matches:
         match = re.search(r'url\(([^)]+)\)', rule)
         if match is None:
             raise RuntimeError('Font rule lacks source URL')
+        weight = re.search(r'font-weight:\s*(\d+)', rule)
+        if weight is None:
+            raise RuntimeError('Font rule lacks weight')
         url = match.group(1)
         with urllib.request.urlopen(url, timeout=30) as response:
             font = response.read()
-        dest = site/'src/fonts'/f'{name}-latin-20261211.woff2'
-        dest.write_bytes(font)
-        rules.append(rule.replace(url, '/fonts/'+dest.name))
+        # Google serves one variable file for every requested weight; dedupe
+        # identical payloads so each face does not download its own copy.
+        digest = hashlib.sha256(font).hexdigest()
+        if digest not in files:
+            dest = site/'src/fonts'/f'{name}-latin-{weight.group(1)}-20261211.woff2'
+            dest.write_bytes(font)
+            files[digest] = dest.name
+        rules.append(rule.replace(url, '/fonts/'+files[digest]))
     (site/'content'/f'{name}-font.css').write_text('\n'.join(rules))
-    print(name, len(font))
+    print(name, len(rules), 'weights,', len(files), 'files')

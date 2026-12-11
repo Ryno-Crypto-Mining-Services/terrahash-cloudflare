@@ -118,3 +118,19 @@ test("GET pages go to assets", async () => {
   assert.equal(res.status, 200);
   assert.equal(await res.text(), "ok");
 });
+
+test("conditional asset 304 passes through without re-wrapping its null body", async () => {
+  const etag = '"abc"';
+  const res = await worker.fetch(
+    new Request("https://rynocrypto.com/site.css"),
+    {
+      ASSETS: {
+        fetch() {
+          return new Response(null, { status: 304, headers: { ETag: etag } });
+        },
+      },
+    },
+  );
+  assert.equal(res.status, 304);
+  assert.equal(res.headers.get("etag"), etag);
+});

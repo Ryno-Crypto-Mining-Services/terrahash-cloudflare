@@ -34,6 +34,9 @@ export default {
     const beta = await handleBeta(request, env);
     if (beta) return beta;
     const asset = await env.ASSETS.fetch(request);
+    // Conditional hits already carry their own headers; re-wrapping their
+    // null body throws, so pass 304 responses through untouched.
+    if (asset.status === 304) return asset;
     const response = new Response(asset.body, asset);
     response.headers.set("Content-Security-Policy", PAGE_CSP);
     response.headers.set("X-Content-Type-Options", "nosniff");
