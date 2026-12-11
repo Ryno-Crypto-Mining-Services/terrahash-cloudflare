@@ -468,6 +468,9 @@ figcaption {
   stroke-dasharray: 1;
   stroke-dashoffset: var(--trace, 0);
 }
+.connection-drawing path.stop-rule {
+  stroke-dasharray: 7 7;
+}
 .connection-drawing rect {
   fill: var(--sc-canvas);
   stroke: var(--sc-ink-soft);
