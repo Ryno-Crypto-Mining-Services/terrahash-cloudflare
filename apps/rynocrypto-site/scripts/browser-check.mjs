@@ -119,11 +119,17 @@ try {
   assert.equal(await page.locator(".hero-film").count(), 1);
   assert.equal(
     await page.locator("body").textContent(),
-    await page.locator("body").textContent().then((text) => {
-      assert.equal(text.includes("Agents in the aisle."), false);
-      assert.equal(text.includes("Concept footage, not a customer facility."), false);
-      return text;
-    }),
+    await page
+      .locator("body")
+      .textContent()
+      .then((text) => {
+        assert.equal(text.includes("Agents in the aisle."), false);
+        assert.equal(
+          text.includes("Concept footage, not a customer facility."),
+          false,
+        );
+        return text;
+      }),
   );
   await page.locator("#facility-state").evaluate((input) => {
     input.value = "50";
@@ -136,7 +142,9 @@ try {
   check("Slider comparison is back and does not announce a percentage");
   await page.locator("[data-flow-pause]").click();
   assert.equal(
-    await page.evaluate(() => document.querySelector(".connection-drawing svg").animationsPaused()),
+    await page.evaluate(() =>
+      document.querySelector(".connection-drawing svg").animationsPaused(),
+    ),
     true,
   );
   check("Diagram pause freezes the moving pulses");

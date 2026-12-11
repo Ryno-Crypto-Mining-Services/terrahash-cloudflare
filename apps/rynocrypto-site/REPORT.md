@@ -52,41 +52,41 @@ Second motion treatment: authored SVG loop of real host/client/tool relationship
 
 Cold-cache unthrottled local encoded-body measurement, including document, not field CWV:
 
-| Route/profile | Static bytes | Including selected video bytes |
-|---|---:|---:|
-| Home desktop 1440 | 390988 | 1335156 |
-| Home phone 390 | 310228 | 960663 |
-| Install | 178126 | 178126 |
-| Beta | 255055 | 255055 |
+| Route/profile     | Static bytes | Including selected video bytes |
+| ----------------- | -----------: | -----------------------------: |
+| Home desktop 1440 |       390988 |                        1335156 |
+| Home phone 390    |       310228 |                         960663 |
+| Install           |       178126 |                         178126 |
+| Beta              |       255055 |                         255055 |
 
 Static home budgets were <=900KB desktop / <=650KB phone and are met. Only the selected device video was requested; no reduced-motion video request. Delivered files total 4460160 bytes across 35 files; largest asset is 1507997 bytes. No asset exceeds 25MiB; no Worker source, source snapshot, raw originals or review artifact appears in the public tree. Full-visit field timing, throttled performance and Core Web Vitals have not been measured.
 
 ## Checks actually run
 
-| Check | Result |
-|---|---|
-| Root npm run check | RUN / PASS after the specifically approved two-line formatter-ignore registration |
-| Root unit/test groups | RUN / PASS: 35 edge, 358 x402, 36 script, 31 site; total 460 |
-| Site build and Wrangler deploy --dry-run | RUN / PASS; existing ASSETS only; no upload |
-| Source mutation/missing block/manifest negative tests | RUN / PASS |
-| Exact prompt parser/DOM/clipboard/fallback | RUN / PASS |
-| Browser acceptance | RUN / PASS: 13 checks, no captured console/page errors |
-| Home 1440/768/390/360 and other routes 1440/768/375 | RUN / PASS: no horizontal page overflow |
-| Internal links, actual 404 and install slash redirect | RUN / PASS; seven unique internal page paths; 307 /install/ |
-| Social/account/mailto presence | RUN / PASS exact URLs across rendered routes; remote social availability not probed |
-| Beta validation, size limits, CSRF, honeypot, limiter and Turnstile fixtures | RUN / PASS; no provider network or PII logging |
-| Default production behavior / loopback dev form | RUN / PASS: 503 versus clearly non-persistent dev result |
-| Scroll-craft desktop/phone/reduced | RUN / PASS: 43/44/45 settled captures, no dead-scroll report; cue opacity and composited cue contrast clear 4.5:1 |
-| Stuck scrub-poster leg test | NOT APPLICABLE: no scrub leg; autoplay decoding/currentTime checked independently |
-| Authored diagram animation/pause | RUN / PASS, actual pixel differences |
-| Axe WCAG tags, home/install/beta at desktop and phone | RUN: six scans, zero violations; 59 incomplete contrast review nodes across scans |
-| Keyboard skip link/visible tab stops/range, no-JS beta POST | RUN / PASS |
-| Opaque palette contrast calculations | RUN: minimum tested text-role pairing 4.7468:1; controls use the documented grounds |
-| Shipped-copy scan | RUN / PASS across eight HTML documents |
-| Engine integrity | RUN / PASS, both files equal canonical upstream bytes |
-| Real handset/iOS/Low Power Mode, screen reader | SKIPPED / no device or assistive-technology session |
-| Live Turnstile, distributed limits, persistence, notifications, deletion/restore test | SKIPPED / no approved integration or resources |
-| Public workers.dev / production deployment and live verification | SKIPPED / explicit approval required |
+| Check                                                                                 | Result                                                                                                            |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Root npm run check                                                                    | RUN / PASS after the specifically approved two-line formatter-ignore registration                                 |
+| Root unit/test groups                                                                 | RUN / PASS: 35 edge, 358 x402, 36 script, 31 site; total 460                                                      |
+| Site build and Wrangler deploy --dry-run                                              | RUN / PASS; existing ASSETS only; no upload                                                                       |
+| Source mutation/missing block/manifest negative tests                                 | RUN / PASS                                                                                                        |
+| Exact prompt parser/DOM/clipboard/fallback                                            | RUN / PASS                                                                                                        |
+| Browser acceptance                                                                    | RUN / PASS: 13 checks, no captured console/page errors                                                            |
+| Home 1440/768/390/360 and other routes 1440/768/375                                   | RUN / PASS: no horizontal page overflow                                                                           |
+| Internal links, actual 404 and install slash redirect                                 | RUN / PASS; seven unique internal page paths; 307 /install/                                                       |
+| Social/account/mailto presence                                                        | RUN / PASS exact URLs across rendered routes; remote social availability not probed                               |
+| Beta validation, size limits, CSRF, honeypot, limiter and Turnstile fixtures          | RUN / PASS; no provider network or PII logging                                                                    |
+| Default production behavior / loopback dev form                                       | RUN / PASS: 503 versus clearly non-persistent dev result                                                          |
+| Scroll-craft desktop/phone/reduced                                                    | RUN / PASS: 43/44/45 settled captures, no dead-scroll report; cue opacity and composited cue contrast clear 4.5:1 |
+| Stuck scrub-poster leg test                                                           | NOT APPLICABLE: no scrub leg; autoplay decoding/currentTime checked independently                                 |
+| Authored diagram animation/pause                                                      | RUN / PASS, actual pixel differences                                                                              |
+| Axe WCAG tags, home/install/beta at desktop and phone                                 | RUN: six scans, zero violations; 59 incomplete contrast review nodes across scans                                 |
+| Keyboard skip link/visible tab stops/range, no-JS beta POST                           | RUN / PASS                                                                                                        |
+| Opaque palette contrast calculations                                                  | RUN: minimum tested text-role pairing 4.7468:1; controls use the documented grounds                               |
+| Shipped-copy scan                                                                     | RUN / PASS across eight HTML documents                                                                            |
+| Engine integrity                                                                      | RUN / PASS, both files equal canonical upstream bytes                                                             |
+| Real handset/iOS/Low Power Mode, screen reader                                        | SKIPPED / no device or assistive-technology session                                                               |
+| Live Turnstile, distributed limits, persistence, notifications, deletion/restore test | SKIPPED / no approved integration or resources                                                                    |
+| Public workers.dev / production deployment and live verification                      | SKIPPED / explicit approval required                                                                              |
 
 The harness needed a local copy with bypassCSP only to inject its temporary contrast-measurement style. Shared harness/engine were not edited. Real-CSP browser tests ran separately without bypass and without unsafe-inline. Contrast incomplete items include overlapping media labels, SVG text, clipped table regions and empty textarea. Palette calculations and full-size spot reviews support readability but do not establish complete WCAG AA or screen-reader certification.
 
