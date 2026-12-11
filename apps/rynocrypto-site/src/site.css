@@ -406,21 +406,24 @@ figcaption {
   font-size: 0.75rem;
   color: var(--sc-ink);
 }
-.comparison-control {
-  display: flex;
-  gap: 24px;
-  align-items: center;
+.work-band {
+  padding-block: 72px;
+}
+.work-band h2 {
+  margin-bottom: 24px;
+}
+.work-film video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  background: var(--sc-surface);
+}
+.work-film figcaption,
+.comparison-status {
+  margin-top: 12px;
+  color: var(--sc-ink-soft);
   font-size: 0.8rem;
-}
-.comparison-control input {
-  flex: 1;
-  min-height: 44px;
-  accent-color: var(--sc-accent);
-  max-width: 500px;
-}
-.comparison-control span {
-  min-width: 140px;
-  text-align: right;
 }
 .operations {
   display: grid;
@@ -1098,7 +1101,7 @@ dd {
 }
 .flow-pulses circle {
   fill: var(--sc-accent);
-  opacity: 0.3;
+  opacity: 1;
 }
 @keyframes flow-breathe {
   0%,
@@ -1140,16 +1143,25 @@ dd {
 .doc-body code {
   overflow-wrap: anywhere;
 }
-/* The reused dark fly-through becomes a smaller moving aperture into the new hall,
-   not the entire visual world. The bright architectural plate stays visible. */
+/* The dark walk-through fills the hero, then the modern working hall fades over it. */
 .hero-film {
-  inset: auto var(--gutter) 84px auto;
-  width: 34%;
-  height: auto;
-  aspect-ratio: 16/9;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  border: 1px solid var(--sc-canvas);
+  z-index: 1;
+}
+.hero-film.hero-modern {
   z-index: 2;
+  opacity: 0;
+}
+.hero-film.hero-modern.is-emerging {
+  opacity: 1;
+  transition: opacity 1.8s linear;
+}
+.hero-copy,
+.hero-identity {
+  z-index: 3;
 }
 .hero-copy {
   max-width: 56%;
@@ -1185,10 +1197,9 @@ dd {
     height: 56px;
   }
   .hero-film {
-    inset: 110px 20px auto auto;
-    width: 160px;
-    height: 90px;
-    object-fit: cover;
+    inset: 0;
+    width: 100%;
+    height: 100%;
   }
   .hero-copy {
     bottom: 56px;

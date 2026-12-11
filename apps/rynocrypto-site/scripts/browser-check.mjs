@@ -114,23 +114,35 @@ try {
     /unavailable/,
   );
   check("Clipboard unavailable selection/text fallback");
-  await page.locator("#facility-state").focus();
-  await page.locator("#facility-state").evaluate((element) => {
-    element.value = "50";
-    element.dispatchEvent(new Event("input", { bubbles: true }));
+  assert.equal(await page.locator("#facility-state").count(), 0);
+  assert.equal(await page.locator("[data-pause]").count(), 0);
+  const positions = await page.evaluate(() => {
+    const act = document.querySelector(".transformation");
+    document.documentElement.style.scrollBehavior = "auto";
+    const top = act.offsetTop;
+    window.scrollTo(0, top);
+    return { top, end: top + act.offsetHeight - window.innerHeight };
   });
+  await page.waitForTimeout(150);
+  const start = await page.evaluate(() => ({
+    label: document.querySelector("[data-comparison-status]").textContent.trim(),
+    reveal: getComputedStyle(document.querySelector("[data-comparison]")).getPropertyValue("--reveal").trim(),
+  }));
+  await page.evaluate((end) => window.scrollTo({ top: end, behavior: "auto" }), positions.end);
+  await page.waitForTimeout(200);
+  const end = await page.evaluate(() => ({
+    label: document.querySelector("[data-comparison-status]").textContent.trim(),
+    reveal: getComputedStyle(document.querySelector("[data-comparison]")).getPropertyValue("--reveal").trim(),
+  }));
+  assert.equal(start.label, "Before coordination");
+  assert.equal(end.label, "With Autopilot");
+  check("Scroll reveals the hall without a slider", { start, end });
+  await page.locator("[data-flow-pause]").click();
   assert.equal(
-    await page.locator("[data-comparison-status]").textContent(),
-    "Between the two halls",
+    await page.evaluate(() => document.querySelector(".connection-drawing svg").animationsPaused()),
+    true,
   );
-  assert.equal(
-    await page.locator("#facility-state").getAttribute("aria-valuetext"),
-    "Between the two halls",
-  );
-  check("Comparison midpoint is a position, not a performance figure");
-  await page.locator("#facility-state").press("End");
-  assert.equal(await page.locator("#facility-state").inputValue(), "100");
-  check("Before/after range keyboard End");
+  check("Diagram pause freezes the moving pulses");
   const allRoutes = [
     "/install/",
     "/beta/",
