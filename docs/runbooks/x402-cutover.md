@@ -26,9 +26,15 @@ Public-hostname apply steps and Elvis OK asks:
 | `origin.api.rynocrypto.com`                                             | Tunnel nexus origin    |
 | `mcp.rynocrypto.com` / `a2a.rynocrypto.com` / `insights.rynocrypto.com` | Tunnel product slots   |
 
-**Settle note:** **Production** deploy keeps `X402_SETTLE_MODE=stub`,
-`X402_MAINNET_OPT_IN=false`, product flags false, and
-`MONETIZATION_GATEWAY_MODE=stub`. **Staging** checked-in Wrangler vars pin the
+**Settle note:** Checked-in **production** vars pin the live CDP paid-MCP arm:
+`X402_SETTLE_MODE=cdp`, `X402_MAINNET_OPT_IN=true`,
+`X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`,
+`X402_PAID_MCP_SESSION_SETTLE_ENABLED=true`,
+`X402_ENTITLEMENT_REPORT_ENABLED=true`, ping `X402_PRICE=$0.001`,
+`X402_PRODUCT_PRICE=$0.01` with product flags false, and
+`MONETIZATION_GATEWAY_MODE=stub`. Production also sets
+`X402_SESSION_STORE_BACKEND=durable` and binds `SESSION_LEDGER`.
+**Staging** checked-in Wrangler vars pin the
 live Sepolia CDP arm (`cdp` / `eip155:84532` / ping `$0.001` / dual product
 flags `true`) so config-keyed values survive `wrangler deploy --keep-vars`
 (TA-239: `--keep-vars` still uploads keys present in `wrangler.json`).
@@ -59,7 +65,7 @@ CAIP-2 / product flags false until a settings PATCH recovers the arm.
 | Legacy brand DNS  | `terrahash-x402.rynocrypto.com` (do not treat as canonical; may still be 522)                               |
 | Worker            | `terrahash-x402-gateway-production`                                                                         |
 
-## 1) Deploy Path B-capable Worker (still stub)
+## 1) Deploy Path B-capable Worker
 
 ```sh
 export CLOUDFLARE_API_TOKEN=...   # Proton account token; do not paste into chat
@@ -72,7 +78,7 @@ Smoke:
 
 ```sh
 curl -fsS https://terrahash-x402-gateway-production.elvis-nuno.workers.dev/healthz
-# expect x402_settle_mode=stub, path_b_armed=false, monetization_gateway_mode=stub
+# expect x402_settle_mode=cdp, monetization_gateway_mode=stub
 ```
 
 ## 2) Canonical public hostname

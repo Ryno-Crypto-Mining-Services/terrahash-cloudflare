@@ -193,7 +193,11 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
           }),
         },
       );
-      expect(response.status).toBe(404);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type") ?? "").toContain(
+        "application/json",
+      );
+      expect(response.headers.get("mcp-session-id")).toBeNull();
       expect(registryHits).toBe(0);
       expect(tokenProbes).toHaveLength(0);
     } finally {

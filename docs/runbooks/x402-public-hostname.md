@@ -46,9 +46,10 @@ Ask Elvis for **one** of the following (prefer A):
 
 Only with an explicit Elvis OK that also covers **arm preservation**:
 
-- Checked-in production Wrangler vars are still stub / product fail-closed.
-- A naive `wrangler deploy --env production` can clobber live CDP / product /
-  paid-MCP runtime flags present on the armed Worker.
+- Checked-in production Wrangler vars pin the live CDP paid-MCP arm
+  (`X402_SETTLE_MODE=cdp`, paid MCP flags true, product disabled).
+- A deploy still replaces Worker vars with the checked-in production block.
+  Secrets stay outside that block. Confirm the block before deploy.
 - Prefer option A unless the apply packet includes keep-vars + post-deploy
   settings read-back / PATCH plan that preserves the live arm.
 

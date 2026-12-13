@@ -38,7 +38,7 @@ function btcRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
     enabled: false,
     gatewayPath: "/registry/btc-insights/",
     sessionWindowSeconds: 3600,
-    sessionCallCap: 100,
+    sessionCallCap: 10,
     sessionRateLimit: 10,
     requiredScope: "mcp-servers-restricted/btc-insights",
     allowedTools: [
@@ -126,7 +126,7 @@ describe("#73 L1 — overlay closes free MCP (no IdP/registry)", () => {
     expect(classifyMethod("tools/call", "mcp").kind).toBe("session_opening");
   });
 
-  it("allowFreeForward=false: initialize/tools/list → 404; zero IdP; zero forward", async () => {
+  it("allowFreeForward=false: initialize/tools/list answered locally; zero IdP; zero forward", async () => {
     let idpCalls = 0;
     let forwarded = 0;
     const deps = overlayMintSmokeDeps({
@@ -155,13 +155,16 @@ describe("#73 L1 — overlay closes free MCP (no IdP/registry)", () => {
         `rid-closed-${method}`,
         deps,
       );
-      expect(res?.status).toBe(404);
+      expect(res?.status).toBe(200);
+      expect(res?.headers.get("content-type") ?? "").toContain(
+        "application/json",
+      );
     }
     expect(idpCalls).toBe(0);
     expect(forwarded).toBe(0);
   });
 
-  it("default allowFreeForward (armed sale): unpaid initialize still mints+forwards", async () => {
+  it("default allowFreeForward (armed sale): unpaid initialize stays local", async () => {
     let idpCalls = 0;
     let forwarded = 0;
     const res = await handlePaidSessionRequest(
@@ -195,9 +198,10 @@ describe("#73 L1 — overlay closes free MCP (no IdP/registry)", () => {
       },
     );
     expect(res?.status).toBe(200);
-    expect(idpCalls).toBe(1);
-    expect(forwarded).toBe(1);
+    expect(idpCalls).toBe(0);
+    expect(forwarded).toBe(0);
     expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(res?.headers.get("mcp-session-id")).toBeNull();
   });
 
   it("RegistryGateway strips caller Authorization and attaches Worker Bearer", async () => {

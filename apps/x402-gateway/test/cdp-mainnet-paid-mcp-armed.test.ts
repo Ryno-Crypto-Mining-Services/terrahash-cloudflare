@@ -127,11 +127,144 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
 
     const body = (await response.json()) as {
       error?: string;
-      accepts?: { network?: string; price?: string; resource?: string };
+      accepts?: {
+        network?: string;
+        price?: string;
+        resource?: string;
+        description?: string;
+      };
     };
     expect(body.error).toBe("payment_required");
     expect(body.accepts?.network).toBe("eip155:8453");
     expect(body.accepts?.price).toBe(MAINNET_PAID_MCP_SESSION_PRICE);
     expect(body.accepts?.resource).toBe("/v1/paid/mcp/btc-insights");
+    expect(body.accepts?.description ?? "").toContain("10 tool calls");
+  });
+
+  it("combined Accept handshake stays local and returns JSON", async () => {
+    let registryHits = 0;
+    let tokenHits = 0;
+    const previous = globalThis.fetch;
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("127.0.0.1:9") || url.includes("/registry/")) {
+        registryHits += 1;
+      }
+      if (url.includes("keycloak") || url.includes("/token")) {
+        tokenHits += 1;
+      }
+      return previous(input, init);
+    }) as typeof fetch;
+
+    try {
+      for (const method of ["initialize", "tools/list", "ping"] as const) {
+        const response = await SELF.fetch(
+          "https://worker.test/v1/paid/mcp/btc-insights",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              Accept: "application/json, text/event-stream",
+              "Mcp-Method": method,
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method,
+              params:
+                method === "initialize"
+                  ? { protocolVersion: "2025-06-18" }
+                  : {},
+            }),
+          },
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type") ?? "").toContain(
+          "application/json",
+        );
+        expect(response.headers.get("mcp-session-id")).toBeNull();
+      }
+
+      const initialized = await SELF.fetch(
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            Accept: "application/json, text/event-stream",
+            "Mcp-Method": "notifications/initialized",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            method: "notifications/initialized",
+          }),
+        },
+      );
+      expect(initialized.status).toBe(202);
+      expect(await initialized.text()).toBe("");
+
+      const streamOnly = await SELF.fetch(
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            Accept: "text/event-stream",
+            "Mcp-Method": "initialize",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {},
+          }),
+        },
+      );
+      expect(streamOnly.status).toBe(406);
+      expect(registryHits).toBe(0);
+      expect(tokenHits).toBe(0);
+      expect(settleCalls).toBe(0);
+    } finally {
+      globalThis.fetch = previous;
+    }
+  });
+
+  it("combined Accept on unpaid tools/call returns 402 with PAYMENT-REQUIRED", async () => {
+    const response = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      },
+    );
+    expect(response.status).toBe(402);
+    const paymentRequired =
+      response.headers.get("PAYMENT-REQUIRED") ||
+      response.headers.get("payment-required");
+    expect(paymentRequired).toBeTruthy();
+    const decoded = decodePaymentRequired(paymentRequired);
+    expect(JSON.stringify(decoded)).toContain("10 tool calls");
+    const accepts = decoded.accepts as Array<Record<string, unknown>>;
+    expect(accepts[0]?.amount).toBe("10000");
+    const body = (await response.json()) as {
+      accepts?: { description?: string };
+      session?: { call_cap?: number };
+    };
+    expect(body.session?.call_cap).toBe(10);
+    expect(body.accepts?.description ?? "").toContain("10 tool calls");
+    expect(settleCalls).toBe(0);
   });
 });

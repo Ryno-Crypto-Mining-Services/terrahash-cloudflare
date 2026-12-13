@@ -174,7 +174,8 @@ export type WorkerEnv = {
   /**
    * Session store backend: `memory` (default) or `durable`.
    * `durable` requires wrangler binding `SESSION_LEDGER` (Durable Object).
-   * Default-off in checked-in wrangler — see docs/x402-gateway.md.
+   * Production wrangler sets `durable` with the SESSION_LEDGER binding.
+   * Local and staging stay unset (isolate memory). See docs/x402-gateway.md.
    */
   X402_SESSION_STORE_BACKEND?: string;
   /**
@@ -607,8 +608,8 @@ export function idpClientIdForKind(
 
 /**
  * Session store backend flag. Unset / anything other than `durable` → memory.
- * Enabling durable does not deploy a binding — wrangler must also declare
- * SESSION_LEDGER (left disabled in checked-in config).
+ * Enabling durable does not create the binding by itself — production
+ * wrangler declares SESSION_LEDGER. Missing binding fails closed.
  */
 export function sessionStoreBackend(env: WorkerEnv): "memory" | "durable" {
   return trim(env.X402_SESSION_STORE_BACKEND).toLowerCase() === "durable"

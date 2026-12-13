@@ -521,7 +521,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
         }),
       },
     );
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(200);
     expect(registryHits).toBe(0);
     expect(settleCalls).toBe(0);
   });

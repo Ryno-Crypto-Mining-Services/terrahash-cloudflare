@@ -320,7 +320,8 @@ async function handleFetch(
         paymentGate,
         sessionSigningKey: signingKey,
         // Overlay enablement must not open unpaid initialize/tools/list
-        // registry proxy (AppSec medium on TA-303).
+        // registry proxy (AppSec medium on TA-303). MCP handshake methods
+        // are answered locally and never forwarded with the shared credential.
         allowFreeForward: !enableBtcInsights,
         ...(onGrantCreated ? { onGrantCreated } : {}),
         ...(onPaidUndelivered ? { onPaidUndelivered } : {}),

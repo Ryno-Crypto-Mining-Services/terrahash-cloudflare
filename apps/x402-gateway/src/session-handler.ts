@@ -35,8 +35,10 @@ import {
   assertMethodHeaderMatch,
   classifyMethod,
   parseJsonRpcBody,
-  rejectsStreamingAccept,
+  acceptsJson,
 } from "./mcp-method";
+import { localFreeMcpResponse } from "./mcp-free-responses";
+import { paidSessionChallengeDescription } from "./discovery";
 import { assertAllowedToolsCall } from "./tool-allowlist";
 import {
   extractPaymentSignature,
@@ -261,7 +263,7 @@ function challenge402(row: PaidRouteRow, requestId: string): Response {
         network: row.network,
         price: row.price,
         resource: `/v1/paid/${row.kind}/${row.slug}`,
-        description: `Session access to ${row.kind}/${row.slug}`,
+        description: paidSessionChallengeDescription(row),
       },
       session: {
         window_seconds: row.sessionWindowSeconds,
@@ -996,8 +998,8 @@ export async function handlePaidSessionRequest(
     });
   }
 
-  if (rejectsStreamingAccept(request.headers.get("accept"))) {
-    return jsonResponse({ error: "streaming_not_supported" }, 400, requestId);
+  if (!acceptsJson(request.headers.get("accept"))) {
+    return jsonResponse({ error: "not_acceptable" }, 406, requestId);
   }
 
   if (request.headers.get(SIGNED_PAYMENT_HEADER)) {
@@ -1155,8 +1157,22 @@ export async function handlePaidSessionRequest(
   };
 
   if (classification.kind === "free") {
-    // Staging overlay / mint-smoke: keep free methods closed so enabling the
-    // price row cannot proxy discovery to the private registry unpaid.
+    // Unpaid handshake stays local: never mint the shared Keycloak credential
+    // or proxy discovery to the private registry (AppSec TA-303).
+    if (row.kind === "mcp") {
+      if (!allowFreeRate(freeMethodCallerKey(request), freeLimit, nowMs)) {
+        return jsonResponse({ error: "rate_limited" }, 429, requestId);
+      }
+      const local = localFreeMcpResponse({
+        method: classification.method,
+        body: parsed.body,
+        allowedTools: row.allowedTools,
+        requestId,
+      });
+      if (local) {
+        return local;
+      }
+    }
     if (deps.allowFreeForward === false) {
       return textResponse("Not Found", 404, requestId);
     }

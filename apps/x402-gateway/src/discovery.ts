@@ -66,7 +66,19 @@ export const PAID_PRODUCT_DESCRIPTION =
  * samples that swap those fields are incorrect).
  */
 export const PAID_MCP_BTC_INSIGHTS_DESCRIPTION =
-  "TerraHash BTC Insights paid MCP session over x402 exact USDC. Read-only Bitcoin network and market tools via streamable-http tools/call.";
+  "TerraHash BTC Insights paid MCP session over x402 exact USDC. $0.01 USDC buys a 1-hour session of 10 tool calls ($0.001 per call). Read-only Bitcoin network and market tools via streamable-http tools/call.";
+
+/** Challenge description for a paid session row. */
+export function paidSessionChallengeDescription(row: {
+  kind: string;
+  slug: string;
+  sessionCallCap: number;
+}): string {
+  if (row.kind === "mcp" && row.slug === "btc-insights") {
+    return PAID_MCP_BTC_INSIGHTS_DESCRIPTION;
+  }
+  return `Session access to ${row.kind}/${row.slug} (${row.sessionCallCap} tool calls)`;
+}
 
 /** Representative allowlisted tool for Bazaar catalog + Agentic Market validate. */
 export const PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL =

@@ -20,8 +20,8 @@ import type { PaymentPayload, SettleResponse } from "@x402/core/types";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { bazaarResourceServerExtension } from "@x402/extensions/bazaar";
 import {
-  PAID_MCP_BTC_INSIGHTS_DESCRIPTION,
   paidMcpBtcInsightsBazaarExtensions,
+  paidSessionChallengeDescription,
 } from "./discovery";
 import type { CdpRuntimeConfig } from "./env";
 import { jsonResponse } from "./response";
@@ -269,7 +269,7 @@ function challenge402(
         network: row.network,
         price: row.price,
         resource: paidSessionResourcePath(row),
-        description: `Session access to ${row.kind}/${row.slug}`,
+        description: paidSessionChallengeDescription(row),
       },
       session: {
         window_seconds: row.sessionWindowSeconds,
@@ -631,10 +631,7 @@ export function createCdpSessionPaymentGate(
         requirements,
         {
           url: resourceUrl,
-          description:
-            row.kind === "mcp" && row.slug === "btc-insights"
-              ? PAID_MCP_BTC_INSIGHTS_DESCRIPTION
-              : `Session access to ${row.kind}/${row.slug}`,
+          description: paidSessionChallengeDescription(row),
           mimeType: "application/json",
         },
         "Payment required",

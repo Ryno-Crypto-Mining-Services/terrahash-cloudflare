@@ -189,7 +189,10 @@ function assertSharedEnvShape(environment, selected) {
       `x402 ${environment} must keep MONETIZATION_GATEWAY_MODE=stub (MG still gated).`,
     );
   }
-  if (selected.vars?.X402_MAINNET_OPT_IN !== "false") {
+  if (
+    environment !== "production" &&
+    selected.vars?.X402_MAINNET_OPT_IN !== "false"
+  ) {
     throw new Error(
       `x402 ${environment} must keep X402_MAINNET_OPT_IN=false until founder mainnet approval.`,
     );
@@ -197,23 +200,29 @@ function assertSharedEnvShape(environment, selected) {
   if (selected.vars?.X402_PRODUCT_PRICE !== "$0.01") {
     throw new Error(`x402 ${environment} must keep X402_PRODUCT_PRICE=$0.01.`);
   }
-  if (selected.vars?.X402_ENTITLEMENT_REPORT_ENABLED !== "false") {
+  if (
+    environment !== "production" &&
+    selected.vars?.X402_ENTITLEMENT_REPORT_ENABLED !== "false"
+  ) {
     throw new Error(
       `x402 ${environment} must keep X402_ENTITLEMENT_REPORT_ENABLED=false.`,
     );
   }
-  if (
-    selected.vars?.X402_SESSION_STORE_BACKEND !== undefined &&
-    String(selected.vars.X402_SESSION_STORE_BACKEND).toLowerCase() === "durable"
-  ) {
-    throw new Error(
-      `x402 ${environment} must not set X402_SESSION_STORE_BACKEND=durable by default.`,
-    );
-  }
-  if (selected.durable_objects !== undefined) {
-    throw new Error(
-      `x402 ${environment} must not declare durable_objects (SESSION_LEDGER default-off).`,
-    );
+  if (environment !== "production") {
+    if (
+      selected.vars?.X402_SESSION_STORE_BACKEND !== undefined &&
+      String(selected.vars.X402_SESSION_STORE_BACKEND).toLowerCase() ===
+        "durable"
+    ) {
+      throw new Error(
+        `x402 ${environment} must not set X402_SESSION_STORE_BACKEND=durable by default.`,
+      );
+    }
+    if (selected.durable_objects !== undefined) {
+      throw new Error(
+        `x402 ${environment} must not declare durable_objects (SESSION_LEDGER default-off).`,
+      );
+    }
   }
   if (selected.vars?.ORIGIN_BASE_URL !== undefined) {
     throw new Error(`x402 ${environment} must not set ORIGIN_BASE_URL.`);
@@ -267,14 +276,24 @@ if (staging.vars?.X402_PAID_MCP_SESSION_SETTLE_ENABLED !== "false") {
 
 const production = config.env?.production;
 assertSharedEnvShape("production", production);
-if (production.vars?.X402_SETTLE_MODE !== "stub") {
+if (production.vars?.X402_SETTLE_MODE !== "cdp") {
   throw new Error(
-    "x402 production must keep X402_SETTLE_MODE=stub until Elvis sets CDP secrets and arms Path B.",
+    "x402 production must pin X402_SETTLE_MODE=cdp to match the live paid route.",
   );
 }
 if (production.vars?.X402_NETWORK !== "eip155:8453") {
   throw new Error(
     "x402 production must keep X402_NETWORK=eip155:8453 (fail-closed mainnet pin; still needs MAINNET_OPT_IN).",
+  );
+}
+if (production.vars?.X402_PRICE !== "$0.001") {
+  throw new Error(
+    "x402 production must pin X402_PRICE=$0.001 so ping stays Exact-distinct from the $0.01 session.",
+  );
+}
+if (production.vars?.X402_MAINNET_OPT_IN !== "true") {
+  throw new Error(
+    "x402 production must pin X402_MAINNET_OPT_IN=true to match the live paid route.",
   );
 }
 if (production.vars?.X402_PRODUCT_ENABLED !== "false") {
@@ -285,14 +304,47 @@ if (production.vars?.X402_PRODUCT_DELIVERY_READY !== "false") {
     "x402 production must keep X402_PRODUCT_DELIVERY_READY=false.",
   );
 }
-if (production.vars?.X402_PAID_MCP_BTC_INSIGHTS_ENABLED !== "false") {
+if (production.vars?.X402_PAID_MCP_BTC_INSIGHTS_ENABLED !== "true") {
   throw new Error(
-    "x402 production must keep X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false.",
+    "x402 production must pin X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true to match the live paid route.",
   );
 }
-if (production.vars?.X402_PAID_MCP_SESSION_SETTLE_ENABLED !== "false") {
+if (production.vars?.X402_PAID_MCP_SESSION_SETTLE_ENABLED !== "true") {
   throw new Error(
-    "x402 production must keep X402_PAID_MCP_SESSION_SETTLE_ENABLED=false.",
+    "x402 production must pin X402_PAID_MCP_SESSION_SETTLE_ENABLED=true to match the live paid route.",
+  );
+}
+if (production.vars?.X402_ENTITLEMENT_REPORT_ENABLED !== "true") {
+  throw new Error(
+    "x402 production must pin X402_ENTITLEMENT_REPORT_ENABLED=true to match the live paid route.",
+  );
+}
+if (production.vars?.X402_SESSION_STORE_BACKEND !== "durable") {
+  throw new Error(
+    "x402 production must set X402_SESSION_STORE_BACKEND=durable.",
+  );
+}
+const productionBindings = production.durable_objects?.bindings;
+if (
+  !Array.isArray(productionBindings) ||
+  productionBindings.length !== 1 ||
+  productionBindings[0]?.name !== "SESSION_LEDGER" ||
+  productionBindings[0]?.class_name !== "SessionLedgerDO"
+) {
+  throw new Error(
+    "x402 production must bind SESSION_LEDGER to SessionLedgerDO.",
+  );
+}
+const productionMigrations = production.migrations;
+if (
+  !Array.isArray(productionMigrations) ||
+  productionMigrations.length !== 1 ||
+  productionMigrations[0]?.tag !== "session-ledger-v1" ||
+  !Array.isArray(productionMigrations[0]?.new_sqlite_classes) ||
+  productionMigrations[0].new_sqlite_classes[0] !== "SessionLedgerDO"
+) {
+  throw new Error(
+    "x402 production must declare the session-ledger-v1 SQLite Durable Object migration.",
   );
 }
 

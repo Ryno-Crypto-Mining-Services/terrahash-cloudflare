@@ -20,7 +20,7 @@ import {
   classifyMethod,
   parseJsonRpcBody,
   assertMethodHeaderMatch,
-  rejectsStreamingAccept,
+  acceptsJson,
 } from "../src/mcp-method";
 import {
   validatePaidRoutes,
@@ -278,7 +278,8 @@ describe("mcp method classification", () => {
   it("rejects batches and method mismatches / streaming", () => {
     expect(parseJsonRpcBody([{ method: "ping" }]).ok).toBe(false);
     expect(assertMethodHeaderMatch("ping", "tools/call").ok).toBe(false);
-    expect(rejectsStreamingAccept("text/event-stream")).toBe(true);
+    expect(acceptsJson("text/event-stream")).toBe(false);
+    expect(acceptsJson("application/json, text/event-stream")).toBe(true);
   });
 });
 
@@ -1115,8 +1116,12 @@ describe("session handler acceptance", () => {
         allowFreeForward: false,
       },
     );
-    expect(res?.status).toBe(404);
+    expect(res?.status).toBe(200);
     expect(forwarded).toBe(0);
+    expect(res?.headers.get("content-type") ?? "").toContain(
+      "application/json",
+    );
+    expect(res?.headers.get("mcp-session-id")).toBeNull();
   });
 
   it("GET on enabled btc-insights is 405 (POST-only session path)", async () => {
@@ -1328,7 +1333,7 @@ describe("session handler acceptance", () => {
       "rid-9",
       deps,
     );
-    expect(stream?.status).toBe(400);
+    expect(stream?.status).toBe(406);
 
     const mismatch = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {

@@ -258,7 +258,7 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
     expect(body.reason).toBe("sse_multi_event");
   });
 
-  it("free tools/list does not proxy SSE under allowFreeForward", async () => {
+  it("free tools/list is answered locally and does not proxy SSE", async () => {
     const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
@@ -281,21 +281,17 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
       },
     );
 
-    expect(res?.status).toBe(502);
+    expect(res?.status).toBe(200);
     expect(res?.headers.get("content-type") ?? "").toContain(
       "application/json",
     );
     expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
     const body = (await res?.json()) as {
+      result?: { tools?: unknown[] };
       error?: string;
-      session_issued?: boolean;
-      upstream_stage?: string;
-      reason?: string;
     };
-    expect(body.error).toBe("upstream_error");
-    expect(body.session_issued).toBeUndefined();
-    expect(body.upstream_stage).toBe("upstream_sse_policy");
-    expect(body.reason).toBe("sse_multi_event");
+    expect(body.error).toBeUndefined();
+    expect(Array.isArray(body.result?.tools)).toBe(true);
   });
 });
 

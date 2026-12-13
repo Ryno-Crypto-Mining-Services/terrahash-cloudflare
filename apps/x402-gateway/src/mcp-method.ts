@@ -92,14 +92,46 @@ export function assertMethodHeaderMatch(
   return { ok: true };
 }
 
-/** Reject Accept headers that request SSE / streaming for paid routes. */
-export function rejectsStreamingAccept(accept: string | null): boolean {
-  if (!accept) {
-    return false;
+/**
+ * True when the client offers a JSON-compatible Accept type.
+ * Absent or blank Accept is allowed. JSON-compatible offers are
+ * `application/json`, `application/*`, and the wildcard type, including the combined
+ * Streamable HTTP header `application/json, text/event-stream`.
+ * A media type with `q=0` is not offered.
+ */
+export function acceptsJson(accept: string | null): boolean {
+  if (accept === null || accept.trim().length === 0) {
+    return true;
   }
-  const lower = accept.toLowerCase();
-  return (
-    lower.includes("text/event-stream") ||
-    lower.includes("application/x-ndjson")
-  );
+  for (const part of accept.split(",")) {
+    const segments = part.split(";").map((segment) => segment.trim());
+    const media = (segments[0] ?? "").toLowerCase();
+    if (!media) {
+      continue;
+    }
+    let quality = 1;
+    for (const param of segments.slice(1)) {
+      const eq = param.indexOf("=");
+      if (eq < 0) {
+        continue;
+      }
+      const key = param.slice(0, eq).trim().toLowerCase();
+      if (key !== "q") {
+        continue;
+      }
+      const parsed = Number(param.slice(eq + 1).trim());
+      quality = Number.isFinite(parsed) ? parsed : 0;
+    }
+    if (quality <= 0) {
+      continue;
+    }
+    if (
+      media === "application/json" ||
+      media === "application/*" ||
+      media === "*/*"
+    ) {
+      return true;
+    }
+  }
+  return false;
 }

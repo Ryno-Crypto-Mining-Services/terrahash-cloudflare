@@ -50,7 +50,7 @@ function btcRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
     enabled: true,
     gatewayPath: "/registry/btc-insights/",
     sessionWindowSeconds: 3600,
-    sessionCallCap: 100,
+    sessionCallCap: 10,
     sessionRateLimit: 10,
     requiredScope: "mcp-servers-restricted/btc-insights",
     ...overrides,

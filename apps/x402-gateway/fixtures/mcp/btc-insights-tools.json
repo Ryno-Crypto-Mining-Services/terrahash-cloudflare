@@ -1,0 +1,823 @@
+{
+  "tools": [
+    {
+      "name": "calculate_mining_economics",
+      "description": "Estimates daily revenue, electricity cost, overhead, and gross profit for a specific ASIC model at a given electricity price. This is a bounded composite that reads the ASIC catalog and current hashprice; it returns assumptions and a disclaimer, not a guarantee.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_slug": {
+            "type": "string",
+            "description": "ASIC model slug from get_asic_models."
+          },
+          "electricity_price_usd_per_kwh": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Electricity price in USD per kWh."
+          },
+          "uptake_percent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 100.0,
+            "description": "Uptime percentage (0-100)."
+          },
+          "pool_fee_percent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 0.0,
+            "description": "Pool fee percentage (0-100)."
+          },
+          "overhead_usd_per_month": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0.0,
+            "description": "Monthly overhead in USD (space, cooling, personnel, etc.)."
+          },
+          "currency": {
+            "type": "string",
+            "enum": ["USD", "BTC"],
+            "default": "USD",
+            "description": "Currency for revenue and profit."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["model_slug", "electricity_price_usd_per_kwh"],
+        "description": "Parameters for the mining economics calculator."
+      }
+    },
+    {
+      "name": "get_asic_break_even_cost",
+      "description": "Returns ASIC break-even cost over the requested span.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "span": {
+            "type": "string",
+            "description": "Time span of the series.",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "default": "1M"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_asic_energy_calc",
+      "description": "Returns per-model ASIC energy economics.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_asic_hashrate_costs",
+      "description": "Returns hashrate cost breakdown by energy sector.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_asic_manufacturers",
+      "description": "Returns the list of ASIC manufacturers.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_asic_models",
+      "description": "Returns the catalog of ASIC miner models.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_inactive": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include inactive ASIC models."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for the ASIC models endpoint."
+      }
+    },
+    {
+      "name": "get_asic_price_index",
+      "description": "Returns the ASIC price index by efficiency bucket for the requested span and currency.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": ["USD", "BTC"],
+            "description": "Currency for ASIC prices."
+          },
+          "span": {
+            "type": "string",
+            "enum": ["3M", "6M", "1Y", "ALL"],
+            "default": "3M",
+            "description": "Time span of the series."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["currency"],
+        "description": "Parameters for the ASIC price index endpoint."
+      }
+    },
+    {
+      "name": "get_asic_price_per_model",
+      "description": "Returns ASIC prices per model, optionally filtered by manufacturer slug.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manufacturer_slug": {
+            "type": "string",
+            "default": "all",
+            "description": "Manufacturer slug filter."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for the ASIC price-per-model endpoint."
+      }
+    },
+    {
+      "name": "get_asic_roi",
+      "description": "Returns ASIC return-on-investment estimates in the requested currency.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": ["USD", "BTC"],
+            "description": "Currency for ROI values."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["currency"],
+        "description": "Parameters for ASIC endpoints that require a currency."
+      }
+    },
+    {
+      "name": "get_bitcoin_price",
+      "description": "Returns Bitcoin OHLCV price data for the requested span.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "span": {
+            "type": "string",
+            "description": "Time span of the series.",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "default": "1M"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_braiins_spot_bars",
+      "description": "Returns public Braiins Hashpower spot OHLC price summaries (bars). The tool name uses bars; the upstream path is GET /v2/spot/ohlc. interval is required (5m / 15m / 1h / 4h / 1d enum values).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interval": {
+            "type": "string",
+            "enum": [
+              "OHLC_INTERVAL_5M",
+              "OHLC_INTERVAL_15M",
+              "OHLC_INTERVAL_1H",
+              "OHLC_INTERVAL_4H",
+              "OHLC_INTERVAL_1D"
+            ],
+            "description": "Length of each OHLC interval."
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Maximum number of bars. Upstream defaults to 100; values above 1000 are capped at 1000."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["interval"],
+        "description": "Parameters for Braiins spot OHLC bars (upstream path /v2/spot/ohlc)."
+      }
+    },
+    {
+      "name": "get_braiins_spot_orderbook",
+      "description": "Returns the public Braiins Hashpower spot order book, aggregated by price level (bids highest-first, asks lowest-first). Prices are satoshis per EH/day. No authentication is used; account and trading endpoints are not exposed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "description": "Parameters for the public Braiins spot order book (none required)."
+      }
+    },
+    {
+      "name": "get_braiins_spot_settings",
+      "description": "Returns the public Braiins Hashpower spot market settings: tick size, price/amount/speed-limit bounds, and related duration limits a bid must respect. Read-only market metadata; this server never places, updates, or cancels bids.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "description": "Parameters for public Braiins spot market settings (none required)."
+      }
+    },
+    {
+      "name": "get_braiins_spot_stats",
+      "description": "Returns current public Braiins Hashpower spot market statistics: trading status, best bid/ask, last price, 24h volume, and matched / available hashrate.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "description": "Parameters for Braiins spot market stats (none required)."
+      }
+    },
+    {
+      "name": "get_braiins_spot_trades",
+      "description": "Returns the most recent public Braiins Hashpower spot trades, newest first. Optional limit (default 100 upstream; capped at 1000).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of trades to return. Upstream defaults to 100; values above 1000 are capped at 1000."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for recent Braiins spot trades."
+      }
+    },
+    {
+      "name": "get_coingecko_btc_coin",
+      "description": "Returns Bitcoin coin detail from CoinGecko /coins/bitcoin, including market data when requested. Coin id is fixed to bitcoin.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "localization": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include localized descriptions."
+          },
+          "tickers": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include exchange tickers in the detail payload."
+          },
+          "market_data": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include market data block."
+          },
+          "community_data": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include community metrics."
+          },
+          "developer_data": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include developer metrics."
+          },
+          "sparkline": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include 7-day sparkline."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for CoinGecko /coins/{id} with id fixed to bitcoin."
+      }
+    },
+    {
+      "name": "get_coingecko_btc_history",
+      "description": "Returns a Bitcoin historical market snapshot from /coins/bitcoin/history for a dd-mm-yyyy date.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 10,
+            "description": "Snapshot date as dd-mm-yyyy (CoinGecko history format)."
+          },
+          "localization": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include localized descriptions."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["date"],
+        "description": "Parameters for CoinGecko /coins/{id}/history (bitcoin)."
+      }
+    },
+    {
+      "name": "get_coingecko_btc_market_chart",
+      "description": "Returns Bitcoin price / market-cap / volume series from /coins/bitcoin/market_chart for the requested lookback window.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vs_currency": {
+            "type": "string",
+            "enum": ["usd", "eur", "btc", "eth"],
+            "default": "usd",
+            "description": "Quote currency."
+          },
+          "days": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16,
+            "default": "30",
+            "description": "Lookback window in days, or 'max' for the full history CoinGecko allows."
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["hourly", "daily"]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional candle interval override (hourly or daily)."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for CoinGecko /coins/{id}/market_chart (bitcoin)."
+      }
+    },
+    {
+      "name": "get_coingecko_btc_market_chart_range",
+      "description": "Returns Bitcoin price / market-cap / volume series from /coins/bitcoin/market_chart/range between two Unix timestamps.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vs_currency": {
+            "type": "string",
+            "enum": ["usd", "eur", "btc", "eth"],
+            "default": "usd",
+            "description": "Quote currency."
+          },
+          "from_unix": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Range start as a Unix timestamp (seconds)."
+          },
+          "to_unix": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Range end as a Unix timestamp (seconds)."
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["hourly", "daily"]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional candle interval override (hourly or daily)."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["from_unix", "to_unix"],
+        "description": "Parameters for CoinGecko /coins/{id}/market_chart/range (bitcoin)."
+      }
+    },
+    {
+      "name": "get_coingecko_btc_markets",
+      "description": "Returns the Bitcoin row from CoinGecko /coins/markets (market cap, volume, price-change percentages). Coin id is fixed to bitcoin.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vs_currency": {
+            "type": "string",
+            "enum": ["usd", "eur", "btc", "eth"],
+            "default": "usd",
+            "description": "Quote currency."
+          },
+          "sparkline": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include 7-day sparkline."
+          },
+          "price_change_percentage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "24h,7d,30d",
+            "description": "Comma-separated change windows (e.g. '24h,7d,30d'), or null to omit."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for CoinGecko /coins/markets scoped to Bitcoin."
+      }
+    },
+    {
+      "name": "get_coingecko_btc_ohlc",
+      "description": "Returns Bitcoin OHLC candles from /coins/bitcoin/ohlc, normalized into objects with timestamp_ms / open / high / low / close.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vs_currency": {
+            "type": "string",
+            "enum": ["usd", "eur", "btc", "eth"],
+            "default": "usd",
+            "description": "Quote currency."
+          },
+          "days": {
+            "type": "string",
+            "enum": ["1", "7", "14", "30", "90", "180", "365"],
+            "default": "30",
+            "description": "OHLC lookback window in days."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for CoinGecko /coins/{id}/ohlc (bitcoin)."
+      }
+    },
+    {
+      "name": "get_coingecko_btc_price",
+      "description": "Returns Bitcoin spot price (and optional market-cap / 24h volume / change) from CoinGecko /simple/price with ids=bitcoin fixed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vs_currencies": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "default": "usd",
+            "description": "Comma-separated quote currencies (e.g. 'usd' or 'usd,eur')."
+          },
+          "include_market_cap": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include market-cap fields."
+          },
+          "include_24hr_vol": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include 24h volume fields."
+          },
+          "include_24hr_change": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include 24h change fields."
+          },
+          "include_last_updated_at": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include last-updated epoch."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for CoinGecko /simple/price scoped to Bitcoin."
+      }
+    },
+    {
+      "name": "get_coingecko_btc_tickers",
+      "description": "Returns Bitcoin exchange tickers from /coins/bitcoin/tickers for BTC market-context (not a full exchange catalog dump).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exchange_ids": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional comma-separated exchange ids filter."
+          },
+          "include_exchange_logo": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include exchange logo URLs."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 1,
+            "description": "Ticker page (1-based)."
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "last_traded_at_desc",
+              "last_traded_at_asc",
+              "volume_desc",
+              "volume_asc"
+            ],
+            "default": "volume_desc",
+            "description": "Sort order for tickers."
+          },
+          "depth": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include 2% order-book depth when available."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for CoinGecko /coins/{id}/tickers (bitcoin)."
+      }
+    },
+    {
+      "name": "get_coingecko_global",
+      "description": "Returns CoinGecko /global market totals, including Bitcoin market-cap dominance and related caps useful as BTC market context.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_coingecko_ping",
+      "description": "Returns CoinGecko Demo API health status from /ping.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_current_hashprice",
+      "description": "Returns the current Bitcoin mining hashprice for the requested hash unit.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": ["USD", "BTC"],
+            "description": "Currency for the hashprice value."
+          },
+          "hashunit": {
+            "type": "string",
+            "enum": ["PHS", "THS"],
+            "description": "Hashrate unit the price is denominated in."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["currency", "hashunit"],
+        "description": "Parameters for the current hashprice endpoint."
+      }
+    },
+    {
+      "name": "get_derivatives_orderbook",
+      "description": "Returns the live Luxor derivatives order book for hashrate forwards: the current spot hashprice, the spot hashprice 24 hours earlier, and the quoted contracts with their mid-market prices and price ladders. This is Luxor's derivatives market data, not a Hashrate Index dataset. The spot hashprice is denominated per PH per day.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency_type": {
+            "type": "string",
+            "enum": ["BTC", "USD"],
+            "default": "USD",
+            "description": "Denomination of the book and of the spot hashprice."
+          },
+          "type": {
+            "type": "string",
+            "enum": ["STANDARD", "UPFRONT"],
+            "default": "STANDARD",
+            "description": "Payment book: STANDARD settles at expiry, UPFRONT pays notional at trade."
+          },
+          "duration": {
+            "type": "string",
+            "enum": ["MONTHLY", "DAYS"],
+            "default": "MONTHLY",
+            "description": "Duration book: MONTHLY quotes MMYY contracts, DAYS quotes D-prefixed tenors."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for the Luxor derivatives order book."
+      }
+    },
+    {
+      "name": "get_electricity_overview",
+      "description": "Returns an overview of electricity market metrics.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "span": {
+            "type": "string",
+            "enum": ["7D", "1M", "1Y", "5Y"],
+            "default": "7D",
+            "description": "Time span of the series."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for the electricity overview endpoint."
+      }
+    },
+    {
+      "name": "get_electricity_price_per_sector",
+      "description": "Returns electricity price per sector over the requested span.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "span": {
+            "type": "string",
+            "enum": ["5Y", "ALL"],
+            "default": "5Y",
+            "description": "Time span of the series."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for electricity long-span endpoints."
+      }
+    },
+    {
+      "name": "get_energy_consumption_index",
+      "description": "Returns the Bitcoin network energy consumption estimate.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_hashprice",
+      "description": "Returns a time-series of Bitcoin mining hashprice for the requested currency, hash unit, span, and aggregation bucket. Hashprice is the revenue per unit of hashrate per day and is a core signal for mining economics.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": ["USD", "BTC"],
+            "description": "Currency for the hashprice value."
+          },
+          "hashunit": {
+            "type": "string",
+            "enum": ["PHS", "THS"],
+            "description": "Hashrate unit the price is denominated in."
+          },
+          "span": {
+            "type": "string",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "default": "1M",
+            "description": "Time span of the series."
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["15s", "5m", "15m", "1H", "2H", "6H", "1D", "7D"]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Aggregation bucket. Defaults to the upstream default for the span."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["currency", "hashunit"],
+        "description": "Parameters for the hashprice time-series endpoint."
+      }
+    },
+    {
+      "name": "get_hashprice_volatility",
+      "description": "Returns the 30-day rolling hashprice volatility.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_network_blocktime",
+      "description": "Returns the Bitcoin network average block time over the requested span.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "span": {
+            "type": "string",
+            "description": "Time span of the series.",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "default": "1M"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_network_difficulty",
+      "description": "Returns the Bitcoin network difficulty time-series for the requested span.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "span": {
+            "type": "string",
+            "description": "Time span of the series.",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "default": "1M"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_network_difficulty_adjustment",
+      "description": "Returns estimated Bitcoin network difficulty adjustment over the requested span.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "span": {
+            "type": "string",
+            "description": "Time span of the series.",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "default": "1M"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_network_hashrate",
+      "description": "Returns the Bitcoin network hashrate time-series for the requested SMA window and span.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sma": {
+            "type": "string",
+            "enum": ["3D", "7D", "14D", "30D"],
+            "description": "Simple moving average window."
+          },
+          "span": {
+            "type": "string",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "default": "1M",
+            "description": "Time span of the series."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["sma"],
+        "description": "Parameters for the network hashrate endpoint."
+      }
+    },
+    {
+      "name": "get_network_overview",
+      "description": "Returns a rights-cleared Option B Bitcoin network snapshot (height, difficulty) with units, source timestamps, and freshness limits. Shared by paid HTTP delivery and this MCP tool. Hashrate Index-derived fields are excluded until written redistribution rights exist.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_pool_hashrate",
+      "description": "Returns Luxor Pool's own hashrate and worker telemetry over 5-minute, 1-hour and 24-hour windows, plus the pool-reported hashprice. This is a single pool's share of the network, not global network hashrate. Do not use it as a substitute for a network-wide hashrate estimate.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency_type": {
+            "type": "string",
+            "enum": ["BTC", "LTC", "DOGE", "SC", "ZEC"],
+            "default": "BTC",
+            "description": "Pool currency to report on."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Parameters for Luxor Pool's own hashrate telemetry."
+      }
+    }
+  ]
+}

@@ -46,6 +46,7 @@ export default defineConfig({
             "test/obo-subject-scope.test.ts",
             "test/appsec-x402-version-skew.test.ts",
             "test/transport-isolation.test.ts",
+            "test/mcp-accept-and-free.test.ts",
           ],
           environment: "node",
         },
