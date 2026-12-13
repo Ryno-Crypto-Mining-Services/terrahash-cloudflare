@@ -23,3 +23,10 @@ If a public hostname was enabled:
 4. Rotate `ORIGIN_AUTH_SECRET` if exposure is suspected.
 
 Details: [`../controlled-public-origin.md`](../controlled-public-origin.md).
+
+## ENG-60 mcp-gateway token BIC exception
+
+To undo the narrow Configuration Rule that turns BIC off only for Keycloak
+token POSTs on `mcp-gateway.rynocrypto.com`, delete that ruleset/rule — do not
+change zone-wide Browser Integrity Check. Full identifiers and probe steps:
+[`mcp-gateway-token-bic.md`](./mcp-gateway-token-bic.md).

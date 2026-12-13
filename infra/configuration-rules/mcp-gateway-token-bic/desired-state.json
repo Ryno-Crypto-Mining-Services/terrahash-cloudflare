@@ -1,0 +1,36 @@
+{
+  "$schema_comment": "Desired live Configuration Rule for ENG-60. CI validates scope; Terraform mirrors this for import/plan/destroy. Do not broaden host/path/method or add extra set_config keys.",
+  "issue": "ENG-60",
+  "zone_name": "rynocrypto.com",
+  "zone_id": "3e37525faa29709ca15b87f739c881cb",
+  "ruleset": {
+    "id": "38c470dc1c1b4ce197ff655aac7e313d",
+    "name": "Configuration rules",
+    "description": "ENG-60: narrowly scoped zone configuration rules (do not broaden)",
+    "kind": "zone",
+    "phase": "http_config_settings"
+  },
+  "rule": {
+    "id": "92dc0dfe3cad4de591c279c7005d0583",
+    "ref": "92dc0dfe3cad4de591c279c7005d0583",
+    "enabled": true,
+    "action": "set_config",
+    "action_parameters": {
+      "bic": false
+    },
+    "expression": "(http.host eq \"mcp-gateway.rynocrypto.com\" and http.request.method eq \"POST\" and ends_with(http.request.uri.path, \"/protocol/openid-connect/token\"))",
+    "description": "ENG-60: disable BIC only for Keycloak token POST on mcp-gateway"
+  },
+  "scope": {
+    "host_exact": "mcp-gateway.rynocrypto.com",
+    "method_exact": "POST",
+    "path_suffix": "/protocol/openid-connect/token",
+    "allowed_action_parameter_keys": ["bic"],
+    "bic_must_be": false
+  },
+  "rollback": {
+    "preferred": "Delete this single ruleset (or disable/delete its only rule). Zone-level Browser Integrity Check stays on.",
+    "api_delete_ruleset": "DELETE /zones/{zone_id}/rulesets/{ruleset_id}",
+    "terraform": "terraform -chdir=infra/configuration-rules/mcp-gateway-token-bic destroy"
+  }
+}

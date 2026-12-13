@@ -1,0 +1,3 @@
+# Copy to an ignored local terraform.tfvars when planning/importing.
+# Credentials: CLOUDFLARE_API_TOKEN (Zone Config Rules Edit) — never commit tokens.
+zone_id = "3e37525faa29709ca15b87f739c881cb"

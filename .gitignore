@@ -11,3 +11,15 @@ coverage/
 npm-debug.log*
 worker-configuration.d.ts
 .skills-review/
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+terraform.tfvars
+*.auto.tfvars
+
