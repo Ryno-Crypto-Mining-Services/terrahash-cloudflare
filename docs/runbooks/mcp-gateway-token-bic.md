@@ -69,7 +69,7 @@ cp terraform.tfvars.example terraform.tfvars   # ignored locally
 terraform init
 # Commit the generated .terraform.lock.hcl with the module (not gitignored).
 terraform import cloudflare_ruleset.mcp_gateway_token_bic \
-  3e37525faa29709ca15b87f739c881cb/38c470dc1c1b4ce197ff655aac7e313d
+  zones/3e37525faa29709ca15b87f739c881cb/38c470dc1c1b4ce197ff655aac7e313d
 terraform plan
 ```
 
