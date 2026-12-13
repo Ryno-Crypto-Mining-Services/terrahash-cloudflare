@@ -26,10 +26,28 @@ test("rejects broadened host expression", async () => {
   assert.throws(() => assertDesiredState(desired), /expression|http\.host/);
 });
 
+test("rejects scope host change even if expression matches it", async () => {
+  const desired = await loadDesired();
+  desired.scope.host_exact = "www.rynocrypto.com";
+  desired.rule.expression =
+    '(http.host eq "www.rynocrypto.com" and http.request.method eq "POST" and ends_with(http.request.uri.path, "/protocol/openid-connect/token"))';
+  assert.throws(() => assertDesiredState(desired), /host_exact/);
+});
+
 test("rejects extra set_config keys", async () => {
   const desired = await loadDesired();
   desired.rule.action_parameters.security_level = "essentially_off";
   assert.throws(() => assertDesiredState(desired), /action_parameters/);
+});
+
+test("rejects allowlist widen in desired-state", async () => {
+  const desired = await loadDesired();
+  desired.scope.allowed_action_parameter_keys = ["bic", "security_level"];
+  desired.rule.action_parameters.security_level = "essentially_off";
+  assert.throws(
+    () => assertDesiredState(desired),
+    /allowed_action_parameter_keys|action_parameters/,
+  );
 });
 
 test("rejects bic true", async () => {

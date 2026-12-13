@@ -67,10 +67,12 @@ cd infra/configuration-rules/mcp-gateway-token-bic
 cp terraform.tfvars.example terraform.tfvars   # ignored locally
 # CLOUDFLARE_API_TOKEN with Zone Config Rules Edit
 terraform init
+# Commit the generated .terraform.lock.hcl with the module (not gitignored).
 terraform import cloudflare_ruleset.mcp_gateway_token_bic \
   3e37525faa29709ca15b87f739c881cb/38c470dc1c1b4ce197ff655aac7e313d
 terraform plan
 ```
 
 CI does **not** apply Cloudflare changes. `npm run validate:configuration-rules`
-only checks the desired-state contract.
+checks the desired-state against **fixed** approved host/method/path/BIC keys
+(not values the file invents for itself).
