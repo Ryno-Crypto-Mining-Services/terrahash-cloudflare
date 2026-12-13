@@ -176,7 +176,61 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       },
     );
     expect(response.status).toBe(402);
-    expect(response.headers.get("PAYMENT-REQUIRED")).toBeTruthy();
+    const paymentRequired =
+      response.headers.get("PAYMENT-REQUIRED") ||
+      response.headers.get("payment-required");
+    expect(paymentRequired).toBeTruthy();
+    const decoded = decodePaymentRequiredHeader(paymentRequired!);
+    const extensions = decoded.extensions as
+      | {
+          bazaar?: {
+            info?: {
+              input?: {
+                type?: string;
+                method?: string;
+                bodyType?: string;
+                body?: {
+                  method?: string;
+                  params?: { name?: string; arguments?: unknown };
+                };
+              };
+              output?: { type?: string; example?: unknown };
+            };
+            schema?: unknown;
+          };
+        }
+      | undefined;
+    expect(extensions?.bazaar?.info).toBeTruthy();
+    expect(extensions?.bazaar?.schema).toBeTruthy();
+    expect(extensions?.bazaar?.info?.input?.type).toBe("http");
+    expect(extensions?.bazaar?.info?.input?.method).toBe("POST");
+    expect(extensions?.bazaar?.info?.input?.bodyType).toBe("json");
+    expect(extensions?.bazaar?.info?.input?.body?.method).toBe("tools/call");
+    expect(extensions?.bazaar?.info?.input?.body?.params?.name).toBe(
+      "get_network_hashrate",
+    );
+    expect(extensions?.bazaar?.info?.input?.body?.params?.arguments).toEqual({
+      sma: "30D",
+      span: "1M",
+    });
+    expect(extensions?.bazaar?.info?.output?.type).toBe("json");
+    expect(extensions?.bazaar?.info?.output?.example).toBeTruthy();
+
+    const accepts = decoded.accepts as Array<Record<string, unknown>>;
+    expect(accepts.length).toBeGreaterThan(0);
+    const accepted = accepts[0]!;
+    expect(accepted.scheme).toBe("exact");
+    expect(accepted.network).toBe("eip155:84532");
+    expect(accepted.maxTimeoutSeconds).toBe(300);
+    expect(typeof accepted.amount).toBe("string");
+    expect(typeof accepted.payTo).toBe("string");
+    expect(typeof accepted.asset).toBe("string");
+    expect(decoded.resource).toMatchObject({
+      mimeType: "application/json",
+    });
+    expect(
+      String((decoded.resource as { description?: string }).description),
+    ).toContain("BTC Insights");
     expect(settleCalls).toBe(0);
     expect(registryHits).toBe(0);
   });
@@ -191,7 +245,15 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       },
     );
     expect(response.status).toBe(402);
-    expect(response.headers.get("PAYMENT-REQUIRED")).toBeTruthy();
+    const paymentRequired =
+      response.headers.get("PAYMENT-REQUIRED") ||
+      response.headers.get("payment-required");
+    expect(paymentRequired).toBeTruthy();
+    const decoded = decodePaymentRequiredHeader(paymentRequired!);
+    const extensions = decoded.extensions as
+      { bazaar?: { info?: unknown; schema?: unknown } } | undefined;
+    expect(extensions?.bazaar?.info).toBeTruthy();
+    expect(extensions?.bazaar?.schema).toBeTruthy();
     const body = (await response.json()) as { error?: string };
     expect(body.error).toBe("payment_required");
     expect(settleCalls).toBe(0);

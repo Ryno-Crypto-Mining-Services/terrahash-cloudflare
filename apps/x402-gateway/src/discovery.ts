@@ -20,12 +20,31 @@ import {
  * via DistributiveOmit even though runtime + CDP docs require it for HTTP
  * routes. Keep an explicit local input and cast at the SDK boundary.
  */
-type HttpDiscoveryDeclaration = {
+type HttpGetDiscoveryDeclaration = {
   method: "GET";
   output: { example: Record<string, unknown> };
 };
 
-function declareHttpGetDiscovery(config: HttpDiscoveryDeclaration) {
+type HttpPostJsonDiscoveryDeclaration = {
+  method: "POST";
+  bodyType: "json";
+  input: Record<string, unknown>;
+  inputSchema: Record<string, unknown>;
+  output: {
+    example: Record<string, unknown>;
+    schema?: Record<string, unknown>;
+  };
+};
+
+function declareHttpGetDiscovery(config: HttpGetDiscoveryDeclaration) {
+  return declareDiscoveryExtension(
+    config as unknown as Parameters<typeof declareDiscoveryExtension>[0],
+  );
+}
+
+function declareHttpPostJsonDiscovery(
+  config: HttpPostJsonDiscoveryDeclaration,
+) {
   return declareDiscoveryExtension(
     config as unknown as Parameters<typeof declareDiscoveryExtension>[0],
   );
@@ -37,6 +56,145 @@ export const PAID_PING_DESCRIPTION =
 
 export const PAID_PRODUCT_DESCRIPTION =
   "TerraHash Bitcoin network overview snapshot via x402 exact USDC. Bounded rights-cleared read-only metrics with provenance fields.";
+
+/**
+ * Paid MCP session sale (`POST /v1/paid/mcp/btc-insights`). Declared as an
+ * HTTP POST JSON Bazaar resource (Agentic Market seller quickstart shape) so
+ * unpaid 402 `PAYMENT-REQUIRED` carries `extensions.bazaar` with
+ * `info.input` = tools/call request and `info.output.example` = JSON-RPC
+ * result. Official Bazaar/SDK: request → input, response → output (wizard
+ * samples that swap those fields are incorrect).
+ */
+export const PAID_MCP_BTC_INSIGHTS_DESCRIPTION =
+  "TerraHash BTC Insights paid MCP session over x402 exact USDC. Read-only Bitcoin network and market tools via streamable-http tools/call.";
+
+/** Representative allowlisted tool for Bazaar catalog + Agentic Market validate. */
+export const PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL =
+  "get_network_hashrate" as const;
+
+/** tools/call `params.arguments` example for get_network_hashrate. */
+export const PAID_MCP_BTC_INSIGHTS_TOOL_INPUT_EXAMPLE = {
+  sma: "30D",
+  span: "1M",
+} as const;
+
+/**
+ * Full JSON-RPC `tools/call` POST body advertised in `info.input.body`.
+ * This is the request agents should construct — not the response.
+ */
+export const PAID_MCP_BTC_INSIGHTS_REQUEST_BODY_EXAMPLE = {
+  jsonrpc: "2.0",
+  id: 1,
+  method: "tools/call",
+  params: {
+    name: PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
+    arguments: { ...PAID_MCP_BTC_INSIGHTS_TOOL_INPUT_EXAMPLE },
+  },
+} as const;
+
+/**
+ * JSON Schema for the tools/call request body (`schema.properties.input.body`
+ * via `declareDiscoveryExtension` inputSchema).
+ */
+export const PAID_MCP_BTC_INSIGHTS_REQUEST_BODY_SCHEMA = {
+  type: "object",
+  properties: {
+    jsonrpc: { type: "string", const: "2.0" },
+    id: {},
+    method: { type: "string", const: "tools/call" },
+    params: {
+      type: "object",
+      properties: {
+        name: {
+          type: "string",
+          const: PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
+        },
+        arguments: {
+          type: "object",
+          properties: {
+            sma: {
+              type: "string",
+              description: "SMA window for network hashrate (for example 30D).",
+            },
+            span: {
+              type: "string",
+              description: "Lookback span for the series (for example 1M).",
+            },
+          },
+          required: ["sma", "span"],
+          additionalProperties: false,
+        },
+      },
+      required: ["name", "arguments"],
+      additionalProperties: false,
+    },
+  },
+  required: ["jsonrpc", "method", "params"],
+  additionalProperties: false,
+} as const;
+
+/**
+ * Illustrative JSON-RPC success envelope for `info.output.example`.
+ * Descriptive snapshot only — not live market truth.
+ */
+export const PAID_MCP_BTC_INSIGHTS_OUTPUT_EXAMPLE = {
+  jsonrpc: "2.0",
+  id: 1,
+  result: {
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify({
+          resource: "btc.network_hashrate",
+          status: "ok",
+          data: {
+            sma: "30D",
+            span: "1M",
+            hashrate_eh: 650.2,
+            unit: "EH/s",
+          },
+          provenance: {
+            source: "btc-insights-mcp",
+            capability: "get_network_hashrate",
+          },
+        }),
+      },
+    ],
+  },
+} as const;
+
+/**
+ * JSON Schema for the illustrative JSON-RPC result (`output.schema` → embeds
+ * under bazaar `schema.properties.output.properties.example`).
+ */
+export const PAID_MCP_BTC_INSIGHTS_OUTPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    jsonrpc: { type: "string", const: "2.0" },
+    id: {},
+    result: {
+      type: "object",
+      properties: {
+        content: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              type: { type: "string" },
+              text: { type: "string" },
+            },
+            required: ["type", "text"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["content"],
+      additionalProperties: false,
+    },
+  },
+  required: ["jsonrpc", "result"],
+  additionalProperties: false,
+} as const;
 
 export const PAID_PING_OUTPUT_EXAMPLE = {
   status: "ok",
@@ -89,6 +247,34 @@ export function paidProductBazaarExtensions() {
     method: "GET",
     output: {
       example: { ...PAID_PRODUCT_OUTPUT_EXAMPLE },
+    },
+  });
+}
+
+/**
+ * Bazaar `extensions.bazaar` for unpaid 402 on paid MCP btc-insights.
+ *
+ * Worker adaptation of Agentic Market Express wizard wiring (no Express):
+ * `declareDiscoveryExtension` + session-gate `bazaarResourceServerExtension`.
+ * Orientation (official Bazaar/SDK — wizard scaffolds swap these incorrectly):
+ * - `info.input` = tools/call request (POST JSON body)
+ * - `inputSchema` = tools/call request schema
+ * - `info.output.example` = illustrative JSON-RPC result
+ * - `output.schema` = result schema (SDK embeds under bazaar.schema)
+ */
+export function paidMcpBtcInsightsBazaarExtensions() {
+  return declareHttpPostJsonDiscovery({
+    method: "POST",
+    bodyType: "json",
+    input: { ...PAID_MCP_BTC_INSIGHTS_REQUEST_BODY_EXAMPLE },
+    inputSchema: {
+      ...(PAID_MCP_BTC_INSIGHTS_REQUEST_BODY_SCHEMA as Record<string, unknown>),
+    },
+    output: {
+      example: { ...PAID_MCP_BTC_INSIGHTS_OUTPUT_EXAMPLE },
+      schema: {
+        ...(PAID_MCP_BTC_INSIGHTS_OUTPUT_SCHEMA as Record<string, unknown>),
+      },
     },
   });
 }
