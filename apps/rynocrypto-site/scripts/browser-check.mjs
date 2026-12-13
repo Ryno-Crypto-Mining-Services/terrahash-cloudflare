@@ -14,6 +14,11 @@ const browser = await chromium.launch({
 });
 const expectedContacts = [
   "https://x.com/RynoMining",
+  "https://x.com/TerraHashIntel",
+  "https://www.moltbook.com/u/ryno_cryptoclaw",
+  "https://www.facebook.com/people/Ryno-Crypto-Mining-Services/61583538154575/",
+  "https://www.youtube.com/channel/UCQxX-_FZ8NUIFK1MdSse2AQ",
+  "https://github.com/Ryno-Crypto-Mining-Services/",
   "https://bsky.app/profile/rynocrypto.bsky.social",
   "https://www.linkedin.com/company/109889068/",
   "mailto:contact@rynocrypto.com",
