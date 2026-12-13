@@ -44,11 +44,11 @@ explorer and builds the Option B envelope; stale/unavailable → ≥400 so
 
 **Checked-in Wrangler defaults (F-06 / TA-242):**
 
-| Env             | Settle / network / ping               | Product flags   | Paid MCP `btc-insights`                       | Session settle arm                               | Notes                                                                                                        |
-| --------------- | ------------------------------------- | --------------- | --------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| local (default) | `stub` / `eip155:8453` / `$0.01`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | `X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`     | Offline / dry-run safe                                                                                       |
-| **staging**     | **`cdp` / `eip155:84532` / `$0.001`** | **both `true`** | **`X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`** | **`X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`** | Mint-smoke overlay (402 unpaid); CDP session settle is a separate founder arm (Gate 2)                       |
-| production      | `stub` / `eip155:8453` / `$0.01`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | `false`                                          | **Fail-closed** checked-in; live arm may set `cdp` + `MAINNET_OPT_IN`; paid-MCP needs Q4 flags + code unlock |
+| Env             | Settle / network / ping               | Product flags   | Paid MCP `btc-insights`                       | Session settle arm                               | Notes                                                                                        |
+| --------------- | ------------------------------------- | --------------- | --------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| local (default) | `stub` / `eip155:8453` / `$0.001`     | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | `X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`     | Offline / dry-run safe                                                                       |
+| **staging**     | **`cdp` / `eip155:84532` / `$0.001`** | **both `true`** | **`X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`** | **`X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`** | Mint-smoke overlay (402 unpaid); CDP session settle is a separate founder arm (Gate 2)       |
+| production      | `cdp` / `eip155:8453` / `$0.001`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`     | `X402_PAID_MCP_SESSION_SETTLE_ENABLED=true`      | Live Path B pin (`MAINNET_OPT_IN=true`); product settle stays off; durable session ledger on |
 
 Merging checked-in staging defaults does **not** authorize apply/deploy.
 **Elvis yes is still required** before any `wrangler deploy` / settings
@@ -111,20 +111,32 @@ checked-in `btc-insights` row), `POST /v1/paid/{mcp|agent}/:slug` can sell a
 to the private mcp-gateway-registry gateway via allowlisted
 **`REGISTRY_GATEWAY_BASE_URL`** (never caller-supplied; **`ORIGIN_BASE_URL`
 stays forbidden**). The checked-in `paid-routes.json` keeps every row
-`enabled=false`. Runtime enablement also requires the staging Sepolia + CDP
-pin (`X402_NETWORK=eip155:84532` and `X402_SETTLE_MODE=cdp`); a stray flag on
-production (stub + mainnet) stays fail-closed. While the overlay is active and
-`X402_PAID_MCP_SESSION_SETTLE_ENABLED` is off, the Worker uses a
-**challenge-only** payment gate (unpaid session-opening → **402**, no
-verify/settle) so IdP mint smoke is distinguishable from the old disabled-row 404. When Elvis arms `X402_PAID_MCP_SESSION_SETTLE_ENABLED=true` with CDP
-secrets on Sepolia, session-opening `tools/call` uses CDP Path B
-verify+settle (`tx:{hash}` settle_ref) and can report Autopilot entitlement
-via `onGrantCreated` when `X402_ENTITLEMENT_REPORT_ENABLED=true`. **Free** MCP
-methods (`initialize`, `tools/list`, …) stay **404** under the overlay (no
-unpaid registry proxy). Base mainnet session challenge/settle opens only when
-`X402_MAINNET_OPT_IN=true` (same gate as product / `resolveCdpConfig`); the
-overlay pins session Exact to `$0.01` (10_000 atomic USDC) on mainnet. Diagnostic
-ping stays Exact-distinct at `$0.001` when Path B is armed.
+`enabled=false`. Runtime overlay still requires CDP settle mode plus either
+Sepolia or mainnet with `X402_MAINNET_OPT_IN=true`. Production wrangler pins
+those live flags so a deploy cannot reset the paid route to stub. Staging may
+leave `X402_PAID_MCP_SESSION_SETTLE_ENABLED` off (challenge-only 402 after
+IdP mint). When session settle is armed with CDP secrets, session-opening
+`tools/call` uses CDP Path B verify+settle (`tx:{hash}` settle_ref) and can
+report Autopilot entitlement via `onGrantCreated` when
+`X402_ENTITLEMENT_REPORT_ENABLED=true`.
+
+**Pricing:** `$0.01` USDC (10_000 atomic) buys a **1-hour session of 10
+tool calls** (`$0.001` per call). The opening `tools/call` counts as call 1;
+the 11th call in the window is a fresh 402. Do **not** lower the Exact
+amount to `$0.001` — that collides with diagnostic ping under the unique-
+amount guard. Product settle at `$0.01` stays disabled beside session.
+
+**Free handshake:** overlay (`allowFreeForward=false`) never proxies unpaid
+`initialize` / `tools/list` / `ping` / `notifications/initialized` to the
+registry with the shared Keycloak credential (TA-303). Those methods are
+answered locally as JSON (tools/list from a checked-in snapshot filtered to
+`allowedTools`). Only `tools/call` is payment-gated. Stock MCP clients send
+`Accept: application/json, text/event-stream`; the Worker accepts that
+combined header (and `application/json` / `application/*` / `*/*` / absent)
+and always replies `Content-Type: application/json`. SSE-only Accept is
+**406**. Base mainnet session challenge/settle opens only when
+`X402_MAINNET_OPT_IN=true`; the overlay pins session Exact to `$0.01`
+(10_000 atomic USDC). Diagnostic ping stays Exact-distinct at `$0.001`.
 
 **Gate 2 arming — Exact price collision:** Exact EVM authorizations bind
 amount+payTo, not resource URL. Session settle fail-closes (**503**) when the
@@ -150,7 +162,12 @@ short-lived RS256 `client_assertion` (unique `jti`) per token request from
 [`docs/handoff/x402-registry-ansible.md`](./handoff/x402-registry-ansible.md).
 
 **Layer B:** Worker-signed session JWT (`x402.session:<kind>:<slug>`); never
-forwarded upstream. Counters keyed by `jti`.
+forwarded upstream. Counters keyed by `jti`. After a successful opening
+`tools/call`, the Worker returns that JWT in `X-TerraHash-Session-Token`.
+The client must send the same header as a **bearer token on every later
+call** in the session; the Worker verifies the signature, `jti`, slug, and
+price, then increments the durable call counter. Do not treat the JWT as
+an MCP `Mcp-Session-Id` (that header is stripped both ways).
 
 **Signed payment-context header (Worker → registry):** envelope fields
 `slug`, `payer`, `settle_ref`, `session_exp`, `aud`, `jti`, `sig` (HMAC).
@@ -163,17 +180,17 @@ consumers must verify with `verifySignedPaymentHeader` and:
    `createJtiReplayGuard` is in-memory only (tests / single-isolate); do not
    treat it as multi-instance production storage.
 
-Defaults keep settle stubbed and every new price row `enabled=false`. Live
-sale also waits on Keycloak client registration (ADR conflict e) and an
-**enabled** durable session ledger (code path exists; wrangler binding still
-default-off — see below). `apps/edge-gateway` is unchanged in MVP.
+Defaults keep the **local** wrangler env stubbed and every new price row
+`enabled=false`. Production wrangler pins the live CDP/mainnet paid-MCP arm
+plus the durable session ledger so a config-keyed deploy cannot disarm the
+sale. `apps/edge-gateway` is unchanged in MVP.
 
-### Durable session ledger (default-off)
+### Durable session ledger
 
-| Flag / binding               | Default (checked-in wrangler) | Role                                                             |
-| ---------------------------- | ----------------------------- | ---------------------------------------------------------------- |
-| `X402_SESSION_STORE_BACKEND` | unset → **memory**            | `memory` (isolate-local) or `durable` (DO-backed `SessionStore`) |
-| `SESSION_LEDGER`             | **not declared**              | Durable Object namespace for class `SessionLedgerDO`             |
+| Flag / binding               | Checked-in wrangler                                                    | Role                                                             |
+| ---------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `X402_SESSION_STORE_BACKEND` | local/staging unset → **memory**; **production = `durable`**           | `memory` (isolate-local) or `durable` (DO-backed `SessionStore`) |
+| `SESSION_LEDGER`             | local/staging **not declared**; **production binds `SessionLedgerDO`** | Durable Object namespace for class `SessionLedgerDO`             |
 
 **Behavior:** Grant idempotency key is `payer\|idem\|kind\|slug\|price`. Counters
 are keyed by Layer B `jti`. Revoke is supported. When
@@ -181,10 +198,11 @@ are keyed by Layer B `jti`. Revoke is supported. When
 fails, paid session paths **fail closed** (503). Free MCP methods never touch
 the store and stay unaffected.
 
-**Registry Accept rewrite:** the public Worker may reject client
-`Accept: text/event-stream` (`streaming_not_supported`), and Gate 2 clients
-often send `Accept: application/json` only. Before registry forward, the Worker
-sets `Accept: application/json, text/event-stream` so FastMCP Streamable HTTP
+**Registry Accept rewrite:** the public Worker accepts combined
+`application/json, text/event-stream` (stock MCP streamable-HTTP) and
+JSON-only / wildcard Accept; SSE-only is **406** (`not_acceptable`). Before
+registry forward, the Worker sets
+`Accept: application/json, text/event-stream` so FastMCP Streamable HTTP
 (btc-insights) does not answer `406 Not Acceptable` after a successful CDP
 settle. If the registry still replies with `text/event-stream` /
 `application/x-ndjson`, the Worker **fail-closes** to JSON `502 upstream_error`
@@ -323,8 +341,15 @@ Elvis yes.
 
 **How to enable (Elvis yes only — this doc does not authorize deploy):**
 
-1. Add to the target wrangler env (staging/production) — do **not** merge this
-   into the default-off checked-in config without explicit approval:
+Production wrangler already pins the durable binding, sqlite migration
+(`session-ledger-v1` / `new_sqlite_classes: ["SessionLedgerDO"]`), and
+`X402_SESSION_STORE_BACKEND=durable`. The first authorized production
+deploy creates the Durable Object. Missing binding or RPC still **fail
+closes** paid paths (503). Staging/local stay memory unless the same
+block is added there:
+
+1. Staging (optional) — do **not** copy into the default local env without
+   explicit approval:
 
 ```jsonc
 {
@@ -348,7 +373,8 @@ Elvis yes.
 }
 ```
 
-2. Ensure `SessionLedgerDO` remains exported from `apps/x402-gateway/src/index.ts`.
+2. Ensure `SessionLedgerDO` remains exported from `apps/x402-gateway/src/index.ts`
+   and continues to extend `DurableObject` from `cloudflare:workers`.
 3. Deploy only with separate founder/Elvis approval. Local Vitest uses an
    in-memory DO/KV shim — no account credentials required.
 

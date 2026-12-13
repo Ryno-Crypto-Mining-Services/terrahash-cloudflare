@@ -50,7 +50,7 @@ function btcRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
     enabled: true,
     gatewayPath: "/registry/btc-insights/",
     sessionWindowSeconds: 3600,
-    sessionCallCap: 100,
+    sessionCallCap: 10,
     sessionRateLimit: 10,
     requiredScope: "mcp-servers-restricted/btc-insights",
     ...overrides,
@@ -110,12 +110,16 @@ function mockServer(opts: {
     async buildPaymentRequirements() {
       return requirements;
     },
-    async createPaymentRequiredResponse() {
+    async createPaymentRequiredResponse(
+      _requirements: unknown,
+      resource?: { description?: string },
+    ) {
       return {
         x402Version: 2,
         error: "Payment required",
         resource: { url: "https://worker.test/v1/paid/mcp/btc-insights" },
         accepts: requirements,
+        description: resource?.description,
       };
     },
     findMatchingRequirements(_available: unknown, payload: PaymentPayload) {
@@ -357,8 +361,20 @@ describe("createCdpSessionPaymentGate", () => {
     const res = response as Response;
     expect(res.status).toBe(402);
     expect(res.headers.get("PAYMENT-REQUIRED")).toBeTruthy();
-    const body = (await res.json()) as { error?: string };
+    const body = (await res.json()) as {
+      error?: string;
+      session?: { call_cap?: number };
+      accepts?: { description?: string };
+    };
     expect(body.error).toBe("payment_required");
+    expect(body.session?.call_cap).toBe(10);
+    expect(body.accepts?.description).toContain("10 tool calls");
+    const paymentRequired = res.headers.get("PAYMENT-REQUIRED");
+    expect(paymentRequired).toBeTruthy();
+    const decoded = JSON.parse(atob(paymentRequired as string)) as {
+      description?: string;
+    };
+    expect(decoded.description).toContain("10 tool calls");
   });
 
   it("verifies + settles payment and returns SessionPaymentProof", async () => {

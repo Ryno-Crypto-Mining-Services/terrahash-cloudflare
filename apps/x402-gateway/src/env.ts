@@ -174,13 +174,13 @@ export type WorkerEnv = {
   /**
    * Session store backend: `memory` (default) or `durable`.
    * `durable` requires wrangler binding `SESSION_LEDGER` (Durable Object).
-   * Default-off in checked-in wrangler — see docs/x402-gateway.md.
+   * Production wrangler pins durable; local/staging stay memory.
    */
   X402_SESSION_STORE_BACKEND?: string;
   /**
    * Durable Object namespace for Layer B session ledger.
-   * Present only when Elvis enables the SESSION_LEDGER binding in wrangler.
-   * Typed loosely so typecheck works while the binding stays disabled.
+   * Production wrangler declares SESSION_LEDGER; local/staging omit it.
+   * Typed loosely so typecheck works without the default-env binding.
    * Stub dispatch goes through Reflect (no literal fetch call site).
    */
   SESSION_LEDGER?: {
@@ -263,7 +263,8 @@ export function productDeliveryReady(env: WorkerEnv): boolean {
  * - Base Sepolia (`eip155:84532`), or
  * - Base mainnet (`eip155:8453`) with `X402_MAINNET_OPT_IN=true`
  *   (mirrors product Gate B1 / resolveCdpConfig).
- * Checked-in production Wrangler vars stay stub + MCP flags false; a stray
+ * Production wrangler pins the live CDP + mainnet + MCP flags; runtime still
+ * fail-closes without CDP secrets. Staging uses Sepolia. A stray
  * `…_ENABLED=true` without CDP + (Sepolia | mainnet+opt-in) still fails closed.
  */
 export function paidMcpBtcInsightsEnabled(env: WorkerEnv): boolean {
@@ -608,7 +609,7 @@ export function idpClientIdForKind(
 /**
  * Session store backend flag. Unset / anything other than `durable` → memory.
  * Enabling durable does not deploy a binding — wrangler must also declare
- * SESSION_LEDGER (left disabled in checked-in config).
+ * SESSION_LEDGER (production env pins both; missing binding fail-closes).
  */
 export function sessionStoreBackend(env: WorkerEnv): "memory" | "durable" {
   return trim(env.X402_SESSION_STORE_BACKEND).toLowerCase() === "durable"

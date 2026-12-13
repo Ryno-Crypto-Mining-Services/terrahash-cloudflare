@@ -90,6 +90,7 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
+          Accept: "application/json, text/event-stream",
           "Mcp-Method": "tools/call",
         },
         body: JSON.stringify({
@@ -127,11 +128,21 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
 
     const body = (await response.json()) as {
       error?: string;
-      accepts?: { network?: string; price?: string; resource?: string };
+      session?: { call_cap?: number };
+      accepts?: {
+        network?: string;
+        price?: string;
+        resource?: string;
+        description?: string;
+      };
     };
     expect(body.error).toBe("payment_required");
     expect(body.accepts?.network).toBe("eip155:8453");
     expect(body.accepts?.price).toBe(MAINNET_PAID_MCP_SESSION_PRICE);
     expect(body.accepts?.resource).toBe("/v1/paid/mcp/btc-insights");
+    expect(body.session?.call_cap).toBe(10);
+    expect(body.accepts?.description).toContain("10 tool calls");
+    const resource = decoded.resource as { description?: string };
+    expect(String(resource.description)).toContain("10 tool calls");
   });
 });

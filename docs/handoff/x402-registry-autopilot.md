@@ -25,9 +25,10 @@ cross-check without a Cloudflare-only table.
   `put` / `increment` / `revoke`).
 - Idempotency key: `payer|idem|kind|slug|price`.
 - Counters: by Layer B `jti`.
-- Backend flag: `X402_SESSION_STORE_BACKEND=memory|durable` (default memory).
-- Binding: `SESSION_LEDGER` → class `SessionLedgerDO` — **not** declared in
-  checked-in wrangler; enable steps in `docs/x402-gateway.md`.
+- Backend flag: `X402_SESSION_STORE_BACKEND=memory|durable` (local/staging
+  default memory; production wrangler pins `durable`).
+- Binding: `SESSION_LEDGER` → class `SessionLedgerDO` — declared on the
+  production wrangler env; enable/deploy steps in `docs/x402-gateway.md`.
 - Fail closed when durable configured but binding missing / RPC unreachable.
 - Free MCP methods do not call the store (unaffected).
 

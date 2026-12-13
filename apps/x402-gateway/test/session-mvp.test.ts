@@ -20,7 +20,7 @@ import {
   classifyMethod,
   parseJsonRpcBody,
   assertMethodHeaderMatch,
-  rejectsStreamingAccept,
+  acceptsJson,
 } from "../src/mcp-method";
 import {
   validatePaidRoutes,
@@ -134,6 +134,11 @@ describe("paid-routes schema", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.rows.every((r) => r.enabled === false)).toBe(true);
+      const btc = result.rows.find(
+        (row) => row.kind === "mcp" && row.slug === "btc-insights",
+      );
+      expect(btc?.sessionCallCap).toBe(10);
+      expect(btc?.sessionWindowSeconds).toBe(3600);
     }
   });
 
@@ -275,10 +280,12 @@ describe("mcp method classification", () => {
     );
   });
 
-  it("rejects batches and method mismatches / streaming", () => {
+  it("rejects batches and method mismatches; SSE-only Accept is not JSON", () => {
     expect(parseJsonRpcBody([{ method: "ping" }]).ok).toBe(false);
     expect(assertMethodHeaderMatch("ping", "tools/call").ok).toBe(false);
-    expect(rejectsStreamingAccept("text/event-stream")).toBe(true);
+    expect(acceptsJson("text/event-stream")).toBe(false);
+    expect(acceptsJson("application/json, text/event-stream")).toBe(true);
+    expect(acceptsJson("application/json;q=0, text/event-stream")).toBe(false);
   });
 });
 
@@ -942,8 +949,14 @@ describe("session handler acceptance", () => {
       },
     );
     expect(res?.status).toBe(402);
-    const body = (await res?.json()) as { error?: string };
+    const body = (await res?.json()) as {
+      error?: string;
+      session?: { call_cap?: number };
+      accepts?: { description?: string };
+    };
     expect(body.error).toBe("payment_required");
+    expect(body.session?.call_cap).toBe(10);
+    expect(body.accepts?.description).toContain("10 tool calls");
   });
 
   it("unpaid empty POST challenges 402 before JSON-RPC body validation", async () => {
@@ -1115,8 +1128,19 @@ describe("session handler acceptance", () => {
         allowFreeForward: false,
       },
     );
-    expect(res?.status).toBe(404);
+    expect(res?.status).toBe(200);
     expect(forwarded).toBe(0);
+    expect(res?.headers.get("content-type") ?? "").toContain(
+      "application/json",
+    );
+    const body = (await res?.json()) as {
+      jsonrpc?: string;
+      result?: { protocolVersion?: string; capabilities?: unknown };
+    };
+    expect(body.jsonrpc).toBe("2.0");
+    expect(body.result?.protocolVersion).toBeTruthy();
+    expect(body.result?.capabilities).toEqual({ tools: {} });
+    expect(res?.headers.get("mcp-session-id")).toBeNull();
   });
 
   it("GET on enabled btc-insights is 405 (POST-only session path)", async () => {
@@ -1328,7 +1352,9 @@ describe("session handler acceptance", () => {
       "rid-9",
       deps,
     );
-    expect(stream?.status).toBe(400);
+    expect(stream?.status).toBe(406);
+    const streamBody = (await stream?.json()) as { error?: string };
+    expect(streamBody.error).toBe("not_acceptable");
 
     const mismatch = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {

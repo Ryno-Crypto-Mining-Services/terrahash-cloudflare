@@ -2,6 +2,7 @@
  * Durable session ledger — Vitest with in-memory DO/KV shim (no live Cloudflare).
  */
 
+import { DurableObject } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
   createInMemoryDurableSessionStore,
@@ -258,6 +259,21 @@ describe("in-memory durable shim SessionStore", () => {
 });
 
 describe("SessionLedgerDO fetch handler", () => {
+  it("extends the DurableObject runtime base", () => {
+    expect(Object.getPrototypeOf(SessionLedgerDO)).toBe(DurableObject);
+    const doInstance = new SessionLedgerDO({
+      storage: {
+        async get() {
+          return undefined;
+        },
+        async put() {
+          return;
+        },
+      },
+    });
+    expect(doInstance).toBeInstanceOf(DurableObject);
+  });
+
   it("serves RPC through classic DO constructor + Map storage", async () => {
     const map = new Map<string, unknown>();
     let alarmAt: number | null = null;

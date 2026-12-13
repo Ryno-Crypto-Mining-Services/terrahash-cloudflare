@@ -26,15 +26,16 @@ Public-hostname apply steps and Elvis OK asks:
 | `origin.api.rynocrypto.com`                                             | Tunnel nexus origin    |
 | `mcp.rynocrypto.com` / `a2a.rynocrypto.com` / `insights.rynocrypto.com` | Tunnel product slots   |
 
-**Settle note:** **Production** deploy keeps `X402_SETTLE_MODE=stub`,
-`X402_MAINNET_OPT_IN=false`, product flags false, and
-`MONETIZATION_GATEWAY_MODE=stub`. **Staging** checked-in Wrangler vars pin the
-live Sepolia CDP arm (`cdp` / `eip155:84532` / ping `$0.001` / dual product
-flags `true`) so config-keyed values survive `wrangler deploy --keep-vars`
-(TA-239: `--keep-vars` still uploads keys present in `wrangler.json`).
-Merging those defaults does **not** deploy; **Elvis yes** is still required
-before any staging or production apply. Billable CDP settle stays off until
-Elvis sets Worker secrets + wallet and authorizes arm/redeploy. Bazaar
+**Settle note:** **Production** checked-in Wrangler vars pin the live Base
+mainnet CDP arm (`X402_SETTLE_MODE=cdp`, `X402_NETWORK=eip155:8453`,
+`X402_MAINNET_OPT_IN=true`, paid MCP + session settle + entitlement report
+`true`, product flags still `false`, `MONETIZATION_GATEWAY_MODE=stub`) so a
+config-keyed deploy cannot disarm the paid route (TA-239: `--keep-vars`
+still uploads keys present in `wrangler.json`). **Staging** pins the live
+Sepolia CDP arm (`cdp` / `eip155:84532` / ping `$0.001` / dual product
+flags `true`). Merging those defaults does **not** deploy; **Elvis yes** is
+still required before any staging or production apply. Billable CDP settle
+needs Worker secrets + wallet (already present on live production). Bazaar
 indexing and retail Coinbase MCP curated admission require separate authorized
 steps (see `docs/runbooks/x402-opt-in-verification.md`). MG Path A stays
 future/gated.
@@ -44,9 +45,10 @@ future/gated.
 `--keep-vars` does **not** preserve dashboard/runtime values for keys that
 also appear in `wrangler.json`. It only skips deleting vars absent from
 config; config-defined keys are still uploaded on deploy. That is why
-staging checked-in defaults must match the intended Sepolia CDP arm — a
-code-only staging deploy otherwise briefly resets settle to stub / mainnet
-CAIP-2 / product flags false until a settings PATCH recovers the arm.
+staging checked-in defaults must match the intended Sepolia CDP arm, and
+production checked-in defaults must match the live Base-mainnet paid-MCP
+arm — a code-only deploy otherwise resets those keys to whatever is in
+`wrangler.json`.
 
 ## Preflight
 
@@ -59,7 +61,7 @@ CAIP-2 / product flags false until a settings PATCH recovers the arm.
 | Legacy brand DNS  | `terrahash-x402.rynocrypto.com` (do not treat as canonical; may still be 522)                               |
 | Worker            | `terrahash-x402-gateway-production`                                                                         |
 
-## 1) Deploy Path B-capable Worker (still stub)
+## 1) Deploy Path B-capable Worker (production pins live CDP)
 
 ```sh
 export CLOUDFLARE_API_TOKEN=...   # Proton account token; do not paste into chat
@@ -68,11 +70,11 @@ npm ci
 npm run deploy -w @terrahash/x402-gateway -- --env production
 ```
 
-Smoke:
+Smoke (`/healthz` omits credential/arming booleans such as `path_b_armed`):
 
 ```sh
 curl -fsS https://terrahash-x402-gateway-production.elvis-nuno.workers.dev/healthz
-# expect x402_settle_mode=stub, path_b_armed=false, monetization_gateway_mode=stub
+# expect x402_settle_mode=cdp, monetization_gateway_mode=stub
 ```
 
 ## 2) Canonical public hostname

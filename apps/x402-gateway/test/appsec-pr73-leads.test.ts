@@ -4,7 +4,7 @@
  *
  * Worker entrypoint (index.ts flag→overlay, allowFreeForward, challenge-only gate)
  * is covered by Cloudflare SELF.fetch in `paid-mcp-btc-insights.test.ts` (merged
- * with #73): tools/call → 402 after IdP; initialize → 404 zero IdP/registry.
+ * with #73): tools/call → 402 after IdP; initialize → local JSON zero IdP/registry.
  * This file locks session-handler / env unit behavior; do not duplicate SELF here.
  */
 import { beforeEach, describe, expect, it } from "vitest";
@@ -38,7 +38,7 @@ function btcRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
     enabled: false,
     gatewayPath: "/registry/btc-insights/",
     sessionWindowSeconds: 3600,
-    sessionCallCap: 100,
+    sessionCallCap: 10,
     sessionRateLimit: 10,
     requiredScope: "mcp-servers-restricted/btc-insights",
     allowedTools: [
@@ -126,7 +126,7 @@ describe("#73 L1 — overlay closes free MCP (no IdP/registry)", () => {
     expect(classifyMethod("tools/call", "mcp").kind).toBe("session_opening");
   });
 
-  it("allowFreeForward=false: initialize/tools/list → 404; zero IdP; zero forward", async () => {
+  it("allowFreeForward=false: initialize/tools/list/ping → local JSON; zero IdP; zero forward", async () => {
     let idpCalls = 0;
     let forwarded = 0;
     const deps = overlayMintSmokeDeps({
@@ -155,7 +155,10 @@ describe("#73 L1 — overlay closes free MCP (no IdP/registry)", () => {
         `rid-closed-${method}`,
         deps,
       );
-      expect(res?.status).toBe(404);
+      expect(res?.status).toBe(200);
+      expect(res?.headers.get("content-type") ?? "").toContain(
+        "application/json",
+      );
     }
     expect(idpCalls).toBe(0);
     expect(forwarded).toBe(0);

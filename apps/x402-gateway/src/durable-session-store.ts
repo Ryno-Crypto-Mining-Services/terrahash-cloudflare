@@ -2,10 +2,10 @@
  * Durable SessionStore client (DO-backed) + fail-closed + memory shim.
  *
  * Feature flag: `X402_SESSION_STORE_BACKEND=durable` plus binding
- * `SESSION_LEDGER`. Both are default-off in wrangler. When durable is
- * selected but the binding is missing or RPC fails → fail closed for paid
- * paths (throws SessionStoreUnavailableError). Free methods never call the
- * store, so they stay unaffected.
+ * `SESSION_LEDGER`. Production wrangler pins both; local/staging stay
+ * memory. When durable is selected but the binding is missing or RPC
+ * fails → fail closed for paid paths (throws SessionStoreUnavailableError).
+ * Free methods never call the store, so they stay unaffected.
  *
  * Autopilot `packages/entitlement` remains SSOT. This store is the Worker's
  * durable Layer B enforcement cache; entitlement-report intake is advisory

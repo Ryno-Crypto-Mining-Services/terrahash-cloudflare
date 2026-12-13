@@ -4,7 +4,7 @@
  * In-memory impl is for tests / single-isolate demos only.
  * Durable Object path: `DurableSessionStore` + `SessionLedgerDO` behind
  * `X402_SESSION_STORE_BACKEND=durable` and binding `SESSION_LEDGER`
- * (default-off in wrangler — see docs/x402-gateway.md).
+ * (production wrangler pins both; local/staging stay memory).
  * Autopilot packages/entitlement remains SSOT; Worker store is enforcement
  * cache (+ advisory entitlement-report sync when that flag is on).
  *

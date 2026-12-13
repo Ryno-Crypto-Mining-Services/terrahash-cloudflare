@@ -1,0 +1,325 @@
+[
+  {
+    "name": "calculate_mining_economics",
+    "description": "Read-only BTC Insights calculate mining economics snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_asic_break_even_cost",
+    "description": "Read-only BTC Insights asic break even cost snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_asic_energy_calc",
+    "description": "Read-only BTC Insights asic energy calc snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_asic_hashrate_costs",
+    "description": "Read-only BTC Insights asic hashrate costs snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_asic_manufacturers",
+    "description": "Read-only BTC Insights asic manufacturers snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_asic_models",
+    "description": "Read-only BTC Insights asic models snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_asic_price_index",
+    "description": "Read-only BTC Insights asic price index snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_asic_price_per_model",
+    "description": "Read-only BTC Insights asic price per model snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_asic_roi",
+    "description": "Read-only BTC Insights asic roi snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_bitcoin_price",
+    "description": "Read-only BTC Insights bitcoin price snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_braiins_spot_bars",
+    "description": "Read-only BTC Insights braiins spot bars snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_braiins_spot_orderbook",
+    "description": "Read-only BTC Insights braiins spot orderbook snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_braiins_spot_settings",
+    "description": "Read-only BTC Insights braiins spot settings snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_braiins_spot_stats",
+    "description": "Read-only BTC Insights braiins spot stats snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_braiins_spot_trades",
+    "description": "Read-only BTC Insights braiins spot trades snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_coingecko_btc_coin",
+    "description": "Read-only BTC Insights coingecko btc coin snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_coingecko_btc_history",
+    "description": "Read-only BTC Insights coingecko btc history snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_coingecko_btc_market_chart",
+    "description": "Read-only BTC Insights coingecko btc market chart snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_coingecko_btc_market_chart_range",
+    "description": "Read-only BTC Insights coingecko btc market chart range snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_coingecko_btc_markets",
+    "description": "Read-only BTC Insights coingecko btc markets snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_coingecko_btc_ohlc",
+    "description": "Read-only BTC Insights coingecko btc ohlc snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_coingecko_btc_price",
+    "description": "Read-only BTC Insights coingecko btc price snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_coingecko_btc_tickers",
+    "description": "Read-only BTC Insights coingecko btc tickers snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_coingecko_global",
+    "description": "Read-only BTC Insights coingecko global snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_coingecko_ping",
+    "description": "Read-only BTC Insights coingecko ping snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_current_hashprice",
+    "description": "Current Bitcoin hashprice in the requested currency and hash unit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "currency": {
+          "type": "string"
+        },
+        "hashunit": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_derivatives_orderbook",
+    "description": "Read-only BTC Insights derivatives orderbook snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_electricity_overview",
+    "description": "Read-only BTC Insights electricity overview snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_electricity_price_per_sector",
+    "description": "Read-only BTC Insights electricity price per sector snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_energy_consumption_index",
+    "description": "Read-only BTC Insights energy consumption index snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_hashprice",
+    "description": "Read-only BTC Insights hashprice snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_hashprice_volatility",
+    "description": "Read-only BTC Insights hashprice volatility snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_network_blocktime",
+    "description": "Read-only BTC Insights network blocktime snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_network_difficulty",
+    "description": "Read-only BTC Insights network difficulty snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_network_difficulty_adjustment",
+    "description": "Read-only BTC Insights network difficulty adjustment snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_network_hashrate",
+    "description": "Bitcoin network hashrate SMA over a lookback span.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sma": {
+          "type": "string",
+          "description": "SMA window (for example 30D)."
+        },
+        "span": {
+          "type": "string",
+          "description": "Lookback span (for example 1M)."
+        }
+      },
+      "required": ["sma", "span"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_network_overview",
+    "description": "Read-only BTC Insights network overview snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "get_pool_hashrate",
+    "description": "Read-only BTC Insights pool hashrate snapshot.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  }
+]

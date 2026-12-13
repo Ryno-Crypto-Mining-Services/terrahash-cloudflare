@@ -165,6 +165,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
+          Accept: "application/json, text/event-stream",
           "Mcp-Method": "tools/call",
         },
         body: JSON.stringify({
@@ -230,7 +231,15 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     });
     expect(
       String((decoded.resource as { description?: string }).description),
-    ).toContain("BTC Insights");
+    ).toContain("10 tool calls");
+    const body = (await response.json()) as {
+      error?: string;
+      session?: { call_cap?: number };
+      accepts?: { description?: string };
+    };
+    expect(body.error).toBe("payment_required");
+    expect(body.session?.call_cap).toBe(10);
+    expect(body.accepts?.description).toContain("10 tool calls");
     expect(settleCalls).toBe(0);
     expect(registryHits).toBe(0);
   });
@@ -505,7 +514,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     }
   });
 
-  it("keeps free initialize closed under settle arm (no registry)", async () => {
+  it("answers unpaid initialize locally under settle arm (no registry)", async () => {
     const response = await SELF.fetch(
       "https://worker.test/v1/paid/mcp/btc-insights",
       {
@@ -521,7 +530,17 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
         }),
       },
     );
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type") ?? "").toContain(
+      "application/json",
+    );
+    expect(response.headers.get("mcp-session-id")).toBeNull();
+    const body = (await response.json()) as {
+      jsonrpc?: string;
+      result?: { protocolVersion?: string };
+    };
+    expect(body.jsonrpc).toBe("2.0");
+    expect(body.result?.protocolVersion).toBeTruthy();
     expect(registryHits).toBe(0);
     expect(settleCalls).toBe(0);
   });
