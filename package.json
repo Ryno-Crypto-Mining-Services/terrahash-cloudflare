@@ -18,12 +18,13 @@
     "test:scripts": "node --test scripts/*.test.mjs",
     "build": "npm run build -w @terrahash/edge-gateway && npm run build -w @terrahash/x402-gateway && npm run build -w @terrahash/registry-gateway-proxy",
     "validate:config": "node scripts/validate-config.mjs && node scripts/validate-x402-config.mjs && node scripts/validate-registry-gateway-proxy-config.mjs",
+    "validate:configuration-rules": "node scripts/validate-configuration-rules.mjs",
     "validate:workflows": "node scripts/validate-workflows.mjs",
     "validate:copilot": "node scripts/validate-copilot.mjs",
     "skills:check": "node scripts/validate-skills.mjs",
     "skills:sync": "node scripts/sync-cloudflare-skills.mjs",
     "skills:update:stage": "node scripts/stage-skills-update.mjs",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build && npm run verify -w @terrahash/rynocrypto-site && npm run validate:config && npm run validate:workflows && npm run validate:copilot && npm run skills:check"
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build && npm run verify -w @terrahash/rynocrypto-site && npm run validate:config && npm run validate:configuration-rules && npm run validate:workflows && npm run validate:copilot && npm run skills:check"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.9.2",

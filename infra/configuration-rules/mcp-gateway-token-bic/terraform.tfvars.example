@@ -1,0 +1,4 @@
+# Copy to an ignored local terraform.tfvars when planning/importing.
+# Credentials: CLOUDFLARE_API_TOKEN (Zone Config Rules Edit) — never commit tokens.
+# After first `terraform init`, commit `.terraform.lock.hcl` for this module.
+zone_id = "3e37525faa29709ca15b87f739c881cb"
