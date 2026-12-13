@@ -946,6 +946,105 @@ describe("session handler acceptance", () => {
     expect(body.error).toBe("payment_required");
   });
 
+  it("unpaid empty POST challenges 402 before JSON-RPC body validation", async () => {
+    let idpCalls = 0;
+    const baseIdp = mockIdp();
+    const originalGet = baseIdp.getAccessToken.bind(baseIdp);
+    baseIdp.getAccessToken = (async (...args) => {
+      idpCalls += 1;
+      return originalGet(...args);
+    }) as typeof baseIdp.getAccessToken;
+
+    const deps = {
+      rows: [enabledRow()],
+      store: new InMemorySessionStore(),
+      forwarder: mockForwarder(() => new Response("should-not-forward")),
+      idpFor: () => baseIdp,
+      paymentGate: createChallengeOnlyPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+
+    const empty = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "",
+      }),
+      "rid-empty-post",
+      deps,
+    );
+    expect(empty?.status).toBe(402);
+    const emptyBody = (await empty?.json()) as {
+      error?: string;
+      accepts?: { resource?: string; price?: string };
+    };
+    expect(emptyBody.error).toBe("payment_required");
+    expect(emptyBody.accepts?.resource).toBe("/v1/paid/mcp/dummy-fixture");
+    expect(emptyBody.accepts?.price).toBe("$0.01");
+    expect(idpCalls).toBe(0);
+
+    const missingMethod = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1 }),
+      }),
+      "rid-missing-method",
+      deps,
+    );
+    expect(missingMethod?.status).toBe(402);
+    const missingBody = (await missingMethod?.json()) as { error?: string };
+    expect(missingBody.error).toBe("payment_required");
+    expect(idpCalls).toBe(0);
+  });
+
+  it("paid invalid body still returns 400 (body validation retained)", async () => {
+    const deps = {
+      rows: [enabledRow()],
+      store: new InMemorySessionStore(),
+      forwarder: mockForwarder(() => new Response("should-not-forward")),
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+
+    // PAYMENT-SIGNATURE marks the request paid for early body gating
+    // (gate verify is never reached when JSON-RPC parse fails).
+    const paidEmpty = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "PAYMENT-SIGNATURE": "test-payment-present",
+        },
+        body: "",
+      }),
+      "rid-paid-empty",
+      deps,
+    );
+    expect(paidEmpty?.status).toBe(400);
+    const paidEmptyBody = (await paidEmpty?.json()) as { error?: string };
+    expect(paidEmptyBody.error).toBe("invalid_json");
+
+    const paidMissingMethod = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "PAYMENT-SIGNATURE": "test-payment-present",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1 }),
+      }),
+      "rid-paid-missing-method",
+      deps,
+    );
+    expect(paidMissingMethod?.status).toBe(400);
+    const paidMissingBody = (await paidMissingMethod?.json()) as {
+      error?: string;
+    };
+    expect(paidMissingBody.error).toBe("missing_jsonrpc_method");
+  });
+
   it("stub payment gate stays 404 after IdP (ambiguous without challenge-only)", async () => {
     const rows = withPaidRouteEnvOverrides(
       [
@@ -1203,6 +1302,7 @@ describe("session handler acceptance", () => {
     );
     expect(forged?.status).toBe(400);
 
+    // Unpaid invalid JSON-RPC (batch) challenges 402 before body errors.
     const batch = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
@@ -1212,7 +1312,9 @@ describe("session handler acceptance", () => {
       "rid-8",
       deps,
     );
-    expect(batch?.status).toBe(400);
+    expect(batch?.status).toBe(402);
+    const batchBody = (await batch?.json()) as { error?: string };
+    expect(batchBody.error).toBe("payment_required");
 
     const stream = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {

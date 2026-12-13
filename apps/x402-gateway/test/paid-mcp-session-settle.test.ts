@@ -181,6 +181,24 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(registryHits).toBe(0);
   });
 
+  it("unpaid empty POST still 402 with PAYMENT-REQUIRED when settle armed", async () => {
+    const response = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "",
+      },
+    );
+    expect(response.status).toBe(402);
+    expect(response.headers.get("PAYMENT-REQUIRED")).toBeTruthy();
+    const body = (await response.json()) as { error?: string };
+    expect(body.error).toBe("payment_required");
+    expect(settleCalls).toBe(0);
+    expect(verifyCalls).toBe(0);
+    expect(registryHits).toBe(0);
+  });
+
   it("rejects tools/call without params.name before 402", async () => {
     const response = await SELF.fetch(
       "https://worker.test/v1/paid/mcp/btc-insights",

@@ -104,6 +104,31 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
     expect(response.headers.get("X-Request-ID")).toBeTruthy();
   });
 
+  it("empty POST /v1/paid/mcp/btc-insights returns 402 without IdP mint", async () => {
+    expect(tokenProbes).toHaveLength(0);
+
+    const response = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "",
+      },
+    );
+
+    expect(tokenProbes).toHaveLength(0);
+    expect(response.status).toBe(402);
+    const body = (await response.json()) as {
+      error?: string;
+      accepts?: { price?: string; network?: string; resource?: string };
+    };
+    expect(body.error).toBe("payment_required");
+    expect(body.accepts?.resource).toBe("/v1/paid/mcp/btc-insights");
+    expect(body.accepts?.network).toBe("eip155:84532");
+    expect(body.accepts?.price).toBe("$0.01");
+    expect(response.headers.get("X-Request-ID")).toBeTruthy();
+  });
+
   it("keeps other disabled paid MCP rows 404 under the same staging pin", async () => {
     const response = await SELF.fetch(
       "https://worker.test/v1/paid/mcp/dummy-fixture",
