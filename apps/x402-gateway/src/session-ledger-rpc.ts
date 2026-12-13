@@ -7,6 +7,9 @@
  *
  * AppSec: expired grants keep their idempotency index (and a spent grant
  * row) so replayed payment proofs cannot remint a fresh window/cap.
+ * Cap-exhausted but unexpired grants stay on the same index for the same
+ * reason: replaying that paydigest must not mint a second grant or settle
+ * twice. A distinct PAYMENT-SIGNATURE (new digest) opens a fresh grant.
  */
 
 import { buildSessionIdempotencyKey } from "./session-idempotency";
@@ -160,6 +163,9 @@ export async function executeSessionLedgerOp(
       );
       const jti = await kv.get(idemKeyStorage(key));
       if (!jti) {
+        // No spent/live row for this paydigest — caller may put a new grant
+        // (including after a previous session hit the call cap under a
+        // different digest).
         return null;
       }
       const grant = await readGrant(kv, jti);

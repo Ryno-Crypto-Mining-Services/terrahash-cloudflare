@@ -620,6 +620,8 @@ describe("upstream headers + allowlist", () => {
       "Access-Control-Allow-Credentials": "true",
       "PAYMENT-RESPONSE": "forged-v2-settle",
       "X-PAYMENT-RESPONSE": "forged-v1-settle",
+      "X-TerraHash-Session-Calls-Remaining": "99",
+      "X-TerraHash-Session-Expires-At": "2099-01-01T00:00:00.000Z",
     });
     const sanitized = sanitizeUpstreamResponseHeaders(source);
     expect(sanitized.get("content-type")).toBe("application/json");
@@ -630,6 +632,8 @@ describe("upstream headers + allowlist", () => {
     expect(sanitized.get("access-control-allow-credentials")).toBeNull();
     expect(sanitized.get("payment-response")).toBeNull();
     expect(sanitized.get("x-payment-response")).toBeNull();
+    expect(sanitized.get("x-terrahash-session-calls-remaining")).toBeNull();
+    expect(sanitized.get("x-terrahash-session-expires-at")).toBeNull();
   });
 
   it("strips registry-injected settle headers on free hop", async () => {
@@ -1664,6 +1668,8 @@ describe("session handler acceptance", () => {
       deps,
     );
     expect(capped?.status).toBe(402);
+    const cappedBody = (await capped!.json()) as { reason?: string };
+    expect(cappedBody.reason).toBe("session_call_cap_reached");
 
     const claims = buildLayerBClaims({
       payerCaip10: "eip155:84532:0xabc",
@@ -1691,6 +1697,8 @@ describe("session handler acceptance", () => {
       deps,
     );
     expect(wrongSlug?.status).toBe(402);
+    const wrongBody = (await wrongSlug!.json()) as { reason?: string };
+    expect(wrongBody.reason).toBe("session_invalid");
   });
 
   it("refuses remint after revoke for the same payment proof", async () => {
@@ -1742,7 +1750,10 @@ describe("session handler acceptance", () => {
       "rid-revoke-remint",
       deps,
     );
-    expect(remint?.status).toBe(402);
+    expect(remint?.status).toBe(401);
+    const remintBody = (await remint!.json()) as { error?: string };
+    expect(remintBody.error).toBe("session_revoked");
+    expect(remint!.headers.get("PAYMENT-REQUIRED")).toBeNull();
   });
 
   it("scopes idempotency to kind+slug (no cross-product reuse)", async () => {
