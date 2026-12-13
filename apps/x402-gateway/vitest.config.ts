@@ -168,13 +168,14 @@ export default defineConfig({
                 MONETIZATION_GATEWAY_MODE: "stub",
                 SERVICE_NAME: "x402-gateway",
                 // Q4 unlock: mainnet + MAINNET_OPT_IN + MCP C3/C4 flags.
-                // Ping/product stay $0.01; session overlays to $0.001.
+                // Session listing $0.01 (10000 atomic); ping Exact-distinct $0.001.
+                // Product settle stays off here — same Exact as session.
                 X402_NETWORK: "eip155:8453",
-                X402_PRICE: "$0.01",
+                X402_PRICE: "$0.001",
                 X402_PRODUCT_PRICE: "$0.01",
                 X402_MAINNET_OPT_IN: "true",
-                X402_PRODUCT_ENABLED: "true",
-                X402_PRODUCT_DELIVERY_READY: "true",
+                X402_PRODUCT_ENABLED: "false",
+                X402_PRODUCT_DELIVERY_READY: "false",
                 X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
                 X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
                 REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",

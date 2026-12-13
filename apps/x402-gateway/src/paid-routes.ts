@@ -250,7 +250,7 @@ export type PaidRouteEnvOverrides = {
   network?: Caip2Network;
   /**
    * Optional Exact USD for the overlaid btc-insights session row. On Base
-   * mainnet, pass a price Exact-distinct from ping/product (both `$0.01` live).
+   * mainnet, pin `$0.01` (10000 atomic); keep ping Exact-distinct (`$0.001`).
    */
   sessionPrice?: string;
 };

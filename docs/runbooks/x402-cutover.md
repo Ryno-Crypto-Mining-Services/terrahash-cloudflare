@@ -142,8 +142,9 @@ npx wrangler secret put CDP_FACILITATOR_ENDPOINT --name terrahash-x402-gateway-p
 9. Production paid MCP: code unlock (Q4) admits Base mainnet session
    challenge/settle when `X402_PAID_MCP_*` flags + `X402_MAINNET_OPT_IN` + CDP
    resolve (mirrors product Gate B1). Overlay remaps `btc-insights` row network
-   to Worker `X402_NETWORK` and session Exact to `$0.001` on mainnet so it does
-   not collide with live ping/product `$0.01`. Checked-in Wrangler MCP flags stay
+   to Worker `X402_NETWORK` and session Exact to `$0.01` (10000 atomic) on
+   mainnet; keep diagnostic ping at `$0.001` for Exact isolation (product at
+   `$0.01` cannot arm settle beside session). Checked-in Wrangler MCP flags stay
    false; **Q4 C3–C6 PATCH + separate deploy OK** remain separate from the code
    PR. **Do not settle** from the unlock PR.
 

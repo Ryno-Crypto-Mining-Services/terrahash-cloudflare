@@ -129,6 +129,18 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
     expect(response.headers.get("X-Request-ID")).toBeTruthy();
   });
 
+  it("GET /v1/paid/mcp/btc-insights stays 405 (POST-only; validate with method POST)", async () => {
+    const response = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      { method: "GET" },
+    );
+    expect(response.status).toBe(405);
+    expect(response.headers.get("Allow")).toBe("POST");
+    const body = (await response.json()) as { error?: string };
+    expect(body.error).toBe("method_not_allowed");
+    expect(tokenProbes).toHaveLength(0);
+  });
+
   it("keeps other disabled paid MCP rows 404 under the same staging pin", async () => {
     const response = await SELF.fetch(
       "https://worker.test/v1/paid/mcp/dummy-fixture",

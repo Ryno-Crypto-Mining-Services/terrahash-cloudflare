@@ -71,7 +71,7 @@ loopback for local demos).
 ## Production paid MCP challenge (reference)
 
 When a host hits production paid MCP without payment, expect HTTP **402**
-Exact on `eip155:8453` for **1000** atomic USDC (**$0.001**) at
+Exact on `eip155:8453` for **10000** atomic USDC (**$0.01**) at
 `POST https://x402.rynocrypto.com/v1/paid/mcp/btc-insights`. Paid calls must
 use a real allowlisted `tools/call` with `params.name` (for example
 `get_network_hashrate`). This client still stops on 402; it does not settle.

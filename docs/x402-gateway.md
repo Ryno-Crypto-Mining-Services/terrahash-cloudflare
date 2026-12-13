@@ -123,24 +123,22 @@ via `onGrantCreated` when `X402_ENTITLEMENT_REPORT_ENABLED=true`. **Free** MCP
 methods (`initialize`, `tools/list`, …) stay **404** under the overlay (no
 unpaid registry proxy). Base mainnet session challenge/settle opens only when
 `X402_MAINNET_OPT_IN=true` (same gate as product / `resolveCdpConfig`); the
-overlay remaps session Exact to `$0.001` on mainnet so it does not collide with
-live ping/product `$0.01`.
+overlay pins session Exact to `$0.01` (10_000 atomic USDC) on mainnet. Diagnostic
+ping stays Exact-distinct at `$0.001` when Path B is armed.
 
 **Gate 2 arming — Exact price collision:** Exact EVM authorizations bind
 amount+payTo, not resource URL. Session settle fail-closes (**503**) when the
 session row shares an Exact USD amount with any other Path B settle SKU:
 
 - **Diagnostic ping** (`X402_PRICE`, always settle-registered when Path B is
-  armed) — staging ping is `$0.001`.
+  armed) — keep at `$0.001` (staging and mainnet Path B).
 - **HTTP product** (`X402_PRODUCT_PRICE`) when product dual flags are on —
-  staging product is `$0.01`; `paid-routes.json` `btc-insights` is also
-  `$0.01`.
+  product is `$0.01`, same Exact as `btc-insights` session — do not arm product
+  settle beside session settle.
 
-Before enabling `X402_PAID_MCP_SESSION_SETTLE_ENABLED`, choose a session USD
-price distinct from **both** ping and (if product stays armed) product. Do not
-treat “move session to `$0.001` to avoid product” as safe — that collides with
-ping. Path-only `resource.url` is rejected; clients must echo the absolute
-server-authored session resource URL.
+Before enabling `X402_PAID_MCP_SESSION_SETTLE_ENABLED`, keep ping Exact-distinct
+from session (`$0.01` / 10000 atomic). Path-only `resource.url` is rejected;
+clients must echo the absolute server-authored session resource URL.
 
 **Layer A:** Keycloak `client_credentials` as `x402-worker-mcp` /
 `x402-worker-agent` (path-scoped `mcp-servers-restricted/*` only; realm/host
@@ -210,8 +208,8 @@ replay after intake is healthy — no re-settle.
 returns `503 entitlement_ledger_unavailable` **without** delivering MCP
 (AppSec G6: do not advertise Layer B while Autopilot ledger rejected).
 That means a buyer can pay on-chain and still see 503 if Autopilot Exact
-SKU allowlists reject the evidence (e.g. session `1000` atomic while
-nexus only expected ping `10000`). Mitigations: (1) keep Autopilot
+SKU allowlists reject the evidence (e.g. session `10000` atomic while
+nexus only expected ping `1000`). Mitigations: (1) keep Autopilot
 `AUTOPILOT_CDP_EXPECTED_*` allowlists aligned with live Worker SKUs
 (comma-separated amounts/networks/pay_tos); (2) recover via paydigest
 replay once intake is healthy (no new EIP-3009); (3) **refund / free

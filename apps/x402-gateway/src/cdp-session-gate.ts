@@ -18,6 +18,11 @@ import {
 import { HTTPFacilitatorClient, x402ResourceServer } from "@x402/core/server";
 import type { PaymentPayload, SettleResponse } from "@x402/core/types";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
+import { bazaarResourceServerExtension } from "@x402/extensions/bazaar";
+import {
+  PAID_MCP_BTC_INSIGHTS_DESCRIPTION,
+  paidMcpBtcInsightsBazaarExtensions,
+} from "./discovery";
 import type { CdpRuntimeConfig } from "./env";
 import { jsonResponse } from "./response";
 import type { PaidRouteRow } from "./paid-routes";
@@ -69,6 +74,10 @@ export async function getOrCreateSessionCdpServer(
     return sessionServerCache.server;
   }
 
+  // Wizard Express wiring adapted to Workers: HTTPFacilitatorClient +
+  // x402ResourceServer + ExactEvmScheme + bazaarResourceServerExtension.
+  // Facilitator base is Coinbase `.../platform/v2/x402` (official SDK default),
+  // not x402.org and not the wizard's `.../x402/facilitator` client suffix.
   const facilitatorConfig = createFacilitatorConfig(
     config.apiKeyId,
     config.apiKeySecret,
@@ -81,6 +90,10 @@ export async function getOrCreateSessionCdpServer(
     config.network,
     new ExactEvmScheme(),
   );
+  // Match @x402/hono auto-register so Bazaar declarations enrich consistently.
+  if (!server.hasExtension("bazaar")) {
+    server.registerExtension(bazaarResourceServerExtension);
+  }
   const ready = server.initialize();
   sessionServerCache = { fingerprint, server, ready };
   try {
@@ -610,14 +623,22 @@ export function createCdpSessionPaymentGate(
 
     const signatureHeader = extractPaymentSignature(request);
     if (!signatureHeader) {
+      const bazaarExtensions =
+        row.kind === "mcp" && row.slug === "btc-insights"
+          ? paidMcpBtcInsightsBazaarExtensions()
+          : undefined;
       const paymentRequired = await server.createPaymentRequiredResponse(
         requirements,
         {
           url: resourceUrl,
-          description: `Session access to ${row.kind}/${row.slug}`,
+          description:
+            row.kind === "mcp" && row.slug === "btc-insights"
+              ? PAID_MCP_BTC_INSIGHTS_DESCRIPTION
+              : `Session access to ${row.kind}/${row.slug}`,
           mimeType: "application/json",
         },
         "Payment required",
+        bazaarExtensions,
       );
       return challenge402(
         row,
