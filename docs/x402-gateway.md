@@ -78,27 +78,27 @@ alone. Mainnet requires `X402_MAINNET_OPT_IN=true`.
 
 ## Secrets (Worker secrets — never Wrangler vars / never commit)
 
-| Binding                                  | Role                                                                                                                                         |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CDP_API_KEY`                            | CDP API key id (alias `CDP_API_KEY_ID`)                                                                                                      |
-| `CDP_API_SECRET`                         | CDP API key secret (alias `CDP_API_KEY_SECRET`)                                                                                              |
-| `CDP_FACILITATOR_ENDPOINT`               | Optional; default `https://api.cdp.coinbase.com/platform/v2/x402`                                                                            |
-| `PAY_TO_ADDRESS`                         | USDC receiving wallet (`0x…`); alias `X402_PAY_TO`                                                                                           |
-| `X402_ENTITLEMENT_INTAKE_URL`            | Autopilot intake URL (required when reporting enabled). https host must be `origin.api.rynocrypto.com` (loopback http for local tests only)  |
-| `X402_ENTITLEMENT_SHARED_SECRET`         | Worker→Autopilot HMAC secret (required when reporting enabled; never sent plaintext — timestamp + signature only; aligns with Autopilot #60) |
-| `CF_ACCESS_CLIENT_ID`                    | Optional Access service-token Client ID for intake behind Cloudflare Access (`origin.api`). Pair with secret — both or neither               |
-| `CF_ACCESS_CLIENT_SECRET`                | Optional Access service-token Client Secret → `CF-Access-Client-Secret`. Required with Client ID for Access-gated intake                     |
-| `REGISTRY_GATEWAY_BASE_URL`              | Allowlisted registry gateway base (session forward). Not `ORIGIN_BASE_URL`.                                                                  |
-| `REGISTRY_GATEWAY` (service binding)     | Optional same-account Worker Fetcher for settle-armed registry hops only (TA-345). Default-off; wrangler `service` name is the ops pin.      |
-| `KEYCLOAK_TOKEN_URL` / `KEYCLOAK_ISSUER` | Keycloak token/issuer URLs (bindings; do not hardcode host)                                                                                  |
-| `X402_IDP_PRIVATE_KEY_MCP`               | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-mcp` (required for live client-jwt)                                               |
-| `X402_IDP_PRIVATE_KEY_AGENT`             | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-agent`                                                                            |
-| `X402_IDP_JWKS_KID_MCP` / `_AGENT`       | Optional JWKS `kid` embedded in assertion header (must match uploaded JWKS)                                                                  |
-| `X402_IDP_CLIENT_SECRET_MCP` / `_AGENT`  | Deprecated local/test `client_secret` only — live Keycloak client-jwt rejects secret-only POSTs                                              |
-| `X402_IDP_CLIENT_SECRET`                 | Deprecated shared secret — **unused by auth wiring** (no per-kind fallback; AppSec #55 L1); not valid for live client-jwt                    |
-| `X402_IDP_CLIENT_ASSERTION*`             | **Deprecated / ignored** — static assertion replay breaks Keycloak 26 single-use `jti`                                                       |
-| `X402_SESSION_SIGNING_KEY`               | HMAC key for Layer B session JWTs (required to arm paid session path)                                                                        |
-| `X402_PAYMENT_CONTEXT_SIGNING_KEY`       | HMAC key for signed payer/settle upstream header (not Layer B; required to arm paid session path — fail-closed if missing; never unsigned)   |
+| Binding                                  | Role                                                                                                                                                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CDP_API_KEY`                            | CDP API key id (alias `CDP_API_KEY_ID`)                                                                                                                                                                 |
+| `CDP_API_SECRET`                         | CDP API key secret (alias `CDP_API_KEY_SECRET`)                                                                                                                                                         |
+| `CDP_FACILITATOR_ENDPOINT`               | Optional; default `https://api.cdp.coinbase.com/platform/v2/x402`                                                                                                                                       |
+| `PAY_TO_ADDRESS`                         | USDC receiving wallet (`0x…`); alias `X402_PAY_TO`                                                                                                                                                      |
+| `X402_ENTITLEMENT_INTAKE_URL`            | Autopilot intake URL (required when reporting enabled). https host must be `origin.api.rynocrypto.com` (loopback http for local tests only)                                                             |
+| `X402_ENTITLEMENT_SHARED_SECRET`         | Worker→Autopilot HMAC secret (required when reporting enabled; never sent plaintext — timestamp + signature only; aligns with Autopilot #60)                                                            |
+| `CF_ACCESS_CLIENT_ID`                    | Optional Access service-token Client ID for intake behind Cloudflare Access (`origin.api`). Pair with secret — both or neither                                                                          |
+| `CF_ACCESS_CLIENT_SECRET`                | Optional Access service-token Client Secret → `CF-Access-Client-Secret`. Required with Client ID for Access-gated intake                                                                                |
+| `REGISTRY_GATEWAY_BASE_URL`              | Allowlisted registry gateway base (session forward). Not `ORIGIN_BASE_URL`.                                                                                                                             |
+| `REGISTRY_GATEWAY` (service binding)     | Same-account Worker Fetcher for settle-armed registry hops only (TA-345). Staging/production wrangler pin it; default/local omit it. `service` name is the ops pin. First apply remains approval-gated. |
+| `KEYCLOAK_TOKEN_URL` / `KEYCLOAK_ISSUER` | Keycloak token/issuer URLs (bindings; do not hardcode host)                                                                                                                                             |
+| `X402_IDP_PRIVATE_KEY_MCP`               | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-mcp` (required for live client-jwt)                                                                                                          |
+| `X402_IDP_PRIVATE_KEY_AGENT`             | PKCS#8 PEM — mint fresh `private_key_jwt` for `x402-worker-agent`                                                                                                                                       |
+| `X402_IDP_JWKS_KID_MCP` / `_AGENT`       | Optional JWKS `kid` embedded in assertion header (must match uploaded JWKS)                                                                                                                             |
+| `X402_IDP_CLIENT_SECRET_MCP` / `_AGENT`  | Deprecated local/test `client_secret` only — live Keycloak client-jwt rejects secret-only POSTs                                                                                                         |
+| `X402_IDP_CLIENT_SECRET`                 | Deprecated shared secret — **unused by auth wiring** (no per-kind fallback; AppSec #55 L1); not valid for live client-jwt                                                                               |
+| `X402_IDP_CLIENT_ASSERTION*`             | **Deprecated / ignored** — static assertion replay breaks Keycloak 26 single-use `jti`                                                                                                                  |
+| `X402_SESSION_SIGNING_KEY`               | HMAC key for Layer B session JWTs (required to arm paid session path)                                                                                                                                   |
+| `X402_PAYMENT_CONTEXT_SIGNING_KEY`       | HMAC key for signed payer/settle upstream header (not Layer B; required to arm paid session path — fail-closed if missing; never unsigned)                                                              |
 
 ## Registry session sale (MVP)
 
@@ -296,7 +296,8 @@ handoff still applies
 2. **Same-account Worker service binding (optional, settle-armed only):**
    wrangler `services[].service` must name another Worker in the **same
    Cloudflare account**. Staging pins
-   `terrahash-registry-gateway-proxy-staging`
+   `terrahash-registry-gateway-proxy-staging`; production pins
+   `terrahash-registry-gateway-proxy-production`
    (`apps/registry-gateway-proxy`) which rebuilds the allowlisted
    `mcp-gateway.rynocrypto.com` URL after the binding hop (service bindings
    may rewrite the Request hostname). The proxy is default-deny: path must
@@ -323,8 +324,12 @@ mark; session-reuse does not re-post under the same `settle_id`. MCP
 session DELETE **405** is treated as successful teardown.
 That script name is the ops identity pin. HTTP service bindings
 **cannot** target an arbitrary external hostname or URL — use hostname
-split for non-Worker registry origins. Production remains unbound until
-Elvis yes.
+split for non-Worker registry origins. Production wrangler now pins
+`REGISTRY_GATEWAY` → `terrahash-registry-gateway-proxy-production` (same
+allowlisted host as `KEYCLOAK_TOKEN_URL`, so settle-armed isolation uses
+the Fetcher). Live already has this binding; the pin keeps a deploy from
+dropping it. **Elvis yes is still required** before the first wrangler
+apply.
 
 ```jsonc
 {
@@ -334,6 +339,20 @@ Elvis yes.
     {
       "binding": "REGISTRY_GATEWAY",
       "service": "terrahash-registry-gateway-proxy-staging",
+    },
+  ],
+}
+```
+
+```jsonc
+{
+  // Production pin — matches live terrahash-x402-gateway-production.
+  // Same-account Worker script (ops identity pin), not a hostname/URL.
+  // First apply remains approval-gated; this doc does not authorize deploy.
+  "services": [
+    {
+      "binding": "REGISTRY_GATEWAY",
+      "service": "terrahash-registry-gateway-proxy-production",
     },
   ],
 }
