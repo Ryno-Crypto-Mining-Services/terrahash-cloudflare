@@ -76,7 +76,7 @@ export async function getOrCreateSessionCdpServer(
 
   // Wizard Express wiring adapted to Workers: HTTPFacilitatorClient +
   // x402ResourceServer + ExactEvmScheme + bazaarResourceServerExtension.
-  // Facilitator base is CDP `.../platform/v2/x402` (official CDP_FACILITATOR_URL),
+  // Facilitator base is Coinbase `.../platform/v2/x402` (official SDK default),
   // not x402.org and not the wizard's `.../x402/facilitator` client suffix.
   const facilitatorConfig = createFacilitatorConfig(
     config.apiKeyId,
