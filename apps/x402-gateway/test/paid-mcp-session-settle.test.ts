@@ -222,7 +222,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(accepted.scheme).toBe("exact");
     expect(accepted.network).toBe("eip155:84532");
     expect(accepted.maxTimeoutSeconds).toBe(300);
-    expect(typeof accepted.amount).toBe("string");
+    expect(accepted.amount).toBe("10000");
     expect(typeof accepted.payTo).toBe("string");
     expect(typeof accepted.asset).toBe("string");
     expect(decoded.resource).toMatchObject({

@@ -137,7 +137,7 @@ from that page (or loopback for local demos).
 | Autopilot MCP `network_market_brief` | Not published |
 | Autopilot A2A `message/send` and `tasks/get` | Not published |
 | Free registry BTC Insights MCP | No x402 charge on the registry path |
-| Paid MCP `POST /v1/paid/mcp/btc-insights` (production) | Exact **1000** atomic USDC (**$0.001**) on `eip155:8453`, payTo ending `CaC4` |
+| Paid MCP `POST /v1/paid/mcp/btc-insights` (production) | Exact **10000** atomic USDC (**$0.01**) on `eip155:8453`, payTo ending `CaC4` |
 
 Product HTTP unpaid challenges use **10000** atomic (**$0.01**). That is a
 separate path and is not the open-for-business definition for this plugin.

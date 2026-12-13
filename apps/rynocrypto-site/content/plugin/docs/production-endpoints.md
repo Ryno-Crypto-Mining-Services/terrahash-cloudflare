@@ -29,7 +29,7 @@ admin diagnostics. They are not the customer front door.
 | Paid MCP path | `POST https://x402.rynocrypto.com/v1/paid/mcp/btc-insights` |
 | Unpaid challenge | HTTP **402** + Exact payment required |
 | Network | `eip155:8453` (Base mainnet) |
-| Amount | `1000` atomic USDC (**$0.001**) |
+| Amount | `10000` atomic USDC (**$0.01**) |
 | payTo | seller address ending in `CaC4` (last-4 only in docs) |
 
 Product HTTP routes (for example `GET /v1/paid/insights/network-overview`) use a

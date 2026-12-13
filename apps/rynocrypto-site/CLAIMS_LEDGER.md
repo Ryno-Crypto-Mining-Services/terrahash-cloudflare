@@ -1,6 +1,6 @@
 # Claims ledger: facility refresh
 
-Review date: 2026-12-11 UTC. Status: local implementation; verification results and gaps in REPORT.md; not deployed.
+Review date: 2026-12-13 UTC. Status: local implementation; verification results and gaps in REPORT.md; not deployed.
 Plugin evidence: 6adff2eb09bef6488f9024385382970a664aab35.
 Application evidence: local main 1a840443f0c52ff68dfa442da4e07c176d02f310, README read in full; no service execution performed.
 
@@ -17,7 +17,7 @@ Application evidence: local main 1a840443f0c52ff68dfa442da4e07c176d02f310, READM
 | URL placeholders and Autopilot loopback-only                                        | README Agent prompt                                                                       | Quote exact loopback rule. Broader private-network guidance in docs is flagged, not silently made client-supported.                   |
 | Host support labels                                                                 | docs/hosts.md and README Other hosts                                                      | Cursor Primary; Claude Desktop first-class docs; Claude Code Secondary; other four explicitly docs-only notes. No tested-host claims. |
 | Autopilot MCP/A2A tool prices                                                       | README Prices                                                                             | Not published. Do not invent prices.                                                                                                  |
-| Paid BTC Insights MCP 1000 atomic USDC / $0.001 on eip155:8453                      | README Prices and docs/production-endpoints.md at plugin SHA, reviewed 2026-12-11         | Distinct product and paid MCP path, not Autopilot price or automatic-payment capability. Documented reference, not live canary proof. |
+| Paid BTC Insights MCP 10000 atomic USDC / $0.01 on eip155:8453                      | README Prices and docs/production-endpoints.md at plugin SHA, reviewed 2026-12-13         | Distinct product and paid MCP path, not Autopilot price or automatic-payment capability. Documented reference, not live canary proof. |
 | Wallet check calls get_wallets only and reports presence; no payment/fund movement  | README Agent prompt; docs/x402-wallet.md                                                  | Installation safety instructions; no wallet connected and no wallet call made by site build.                                          |
 | Demo/live provenance preserved; skills do not grant permission                      | docs/security-and-provenance.md                                                           | Source-backed install guidance.                                                                                                       |
 | Beta application stored or notification sent                                        | No backend approved                                                                       | False in production; never claim. Default-disabled handler. Local dev validation explicitly non-persistent.                           |

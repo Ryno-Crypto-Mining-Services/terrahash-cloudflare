@@ -28,6 +28,14 @@ tracks Worker-local behavior.
   unavailable delivery stubs return ≥400 so settle would cancel (D2 harness);
   the live Worker still does not register the product route for payment.
 
+## Listing Exact (paid MCP)
+
+`POST /v1/paid/mcp/btc-insights` unpaid 402 `accepts[0]`: scheme `exact`,
+network `eip155:8453` (mainnet overlay), amount **`10000`** (`$0.01` USDC,
+6 decimals), asset Base USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`,
+existing payTo, `maxTimeoutSeconds` 300. Diagnostic ping stays `$0.001` so Exact
+SKUs do not collide when Path B is armed.
+
 ## Facilitator URL (CDP, not x402.org)
 
 Configured Worker / `@coinbase/x402` client base:

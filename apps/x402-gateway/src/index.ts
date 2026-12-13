@@ -240,8 +240,9 @@ async function handleFetch(
             }
           : {}),
       });
-      // Align overlaid row to Worker network; on mainnet remap session Exact
-      // away from live ping/product `$0.01` (Q4 C4 / Gate 2 arming).
+      // Align overlaid row to Worker network; on mainnet pin session Exact to
+      // MAINNET_PAID_MCP_SESSION_PRICE ($0.01 / 10000 atomic). Ping must stay
+      // Exact-distinct ($0.001) when Path B is armed (Q4 C4 / Gate 2).
       const workerNetwork = resolveConfiguredNetwork(
         env,
       ).toLowerCase() as Caip2Network;

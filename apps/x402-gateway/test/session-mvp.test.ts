@@ -231,13 +231,13 @@ describe("paid-routes schema", () => {
     const overlay = withPaidRouteEnvOverrides(result.rows, {
       enableBtcInsights: true,
       network: "eip155:8453",
-      sessionPrice: "$0.001",
+      sessionPrice: "$0.01",
     });
     const btc = findPaidRoute(overlay, "mcp", "btc-insights");
     expect(btc?.enabled).toBe(true);
     expect(btc?.network).toBe("eip155:8453");
-    expect(btc?.price).toBe("$0.001");
-    // Checked-in table unchanged.
+    expect(btc?.price).toBe("$0.01");
+    // Checked-in table unchanged (already $0.01 on Sepolia row).
     expect(findPaidRoute(result.rows, "mcp", "btc-insights")?.network).toBe(
       "eip155:84532",
     );

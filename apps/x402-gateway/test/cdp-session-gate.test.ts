@@ -522,11 +522,11 @@ describe("createCdpSessionPaymentGate", () => {
       config: {
         ...config,
         network: "eip155:8453",
-        // Live prod ping/product are $0.01; session must be Exact-distinct.
-        price: "$0.01",
+        // Session listing $0.01; ping Exact-distinct at $0.001. Product off.
+        price: "$0.001",
         productPrice: "$0.01",
-        productEnabled: true,
-        productDeliveryReady: true,
+        productEnabled: false,
+        productDeliveryReady: false,
       },
       getServer: async () => mockServer({}),
     });
@@ -534,7 +534,7 @@ describe("createCdpSessionPaymentGate", () => {
       request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
         method: "POST",
       }),
-      row: btcRow({ network: "eip155:8453", price: "$0.001" }),
+      row: btcRow({ network: "eip155:8453", price: "$0.01" }),
       requestId: "rid-mainnet",
     });
     expect(response).toBeInstanceOf(Response);
@@ -547,7 +547,7 @@ describe("createCdpSessionPaymentGate", () => {
     };
     expect(body.error).toBe("payment_required");
     expect(body.accepts?.network).toBe("eip155:8453");
-    expect(body.accepts?.price).toBe("$0.001");
+    expect(body.accepts?.price).toBe("$0.01");
   });
 
   it("fail-closes when mainnet session Exact collides with ping/product", async () => {

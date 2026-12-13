@@ -4,12 +4,12 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const SOURCE_SHA = "6adff2eb09bef6488f9024385382970a664aab35";
-export const VERIFIED_DATE = "2026-12-11";
+export const VERIFIED_DATE = "2026-12-13";
 export const PROMPT_HASH =
   "cefd2fc36bca788c2fe0fa95836ec0e561711ccfadb7c70f3799de27142a4736";
 export const SOURCE_HASHES = Object.freeze({
   "README.md":
-    "d46b93afe93394eb65fdc0f643748f6a0a723b03544fe83d6756cdae4cb84834",
+    "017d58d41a30b8dd5aae57dad3b0a5b7faf30056962eb1c5a65023f2616cec82",
   "docs/chatgpt.md":
     "46ca8d059f6f7cb8f8603f70144f7ae777e7532479f09d1db1383c182e9e872b",
   "docs/endpoints.md":
@@ -23,13 +23,13 @@ export const SOURCE_HASHES = Object.freeze({
   "docs/openclaw.md":
     "fd6ed485b0e42c3a94dfaaabefb385f083d08a97fe857a1a9da9efda4f34645c",
   "docs/production-endpoints.md":
-    "219e364765949d527813a3dfb06e9099ce7d1fd3ce3a927dab9a6933c54844d4",
+    "2a3f175247d4f426f8608da6a2e916d94d530ced7425a877dbf54fc4eced959d",
   "docs/protocol-pins.md":
     "ea35128105139d7cc796ac1b84d17d28a977e49b264bd31b269214cb10773a52",
   "docs/security-and-provenance.md":
     "6fdd3a5a60280287a4a8dfb87047f3a4811f47b45743a65de858a801cbcc8103",
   "docs/x402-wallet.md":
-    "9b57ac0a49510fe49f3bfb4448b77baf4ac093fc4aa5a245c233a616ec79aeda",
+    "bfe5fcb25214012b486850b853229db8134e816752ff1f137a151f483690f866",
   "plugins/terrahash-autopilot/pyproject.toml":
     "2aec746232a22f0309be838da0dbde431e351ce0d137a1f4dc8ce27886e24ea9",
 });
@@ -333,7 +333,7 @@ ${table(
     ["Free registry BTC Insights MCP", "No x402 charge on the registry path"],
     [
       "Paid MCP POST /v1/paid/mcp/btc-insights",
-      "Exact 1000 atomic USDC ($0.001) on eip155:8453 (Base mainnet), payTo ending CaC4",
+      "Exact 10000 atomic USDC ($0.01) on eip155:8453 (Base mainnet), payTo ending CaC4",
     ],
   ],
 )}
