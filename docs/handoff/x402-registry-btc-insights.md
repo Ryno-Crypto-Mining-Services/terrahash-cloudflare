@@ -20,11 +20,31 @@ in-origin. If `apps/x402-gateway` also sells per-session access to the
 ## Fixture row
 
 Cloudflare ships a disabled `btc-insights` price row + registry mirror entry
-in `paid-routes.json` (`enabled=false`). Staging may open the session path via
-Wrangler var `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true` **plus** the staging
-Sepolia/CDP pin (runtime overlay; table stays fail-closed). Production keeps
-that var `false` and is stub+mainnet, so a stray flag still fails closed.
-While the overlay is on, unpaid session-opening returns **402** via a
-challenge-only gate (no settle). Live settle / registry forward still require
-armed CDP session settle + Keycloak + session secrets — the flag alone is not
-a sale authorization.
+in `paid-routes.json` (`enabled=false`). Runtime overlay
+`X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true` plus CDP + (Sepolia **or** mainnet
+with `X402_MAINNET_OPT_IN`) opens the session path without baking
+`enabled=true` into the table.
+
+**Production wrangler** pins the live arm (`X402_SETTLE_MODE=cdp`,
+`X402_NETWORK=eip155:8453`, `X402_MAINNET_OPT_IN=true`, both paid-MCP flags
+true, `X402_ENTITLEMENT_REPORT_ENABLED=true`, ping `X402_PRICE=$0.001`,
+product `$0.01` but product flags false) so a deploy cannot reset those
+config-keyed vars to stub. **Staging** stays Sepolia mint-smoke (session
+settle flag false). Secrets stay Worker secrets, never wrangler vars.
+
+**Pricing:** `$0.01` USDC (10_000 atomic) buys a 1-hour session of **10**
+`tools/call` (`sessionCallCap=10`). The opening call counts as call 1.
+Exact amount stays `$0.01` so it does not collide with ping `$0.001`.
+
+**Handshake:** unpaid `initialize` / `tools/list` / `ping` /
+`notifications/initialized` are answered locally (no Keycloak, no registry
+proxy — TA-303). Stock MCP `Accept: application/json, text/event-stream`
+is accepted; the Worker always replies JSON. Only `tools/call` is
+payment-gated.
+
+**Session binding:** after pay, send the Worker-signed JWT from
+`X-TerraHash-Session-Token` on every later call. Production uses the
+durable `SESSION_LEDGER` object (`X402_SESSION_STORE_BACKEND=durable`);
+missing binding fail-closes. Live settle / registry forward still require
+CDP secrets + Keycloak + session signing keys — wrangler flags alone are
+not a sale authorization. Deploy remains Elvis-yes.

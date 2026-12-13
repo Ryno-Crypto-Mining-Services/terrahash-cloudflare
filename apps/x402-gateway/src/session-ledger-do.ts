@@ -5,7 +5,8 @@
  * `tsc` stay free of a live Workers runtime import. Wrangler accepts this
  * classic constructor `(state, env)` shape when the binding is enabled.
  *
- * Production wrangler leaves the binding disabled — see docs/x402-gateway.md.
+ * Production wrangler pins SESSION_LEDGER + X402_SESSION_STORE_BACKEND=durable.
+ * Local/staging stay memory. Missing binding or RPC still fail-closes.
  *
  * AppSec (PR #53):
  * - L1: persisted grants never include Layer B bearer JWTs; expired rows are

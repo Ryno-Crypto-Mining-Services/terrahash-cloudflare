@@ -76,7 +76,7 @@ import {
   resolvePaidRegistryFetchImpl,
 } from "./upstream/transport";
 
-/** Exported for wrangler when SESSION_LEDGER binding is enabled (default-off). */
+/** Exported for wrangler when SESSION_LEDGER binding is enabled (production). */
 export { SessionLedgerDO };
 
 /**
@@ -319,8 +319,9 @@ async function handleFetch(
         idpFor: (kind, scope) => keycloakClientFor(env, kind, scope),
         paymentGate,
         sessionSigningKey: signingKey,
-        // Overlay enablement must not open unpaid initialize/tools/list
-        // registry proxy (AppSec medium on TA-303).
+        // Overlay enablement must not proxy unpaid initialize/tools/list
+        // to the private registry (AppSec TA-303). Local handshake answers
+        // those methods; only tools/call stays payment-gated.
         allowFreeForward: !enableBtcInsights,
         ...(onGrantCreated ? { onGrantCreated } : {}),
         ...(onPaidUndelivered ? { onPaidUndelivered } : {}),

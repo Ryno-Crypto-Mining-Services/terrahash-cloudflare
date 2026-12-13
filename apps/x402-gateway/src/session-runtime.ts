@@ -29,7 +29,7 @@ export {
   resetSessionCdpServerCacheForTests,
 };
 
-/** One in-memory store per isolate — advisory only; not durable. */
+/** One in-memory store per isolate — used when durable backend is not selected. */
 export const InMemorySessionStoreSingleton = new InMemorySessionStore();
 
 /**

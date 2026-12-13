@@ -164,8 +164,8 @@ export function createRegistryOutboundHeaders(
 
 /**
  * True when registry Content-Type is SSE / NDJSON. Dual Accept is required for
- * FastMCP negotiation, but the public Worker must not pass streaming bodies to
- * clients that were refused `streaming_not_supported` (or sent JSON-only).
+ * FastMCP negotiation, but the public Worker always replies JSON (clients may
+ * send `Accept: application/json, text/event-stream`; SSE-only is 406).
  */
 export function isStreamingUpstreamContentType(
   contentType: string | null,

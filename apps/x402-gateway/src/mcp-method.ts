@@ -92,14 +92,33 @@ export function assertMethodHeaderMatch(
   return { ok: true };
 }
 
-/** Reject Accept headers that request SSE / streaming for paid routes. */
-export function rejectsStreamingAccept(accept: string | null): boolean {
-  if (!accept) {
-    return false;
+/**
+ * True when the client will accept a JSON body.
+ *
+ * Stock MCP streamable-HTTP clients send
+ * `Accept: application/json, text/event-stream`. The Worker always replies
+ * with `Content-Type: application/json` (upstream SSE is coerced). Allow an
+ * absent header, application/json, application/*, the star-star wildcard,
+ * or any combined list that includes a JSON-compatible type. Return false
+ * (caller 406) only when no JSON-compatible type is offered.
+ */
+export function acceptsJson(accept: string | null): boolean {
+  if (accept === null) {
+    return true;
   }
-  const lower = accept.toLowerCase();
-  return (
-    lower.includes("text/event-stream") ||
-    lower.includes("application/x-ndjson")
-  );
+  const trimmed = accept.trim();
+  if (trimmed.length === 0) {
+    return true;
+  }
+  for (const part of trimmed.split(",")) {
+    const mediaType = part.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+    if (
+      mediaType === "application/json" ||
+      mediaType === "application/*" ||
+      mediaType === "*/*"
+    ) {
+      return true;
+    }
+  }
+  return false;
 }

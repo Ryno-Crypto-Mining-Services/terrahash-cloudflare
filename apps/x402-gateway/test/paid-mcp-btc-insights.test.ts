@@ -162,7 +162,7 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
     expect(tokenProbes).toHaveLength(0);
   });
 
-  it("keeps free MCP methods closed (no registry proxy) under overlay", async () => {
+  it("answers unpaid initialize locally (no registry proxy) under overlay", async () => {
     let registryHits = 0;
     const previousFetch = globalThis.fetch;
     globalThis.fetch = (async (
@@ -193,9 +193,134 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
           }),
         },
       );
-      expect(response.status).toBe(404);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type") ?? "").toContain(
+        "application/json",
+      );
+      expect(response.headers.get("mcp-session-id")).toBeNull();
+      const body = (await response.json()) as {
+        jsonrpc?: string;
+        result?: { protocolVersion?: string };
+      };
+      expect(body.jsonrpc).toBe("2.0");
+      expect(body.result?.protocolVersion).toBeTruthy();
       expect(registryHits).toBe(0);
       expect(tokenProbes).toHaveLength(0);
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+  });
+
+  it("combined Accept handshake stays local JSON; tools/call is still 402", async () => {
+    let registryHits = 0;
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/registry/btc-insights")) {
+        registryHits += 1;
+        return new Response("should-not-forward", { status: 200 });
+      }
+      return previousFetch(input, init);
+    }) as typeof fetch;
+
+    const accept = "application/json, text/event-stream";
+    try {
+      for (const method of ["initialize", "tools/list", "ping"] as const) {
+        const response = await SELF.fetch(
+          "https://worker.test/v1/paid/mcp/btc-insights",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              Accept: accept,
+              "Mcp-Method": method,
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method,
+              ...(method === "initialize"
+                ? {
+                    params: {
+                      protocolVersion: "2025-06-18",
+                      capabilities: {},
+                      clientInfo: { name: "test", version: "1" },
+                    },
+                  }
+                : {}),
+            }),
+          },
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type") ?? "").toContain(
+          "application/json",
+        );
+      }
+
+      const initialized = await SELF.fetch(
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            Accept: accept,
+            "Mcp-Method": "notifications/initialized",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            method: "notifications/initialized",
+          }),
+        },
+      );
+      expect(initialized.status).toBe(202);
+
+      const sseOnly = await SELF.fetch(
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            Accept: "text/event-stream",
+            "Mcp-Method": "initialize",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+          }),
+        },
+      );
+      expect(sseOnly.status).toBe(406);
+
+      const call = await SELF.fetch(
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            Accept: accept,
+            "Mcp-Method": "tools/call",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "get_network_hashrate", arguments: {} },
+          }),
+        },
+      );
+      expect(call.status).toBe(402);
+      const body = (await call.json()) as {
+        session?: { call_cap?: number };
+        accepts?: { description?: string };
+      };
+      expect(body.session?.call_cap).toBe(10);
+      expect(body.accepts?.description).toContain("10 tool calls");
+      expect(registryHits).toBe(0);
+      expect(tokenProbes).toHaveLength(1);
     } finally {
       globalThis.fetch = previousFetch;
     }

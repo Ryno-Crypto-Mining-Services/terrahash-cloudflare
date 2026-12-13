@@ -31,11 +31,13 @@ import {
   signLayerBJwt,
   verifyLayerBJwt,
 } from "./layer-b-jwt";
+import { paidRouteSessionDescription } from "./discovery";
+import { isFreeMcpMethod, localFreeMcpResponse } from "./mcp-free-responses";
 import {
+  acceptsJson,
   assertMethodHeaderMatch,
   classifyMethod,
   parseJsonRpcBody,
-  rejectsStreamingAccept,
 } from "./mcp-method";
 import { assertAllowedToolsCall } from "./tool-allowlist";
 import {
@@ -159,10 +161,12 @@ export type SessionHandlerDeps = {
   freeRateLimitPerMinute?: number;
   nowMs?: () => number;
   /**
-   * When false, free MCP methods (`initialize`, `tools/list`, …) stay closed
-   * (404) — no Keycloak mint and no registry forward. Default true for a
-   * fully armed paid session sale. Staging mint-smoke overlay sets false so
-   * enabling the price row does not open an unauthenticated discovery proxy.
+   * When false, free MCP methods (`initialize`, `tools/list`, `ping`,
+   * `notifications/initialized`) are answered locally — no Keycloak mint
+   * and no registry forward (TA-303). Default true for tests / a fully
+   * armed sale that still forwards discovery. Overlay (`index.ts`
+   * `allowFreeForward: !enableBtcInsights`) sets false so enabling the
+   * price row does not open an unauthenticated registry proxy.
    */
   allowFreeForward?: boolean;
   /** Optional Autopilot entitlement report hook after grant create. */
@@ -261,7 +265,7 @@ function challenge402(row: PaidRouteRow, requestId: string): Response {
         network: row.network,
         price: row.price,
         resource: `/v1/paid/${row.kind}/${row.slug}`,
-        description: `Session access to ${row.kind}/${row.slug}`,
+        description: paidRouteSessionDescription(row),
       },
       session: {
         window_seconds: row.sessionWindowSeconds,
@@ -996,8 +1000,8 @@ export async function handlePaidSessionRequest(
     });
   }
 
-  if (rejectsStreamingAccept(request.headers.get("accept"))) {
-    return jsonResponse({ error: "streaming_not_supported" }, 400, requestId);
+  if (!acceptsJson(request.headers.get("accept"))) {
+    return jsonResponse({ error: "not_acceptable" }, 406, requestId);
   }
 
   if (request.headers.get(SIGNED_PAYMENT_HEADER)) {
@@ -1155,13 +1159,21 @@ export async function handlePaidSessionRequest(
   };
 
   if (classification.kind === "free") {
-    // Staging overlay / mint-smoke: keep free methods closed so enabling the
-    // price row cannot proxy discovery to the private registry unpaid.
-    if (deps.allowFreeForward === false) {
-      return textResponse("Not Found", 404, requestId);
-    }
     if (!allowFreeRate(freeMethodCallerKey(request), freeLimit, nowMs)) {
       return jsonResponse({ error: "rate_limited" }, 429, requestId);
+    }
+    // Overlay / mint-smoke: never mint Keycloak or proxy unpaid discovery
+    // (TA-303). Answer initialize / tools/list / ping locally instead of 404.
+    if (deps.allowFreeForward === false) {
+      if (!isFreeMcpMethod(classification.method)) {
+        return jsonResponse({ error: "method_not_supported" }, 400, requestId);
+      }
+      return localFreeMcpResponse({
+        method: classification.method,
+        body: parsed.body,
+        allowedTools: row.allowedTools,
+        requestId,
+      });
     }
     const upstream = await forwardWithKeycloak();
     if (upstream.status >= 400) {
