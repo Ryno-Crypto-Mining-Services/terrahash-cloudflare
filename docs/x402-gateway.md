@@ -122,7 +122,9 @@ report Autopilot entitlement via `onGrantCreated` when
 
 **Pricing:** `$0.01` USDC (10_000 atomic) buys a **1-hour session of 10
 tool calls** (`$0.001` per call). The opening `tools/call` counts as call 1;
-the 11th call in the window is a fresh 402. Do **not** lower the Exact
+the 11th call in the window is a fresh 402 with
+`reason: session_call_cap_reached` (a new Exact payment opens a new grant;
+replaying the exhausted paydigest does not). Do **not** lower the Exact
 amount to `$0.001` — that collides with diagnostic ping under the unique-
 amount guard. Product settle at `$0.01` stays disabled beside session.
 
@@ -163,11 +165,46 @@ short-lived RS256 `client_assertion` (unique `jti`) per token request from
 
 **Layer B:** Worker-signed session JWT (`x402.session:<kind>:<slug>`); never
 forwarded upstream. Counters keyed by `jti`. After a successful opening
-`tools/call`, the Worker returns that JWT in `X-TerraHash-Session-Token`.
-The client must send the same header as a **bearer token on every later
-call** in the session; the Worker verifies the signature, `jti`, slug, and
-price, then increments the durable call counter. Do not treat the JWT as
-an MCP `Mcp-Session-Id` (that header is stripped both ways).
+`tools/call`, the Worker returns that JWT in `X-TerraHash-Session-Token`
+plus metering headers `X-TerraHash-Session-Calls-Remaining` and
+`X-TerraHash-Session-Expires-At` (ISO 8601). The client must send the same
+session header as a **bearer token on every later call** in the session; the
+Worker verifies the signature, `jti`, slug, and price, then increments the
+durable call counter. Do not treat the JWT as an MCP `Mcp-Session-Id` (that
+header is stripped both ways).
+
+### Session error codes
+
+A Layer B token that is correctly signed and unexpired but has no matching
+grant (or a revoked / wrong-price grant) is **not** a 402. Auto-paying
+clients must not treat those as “buy another session.” Call-cap exhaustion
+and an expired/invalid token still invite a new Exact payment via 402.
+
+| Situation                                                            | HTTP    | Body                                                                                         | `PAYMENT-REQUIRED`                                                |
+| -------------------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Valid signature, unexpired token, no ledger grant                    | **401** | `{"error":"session_unknown","calls_remaining":0,"expires_at":<token exp ISO 8601>}`          | no                                                                |
+| Valid token, grant revoked                                           | **401** | `{"error":"session_revoked","calls_remaining":0,"expires_at":<token or grant exp ISO 8601>}` | no                                                                |
+| Same paydigest replay after revoke                                   | **401** | `session_revoked` (as above)                                                                 | no                                                                |
+| Valid signature, unexpired token, JWT or grant `price` ≠ current row | **409** | `{"error":"session_price_mismatch","calls_remaining":0,"expires_at":<token exp ISO 8601>}`   | no                                                                |
+| Expired Layer B token                                                | **402** | `payment_required` + `"reason":"session_expired"` + `accepts` / `session`                    | no on this handler path (CDP unpaid probes still send the header) |
+| Invalid signature / malformed / wrong slug                           | **402** | `payment_required` + `"reason":"session_invalid"`                                            | no on this handler path                                           |
+| Call cap reached before the hour ends                                | **402** | `payment_required` + `"reason":"session_call_cap_reached"`                                   | no on this handler path                                           |
+| Per-minute session rate limit                                        | **429** | `{"error":"session_rate_limited"}` + `Retry-After` (seconds)                                 | no                                                                |
+| Durable session ledger unreachable                                   | **503** | `{"error":"session_ledger_unavailable",...}`                                                 | no                                                                |
+| Unpaid / no session (CDP or challenge-only gate)                     | **402** | `payment_required` (no `reason`) + `accepts` / `session`                                     | yes when CDP challenge is armed                                   |
+
+Call-cap 402 does **not** charge a further call. A **new** `PAYMENT-SIGNATURE`
+(new paydigest) after exhaustion opens a fresh grant even if the old Layer B
+token is still presented. Replaying the exhausted paydigest does not remint
+or settle again. Rate-limit 429 does **not** consume a call unit.
+
+Successful paid 2xx responses also include:
+
+| Header                                | Meaning                                        |
+| ------------------------------------- | ---------------------------------------------- |
+| `X-TerraHash-Session-Token`           | Layer B JWT for later hops                     |
+| `X-TerraHash-Session-Calls-Remaining` | `callCap - callCount` after this hop’s reserve |
+| `X-TerraHash-Session-Expires-At`      | Grant expiry, ISO 8601 UTC                     |
 
 **Signed payment-context header (Worker → registry):** envelope fields
 `slug`, `payer`, `settle_ref`, `session_exp`, `aud`, `jti`, `sig` (HMAC).
@@ -255,9 +292,11 @@ remains usable). Clean IdP success releases the slot. Per-`jti` remint
 reserve still runs before buyer increment so an exhausted per-session remint
 window returns `429` without charging. Probe fallback requires an unexpired
 probe token (same skew as cache peek); otherwise paid `502` + sessionJwt and
-the buyer unit is released. When buyer `increment` returns `402`, the
-per-`jti` remint stamp is released (global was never attached) — a rate-limit
-burst may therefore shed as `402` rather than remint `429` (info). Lows/info
+the buyer unit is released. When buyer `increment` fails with call cap, the per-`jti` remint stamp is
+released (global was never attached) and the client sees `402` with
+`reason: session_call_cap_reached`. A per-minute session rate-limit fails as
+`429 session_rate_limited` with `Retry-After` and does not charge a call.
+IdP remint exhaustion remains `429 idp_remint_rate_limited` (info). Lows/info
 notes: global stamps can remain full for up to 60s after a real remint
 outage; registry reject storms still remint until per-jti/global fire; `403`
 evicts the shared isolate bearer (other concurrent hops remint); a newly

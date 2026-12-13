@@ -74,11 +74,17 @@ const RESPONSE_DROP_EXACT = new Set([
   // treat those as authoritative spend receipts.
   "payment-response",
   "x-payment-response",
+  // Worker-authored session metering — never echo registry/client values.
+  "x-terrahash-session-calls-remaining",
+  "x-terrahash-session-expires-at",
 ]);
 const RESPONSE_DROP_PREFIXES = ["cf-access-", "access-control-"] as const;
 
 export const SIGNED_PAYMENT_HEADER = "X-TerraHash-Payment-Context";
 export const SESSION_TOKEN_HEADER = "X-TerraHash-Session-Token";
+export const SESSION_CALLS_REMAINING_HEADER =
+  "X-TerraHash-Session-Calls-Remaining";
+export const SESSION_EXPIRES_AT_HEADER = "X-TerraHash-Session-Expires-At";
 export const REQUEST_ID_HEADER = "X-Request-ID";
 
 /**
