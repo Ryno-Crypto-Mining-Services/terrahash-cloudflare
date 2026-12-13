@@ -77,8 +77,17 @@
         "X402_PAID_MCP_BTC_INSIGHTS_ENABLED": "true",
         "X402_PAID_MCP_SESSION_SETTLE_ENABLED": "true",
         "X402_ENTITLEMENT_REPORT_ENABLED": "true",
-        "X402_SESSION_STORE_BACKEND": "durable"
+        "X402_SESSION_STORE_BACKEND": "durable",
+        "KEYCLOAK_ISSUER": "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway",
+        "KEYCLOAK_TOKEN_URL": "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway/protocol/openid-connect/token",
+        "REGISTRY_GATEWAY_BASE_URL": "https://mcp-gateway.rynocrypto.com"
       },
+      "services": [
+        {
+          "binding": "REGISTRY_GATEWAY",
+          "service": "terrahash-registry-gateway-proxy-production"
+        }
+      ],
       "durable_objects": {
         "bindings": [
           {

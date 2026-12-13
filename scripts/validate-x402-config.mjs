@@ -670,11 +670,45 @@ for (const row of paidRoutes) {
 
 if (config.vars?.REGISTRY_GATEWAY_BASE_URL !== undefined) {
   throw new Error(
-    "REGISTRY_GATEWAY_BASE_URL must not be committed in default Wrangler vars (binding/secret/runtime only).",
+    "REGISTRY_GATEWAY_BASE_URL must not be committed in default Wrangler vars (env.production pins the live allowlist).",
+  );
+}
+if (config.vars?.KEYCLOAK_ISSUER !== undefined) {
+  throw new Error(
+    "KEYCLOAK_ISSUER must not be committed in default Wrangler vars (env.production pins the live issuer).",
+  );
+}
+if (config.vars?.KEYCLOAK_TOKEN_URL !== undefined) {
+  throw new Error(
+    "KEYCLOAK_TOKEN_URL must not be committed in default Wrangler vars (env.production pins the live token URL).",
   );
 }
 
-/** TA-345 staging-only REGISTRY_GATEWAY service binding pin. */
+const productionPaidMcpIssuer =
+  "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway";
+const productionPaidMcpTokenUrl =
+  "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway/protocol/openid-connect/token";
+const productionPaidMcpRegistryBase = "https://mcp-gateway.rynocrypto.com";
+
+if (production.vars?.KEYCLOAK_ISSUER !== productionPaidMcpIssuer) {
+  throw new Error(
+    "x402 production must pin KEYCLOAK_ISSUER to the live mcp-gateway realm (paid MCP private_key_jwt aud).",
+  );
+}
+if (production.vars?.KEYCLOAK_TOKEN_URL !== productionPaidMcpTokenUrl) {
+  throw new Error(
+    "x402 production must pin KEYCLOAK_TOKEN_URL to the live mcp-gateway token endpoint.",
+  );
+}
+if (
+  production.vars?.REGISTRY_GATEWAY_BASE_URL !== productionPaidMcpRegistryBase
+) {
+  throw new Error(
+    "x402 production must pin REGISTRY_GATEWAY_BASE_URL to the live mcp-gateway allowlist.",
+  );
+}
+
+/** TA-345 staging REGISTRY_GATEWAY service binding pin (mint-smoke unused). */
 const stagingServices = staging.services;
 if (!Array.isArray(stagingServices) || stagingServices.length !== 1) {
   throw new Error(
@@ -690,14 +724,27 @@ if (
     "x402 staging REGISTRY_GATEWAY must pin service terrahash-registry-gateway-proxy-staging.",
   );
 }
-if (production.services !== undefined) {
+
+/** Production paid MCP: same-host Keycloak/registry requires the Fetcher pin. */
+const productionServices = production.services;
+if (!Array.isArray(productionServices) || productionServices.length !== 1) {
   throw new Error(
-    "x402 production must not declare REGISTRY_GATEWAY services until Elvis yes.",
+    "x402 production must declare exactly one services[] entry for REGISTRY_GATEWAY.",
+  );
+}
+const productionRegistryService = productionServices[0];
+if (
+  productionRegistryService?.binding !== "REGISTRY_GATEWAY" ||
+  productionRegistryService?.service !==
+    "terrahash-registry-gateway-proxy-production"
+) {
+  throw new Error(
+    "x402 production REGISTRY_GATEWAY must pin service terrahash-registry-gateway-proxy-production.",
   );
 }
 if (config.services !== undefined) {
   throw new Error(
-    "x402 default config must not declare REGISTRY_GATEWAY services (staging-only pin).",
+    "x402 default config must not declare REGISTRY_GATEWAY services (env-scoped only).",
   );
 }
 

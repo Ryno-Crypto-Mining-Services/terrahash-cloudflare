@@ -530,6 +530,21 @@ describe("production wrangler durable session ledger", () => {
   it("pins durable backend, SESSION_LEDGER binding, and sqlite migration", () => {
     const production = wranglerJson.env.production;
     expect(production.vars.X402_SESSION_STORE_BACKEND).toBe("durable");
+    expect(production.vars.KEYCLOAK_ISSUER).toBe(
+      "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway",
+    );
+    expect(production.vars.KEYCLOAK_TOKEN_URL).toBe(
+      "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway/protocol/openid-connect/token",
+    );
+    expect(production.vars.REGISTRY_GATEWAY_BASE_URL).toBe(
+      "https://mcp-gateway.rynocrypto.com",
+    );
+    expect(production.services).toEqual([
+      {
+        binding: "REGISTRY_GATEWAY",
+        service: "terrahash-registry-gateway-proxy-production",
+      },
+    ]);
     expect(production.durable_objects.bindings).toEqual([
       { name: "SESSION_LEDGER", class_name: "SessionLedgerDO" },
     ]);
