@@ -1,9 +1,9 @@
 /**
- * Session ledger Durable Object (default-off binding `SESSION_LEDGER`).
+ * Session ledger Durable Object (production binding `SESSION_LEDGER`).
  *
- * Does not extend `cloudflare:workers` DurableObject so unit tests and
- * `tsc` stay free of a live Workers runtime import. Wrangler accepts this
- * classic constructor `(state, env)` shape when the binding is enabled.
+ * Extends `cloudflare:workers` DurableObject and calls `super(ctx, env)` so
+ * the SQLite-backed class matches the current runtime contract. Unit tests
+ * alias that module to a Node stub (see vitest unit project).
  *
  * Production wrangler pins SESSION_LEDGER + X402_SESSION_STORE_BACKEND=durable.
  * Local/staging stay memory. Missing binding or RPC still fail-closes.
@@ -16,6 +16,7 @@
  * - Alarm reschedules to the soonest still-future `expiresAtMs` after firing.
  */
 
+import { DurableObject } from "cloudflare:workers";
 import {
   handleSessionLedgerRpc,
   purgeExpiredGrantEntries,
@@ -87,21 +88,21 @@ async function scheduleExpiryAlarm(
  * Named export required when Elvis enables the SESSION_LEDGER binding.
  * Class name must match wrangler `durable_objects.bindings[].class_name`.
  */
-export class SessionLedgerDO {
+export class SessionLedgerDO extends DurableObject<unknown> {
   readonly #kv: SessionLedgerKv;
   readonly #storage: SessionLedgerDurableStorage;
   /**
    * Serialize fetch + alarm across awaits (AppSec Lead 1 / N3). Head-of-line
-   * blocking under a hung storage op is accepted for correctness; prefer
-   * Cloudflare `blockConcurrencyWhile` / input gates when this class
-   * subclasses `DurableObject`. Until then the instance chain is defense
-   * in depth against unlocked RMW — not a fairness scheduler.
+   * blocking under a hung storage op is accepted for correctness. Runtime
+   * input gates still apply via the DurableObject base; this chain is
+   * defense in depth against unlocked RMW — not a fairness scheduler.
    */
   #exclusiveChain: Promise<unknown> = Promise.resolve();
 
-  constructor(state: SessionLedgerDurableState, _env?: unknown) {
-    this.#storage = state.storage;
-    this.#kv = durableStorageAsKv(state.storage);
+  constructor(ctx: SessionLedgerDurableState, env: unknown = {}) {
+    super(ctx as unknown as DurableObjectState, env);
+    this.#storage = ctx.storage;
+    this.#kv = durableStorageAsKv(ctx.storage);
   }
 
   #runExclusive<T>(run: () => Promise<T>): Promise<T> {

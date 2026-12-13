@@ -1,9 +1,14 @@
+import { fileURLToPath } from "node:url";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import {
   handleTa345BindingHopsRequest,
   handleTa345RegistryGatewayRequest,
 } from "./test/ta345-binding-hops.js";
+
+const cloudflareWorkersStub = fileURLToPath(
+  new URL("./test/stubs/cloudflare-workers.ts", import.meta.url),
+);
 
 const dummyPayTo = "0x00000000000000000000000000000000000000aA";
 // Throwaway 64-byte Ed25519 key material (base64) for local JWT signing only.
@@ -15,6 +20,11 @@ export default defineConfig({
   test: {
     projects: [
       {
+        resolve: {
+          alias: {
+            "cloudflare:workers": cloudflareWorkersStub,
+          },
+        },
         test: {
           name: "unit",
           include: [

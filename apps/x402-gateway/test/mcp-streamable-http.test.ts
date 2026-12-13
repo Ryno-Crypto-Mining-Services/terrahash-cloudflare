@@ -129,6 +129,16 @@ describe("acceptsJson", () => {
     expect(acceptsJson("text/html")).toBe(false);
     expect(acceptsJson("text/event-stream, application/xml")).toBe(false);
   });
+
+  it("ignores JSON-compatible types offered at q=0", () => {
+    expect(acceptsJson("application/json;q=0")).toBe(false);
+    expect(acceptsJson("application/json;q=0, text/event-stream")).toBe(false);
+    expect(acceptsJson("text/event-stream, application/json; q=0")).toBe(false);
+    expect(acceptsJson("*/*;q=0")).toBe(false);
+    expect(acceptsJson("application/*;q=0.0")).toBe(false);
+    expect(acceptsJson("application/json;q=0.1, text/event-stream")).toBe(true);
+    expect(acceptsJson("application/json;charset=utf-8;q=0")).toBe(false);
+  });
 });
 
 describe("btc-insights tools snapshot drift", () => {
@@ -307,6 +317,25 @@ describe("overlay handshake via session handler", () => {
     expect(await res?.text()).toBe("");
     expect(idpCalls).toBe(0);
     expect(forwarded).toBe(0);
+  });
+
+  it("Accept JSON at q=0 with event-stream returns 406", async () => {
+    const res = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Accept: "application/json;q=0, text/event-stream",
+          "Mcp-Method": "initialize",
+        },
+        body: rpc("initialize"),
+      }),
+      "rid-json-q0",
+      overlayDeps(),
+    );
+    expect(res?.status).toBe(406);
+    const body = (await res?.json()) as { error?: string };
+    expect(body.error).toBe("not_acceptable");
   });
 
   it("Accept text/event-stream only returns 406", async () => {

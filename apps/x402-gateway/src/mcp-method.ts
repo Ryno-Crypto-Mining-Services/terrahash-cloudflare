@@ -99,9 +99,33 @@ export function assertMethodHeaderMatch(
  * `Accept: application/json, text/event-stream`. The Worker always replies
  * with `Content-Type: application/json` (upstream SSE is coerced). Allow an
  * absent header, application/json, application/*, the star-star wildcard,
- * or any combined list that includes a JSON-compatible type. Return false
- * (caller 406) only when no JSON-compatible type is offered.
+ * or any combined list that includes a JSON-compatible type with q > 0.
+ * Return false (caller 406) only when no JSON-compatible type is offered
+ * (including when JSON is listed at q=0).
  */
+function acceptPartQuality(part: string): {
+  mediaType: string;
+  quality: number;
+} {
+  const segments = part.split(";");
+  const mediaType = segments[0]?.trim().toLowerCase() ?? "";
+  let quality = 1;
+  for (const segment of segments.slice(1)) {
+    const trimmed = segment.trim();
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) {
+      continue;
+    }
+    const name = trimmed.slice(0, eq).trim().toLowerCase();
+    if (name !== "q") {
+      continue;
+    }
+    const parsed = Number.parseFloat(trimmed.slice(eq + 1).trim());
+    quality = Number.isFinite(parsed) ? parsed : 0;
+  }
+  return { mediaType, quality };
+}
+
 export function acceptsJson(accept: string | null): boolean {
   if (accept === null) {
     return true;
@@ -111,7 +135,10 @@ export function acceptsJson(accept: string | null): boolean {
     return true;
   }
   for (const part of trimmed.split(",")) {
-    const mediaType = part.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+    const { mediaType, quality } = acceptPartQuality(part);
+    if (quality <= 0) {
+      continue;
+    }
     if (
       mediaType === "application/json" ||
       mediaType === "application/*" ||

@@ -285,6 +285,7 @@ describe("mcp method classification", () => {
     expect(assertMethodHeaderMatch("ping", "tools/call").ok).toBe(false);
     expect(acceptsJson("text/event-stream")).toBe(false);
     expect(acceptsJson("application/json, text/event-stream")).toBe(true);
+    expect(acceptsJson("application/json;q=0, text/event-stream")).toBe(false);
   });
 });
 

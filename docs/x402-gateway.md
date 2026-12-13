@@ -373,7 +373,8 @@ block is added there:
 }
 ```
 
-2. Ensure `SessionLedgerDO` remains exported from `apps/x402-gateway/src/index.ts`.
+2. Ensure `SessionLedgerDO` remains exported from `apps/x402-gateway/src/index.ts`
+   and continues to extend `DurableObject` from `cloudflare:workers`.
 3. Deploy only with separate founder/Elvis approval. Local Vitest uses an
    in-memory DO/KV shim — no account credentials required.
 
