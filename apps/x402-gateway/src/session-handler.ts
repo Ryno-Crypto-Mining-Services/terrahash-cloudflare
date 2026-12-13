@@ -2,6 +2,11 @@
  * Per-session paid route handler: POST /v1/paid/:kind/:slug
  *
  * Enforcement order per ADR. Layer B JWT never forwarded upstream.
+ * Unpaid requests (no PAYMENT-SIGNATURE, no Layer B session) challenge with
+ * 402 before JSON-RPC body/method validation so marketplace probes that
+ * only POST empty bodies still observe PAYMENT-REQUIRED / accepts. Paid or
+ * session-authenticated requests keep full body validation (400). Allowlisted
+ * `tools/call` name checks still run before 402 when a body parses.
  * Keycloak mint failure / upstream ≥400 / timeout → cancel settle (5xx).
  * JSON-RPC errors as HTTP 200 inside a paid session count against cap (no refund).
  * Call-cap is reserved (increment) before forward. Release on pre-send
@@ -267,6 +272,18 @@ function challenge402(row: PaidRouteRow, requestId: string): Response {
     402,
     requestId,
   );
+}
+
+/**
+ * True when the buyer already presented payment or a Layer B session token.
+ * Unpaid probes skip JSON-RPC body validation and challenge 402 first.
+ */
+function isPaidOrAuthenticatedRequest(request: Request): boolean {
+  if (extractPaymentSignature(request)) {
+    return true;
+  }
+  const session = request.headers.get(SESSION_TOKEN_HEADER)?.trim();
+  return Boolean(session);
 }
 
 function evictStaleFreeWindows(startMs: number): void {
@@ -999,15 +1016,41 @@ export async function handlePaidSessionRequest(
     );
   }
 
+  const paidOrAuthenticated = isPaidOrAuthenticatedRequest(request);
+  /**
+   * Agentic Market / unpaid probes often POST with no JSON-RPC body.
+   * Challenge via the payment gate (CDP → PAYMENT-REQUIRED; challenge-only
+   * → accepts JSON) before requiring a parseable method. Do not IdP-mint
+   * here — discovery must not depend on Keycloak.
+   */
+  const unpaidInvalidBodyChallenge = async (): Promise<Response> => {
+    const challenge = await deps.paymentGate.verifyOpeningPayment({
+      request,
+      row,
+      requestId,
+    });
+    if (challenge instanceof Response) {
+      return challenge;
+    }
+    // Unpaid path should never verify; fail closed if a gate misbehaves.
+    return jsonResponse({ error: "invalid_jsonrpc_body" }, 400, requestId);
+  };
+
   let bodyJson: unknown;
   try {
     bodyJson = await request.clone().json();
   } catch {
+    if (!paidOrAuthenticated) {
+      return unpaidInvalidBodyChallenge();
+    }
     return jsonResponse({ error: "invalid_json" }, 400, requestId);
   }
 
   const parsed = parseJsonRpcBody(bodyJson);
   if (!parsed.ok) {
+    if (!paidOrAuthenticated) {
+      return unpaidInvalidBodyChallenge();
+    }
     return jsonResponse({ error: parsed.reason }, 400, requestId);
   }
 
