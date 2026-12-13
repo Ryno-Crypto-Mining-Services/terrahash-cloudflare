@@ -671,6 +671,63 @@ describe("session error codes", () => {
     expect(body.error).toBe("session_price_mismatch");
   });
 
+  it("route price change on a still-valid token is 409 session_price_mismatch", async () => {
+    const store = new InMemorySessionStore();
+    const { token } = await openSession(store, "idem-route-price");
+    const res = await handlePaidSessionRequest(
+      toolsCall({ [SESSION_TOKEN_HEADER]: token }),
+      "rid-route-price",
+      paidDeps(
+        store,
+        btcRow({
+          sessionCallCap: 10,
+          sessionRateLimit: 60,
+          price: "$0.02",
+        }),
+      ),
+    );
+    expect(res?.status).toBe(409);
+    expect(res?.headers.get("PAYMENT-REQUIRED")).toBeNull();
+    const body = (await res!.json()) as {
+      error?: string;
+      calls_remaining?: number;
+    };
+    expect(body.error).toBe("session_price_mismatch");
+    expect(body.calls_remaining).toBe(0);
+  });
+
+  it("expired token at a former route price is 402 session_expired", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const claims = buildLayerBClaims({
+      payerCaip10: "eip155:84532:0xabc",
+      kind: "mcp",
+      slug: "btc-insights",
+      price: "$0.01",
+      settleRef: TX,
+      grantId: "expired-old-price",
+      windowSeconds: 10,
+      cap: 10,
+      nowSec: nowSec - 30,
+    });
+    const token = await signLayerBJwt(claims, SIGNING_KEY);
+    const res = await handlePaidSessionRequest(
+      toolsCall({ [SESSION_TOKEN_HEADER]: token }),
+      "rid-expired-price",
+      paidDeps(
+        new InMemorySessionStore(),
+        btcRow({
+          sessionCallCap: 10,
+          sessionRateLimit: 60,
+          price: "$0.02",
+        }),
+      ),
+    );
+    expect(res?.status).toBe(402);
+    const body = (await res!.json()) as { error?: string; reason?: string };
+    expect(body.error).toBe("payment_required");
+    expect(body.reason).toBe("session_expired");
+  });
+
   it("expired token is 402 with reason session_expired", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const claims = buildLayerBClaims({

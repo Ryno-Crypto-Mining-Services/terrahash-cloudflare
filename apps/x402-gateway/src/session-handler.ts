@@ -1390,6 +1390,14 @@ export async function handlePaidSessionRequest(
     const fallThroughToNewPayment =
       classification.kind === "session_opening" && openingPaymentProof;
     if (!verified.ok) {
+      if (verified.reason === "layer_b_price_mismatch" && verified.claims) {
+        return sessionCredentialResponse(
+          "session_price_mismatch",
+          409,
+          requestId,
+          isoFromUnixSeconds(verified.claims.exp),
+        );
+      }
       if (jwtInvitesNewSession && fallThroughToNewPayment) {
         // Expired / invalid token must not swallow a new PAYMENT-SIGNATURE.
       } else {

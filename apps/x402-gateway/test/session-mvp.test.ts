@@ -329,6 +329,11 @@ describe("Layer B JWT", () => {
       1_700_000_010,
     );
     expect(wrongPrice.ok).toBe(false);
+    if (!wrongPrice.ok) {
+      expect(wrongPrice.reason).toBe("layer_b_price_mismatch");
+      expect(wrongPrice.claims?.price).toBe("$0.01");
+      expect(wrongPrice.claims?.exp).toBe(1_700_000_060);
+    }
 
     const expired = await verifyLayerBJwt(
       jwt,

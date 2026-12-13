@@ -88,7 +88,8 @@ export async function signLayerBJwt(
 }
 
 export type LayerBVerifyResult =
-  { ok: true; claims: LayerBClaims } | { ok: false; reason: string };
+  | { ok: true; claims: LayerBClaims }
+  | { ok: false; reason: string; claims?: LayerBClaims };
 
 export async function verifyLayerBJwt(
   token: string,
@@ -134,9 +135,6 @@ export async function verifyLayerBJwt(
   if (claims.kind !== expect.kind || claims.slug !== expect.slug) {
     return { ok: false, reason: "layer_b_wrong_slug" };
   }
-  if (claims.price !== expect.price) {
-    return { ok: false, reason: "layer_b_price_mismatch" };
-  }
   if (claims.scope !== layerBScope(expect.kind, expect.slug)) {
     return { ok: false, reason: "layer_b_scope_mismatch" };
   }
@@ -154,6 +152,9 @@ export async function verifyLayerBJwt(
     !claims.settle_ref.startsWith("tx:")
   ) {
     return { ok: false, reason: "layer_b_settle_ref" };
+  }
+  if (claims.price !== expect.price) {
+    return { ok: false, reason: "layer_b_price_mismatch", claims };
   }
   return { ok: true, claims };
 }
