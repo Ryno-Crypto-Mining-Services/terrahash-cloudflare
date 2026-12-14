@@ -15,6 +15,8 @@ import { buildSessionIdempotencyKey } from "../src/session-idempotency";
 import { SessionLedgerDO } from "../src/session-ledger-do";
 import {
   createMemorySessionLedgerKv,
+  createInspectableMemorySessionLedgerKv,
+  executeSessionLedgerOp,
   handleSessionLedgerRpc,
 } from "../src/session-ledger-rpc";
 import {
@@ -659,5 +661,102 @@ describe("uncharged failure cap is atomic", () => {
     const after = await store.getByJti(grant.jti);
     expect(after?.callCount).toBe(1);
     expect(after?.unchargedFailureCount).toBe(1);
+  });
+});
+
+describe("pre-grant uncharged counters", () => {
+  it("seeds the grant and deletes the counter row", async () => {
+    const { kv, map } = createInspectableMemorySessionLedgerKv();
+    expect(
+      await executeSessionLedgerOp(kv, {
+        op: "claimUnchargedFailure",
+        key: "pay-seed",
+        cap: 10,
+      }),
+    ).toBe(true);
+    expect(
+      await executeSessionLedgerOp(kv, {
+        op: "claimUnchargedFailure",
+        key: "pay-seed",
+        cap: 10,
+      }),
+    ).toBe(true);
+    expect([...map.keys()].some((key) => key.startsWith("uncharged:"))).toBe(
+      true,
+    );
+    const now = Date.now();
+    const grant = (await executeSessionLedgerOp(kv, {
+      op: "put",
+      nowMs: now,
+      input: {
+        jti: "jti-seed",
+        token: "",
+        settleRef: "tx:seed",
+        payer: "eip155:84532:0xabc",
+        slug: "dummy-fixture",
+        kind: "mcp",
+        price: "$0.01",
+        idempotencyKey: "pay-seed",
+        expiresAtMs: now + 60_000,
+        callCap: 10,
+        rateLimit: 100,
+        grantId: "g-seed",
+      },
+    })) as { unchargedFailureCount?: number };
+    expect(grant.unchargedFailureCount).toBe(2);
+    expect([...map.keys()].some((key) => key.startsWith("uncharged:"))).toBe(
+      false,
+    );
+  });
+
+  it("alarm drops expired counters and keeps a live one", async () => {
+    const map = new Map<string, unknown>();
+    let alarmAt: number | null = null;
+    const doInstance = new SessionLedgerDO({
+      storage: {
+        async get(key: string) {
+          return map.get(key);
+        },
+        async put(key: string, value: unknown) {
+          map.set(key, value);
+        },
+        async delete(key: string) {
+          map.delete(key);
+        },
+        async list(options?: { prefix?: string }) {
+          const out = new Map<string, unknown>();
+          for (const [key, value] of map) {
+            if (!options?.prefix || key.startsWith(options.prefix)) {
+              out.set(key, value);
+            }
+          }
+          return out;
+        },
+        async setAlarm(scheduledTime: Date | number) {
+          alarmAt =
+            typeof scheduledTime === "number"
+              ? scheduledTime
+              : scheduledTime.getTime();
+        },
+        async getAlarm() {
+          return alarmAt;
+        },
+      },
+    });
+    const now = Date.now();
+    const liveUntil = now + 90_000;
+    map.set(
+      "uncharged:abandoned",
+      JSON.stringify({ count: 4, expiresAtMs: now - 1_000 }),
+    );
+    map.set(
+      "uncharged:pending",
+      JSON.stringify({ count: 1, expiresAtMs: liveUntil }),
+    );
+    alarmAt = now - 1;
+    await doInstance.alarm();
+    expect(map.has("uncharged:abandoned")).toBe(false);
+    expect(map.has("uncharged:pending")).toBe(true);
+    expect(alarmAt).toBe(liveUntil);
   });
 });

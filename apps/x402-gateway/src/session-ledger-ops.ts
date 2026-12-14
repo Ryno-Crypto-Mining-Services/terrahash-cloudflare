@@ -182,6 +182,13 @@ export function applySessionRelease(
 }
 
 /**
+ * How long a pre-grant uncharged-failure counter lives when the opening
+ * payment never settles. Matches the one-hour paid session window. The
+ * grant put deletes the row earlier, after copying the count onto the grant.
+ */
+export const UNCHARGED_COUNTER_TTL_MS = 60 * 60 * 1000;
+
+/**
  * Undo one reserved call unit without removing its rate-limit stamp.
  * The cap check and the counter increment happen together. At the cap the
  * reservation stays open and the caller keeps the unit. Idempotent when the

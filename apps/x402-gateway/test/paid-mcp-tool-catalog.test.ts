@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { encodePaymentSignatureHeader } from "@x402/core/http";
 import type { PaymentPayload } from "@x402/core/types";
 import { validateDiscoveryExtension } from "@x402/extensions/bazaar";
 import paidRoutesJson from "../config/paid-routes.json";
@@ -14,6 +15,7 @@ import {
   type BtcInsightsTool,
 } from "../src/btc-insights-tools";
 import {
+  paymentPayloadIdempotencyKey,
   paymentResourceBoundToSession,
   paymentResourceIsAllowlistedMcpTool,
 } from "../src/cdp-session-gate";
@@ -484,6 +486,124 @@ describe("btc-insights synced catalog", () => {
         "/v1/paid/mcp/btc-insights",
       ),
     ).toBe(true);
+  });
+
+  it("rejects explicit null arguments and still accepts an omitted object", async () => {
+    expect(
+      validateBtcInsightsArguments("get_network_overview", undefined),
+    ).toBe(null);
+    expect(
+      validateBtcInsightsArguments("get_network_overview", null)?.fields,
+    ).toEqual(["arguments"]);
+    const h = harness();
+    const unpaid = await h.call("get_network_overview", null);
+    expect(unpaid.status).toBe(400);
+    const paid = await h.call(
+      "get_network_overview",
+      null,
+      payHeader("pay-null-args"),
+    );
+    expect(paid.status).toBe(400);
+    expect(h.forwards).toBe(0);
+    expect(h.settles).toBe(0);
+    expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+  });
+
+  it("replays a paid grant when the signature resource is the advertised mcp tool URL", async () => {
+    const row = btcRow({ sessionRateLimit: 100 });
+    const store = new InMemorySessionStore();
+    const payerAddr = "0x1111111111111111111111111111111111111111";
+    const paymentPayload = {
+      x402Version: 2,
+      resource: { url: "mcp://tool/get_network_overview" },
+      accepted: {
+        scheme: "exact",
+        network: row.network,
+        amount: "10000",
+      },
+      payload: {
+        signature: "0x",
+        authorization: {
+          from: payerAddr,
+          to: "0x00000000000000000000000000000000000000aa",
+          value: "10000",
+          validAfter: "0",
+          validBefore: "9999999999",
+          nonce: "0xmcpreplay01",
+        },
+      },
+    } as unknown as PaymentPayload;
+    const idem = await paymentPayloadIdempotencyKey(paymentPayload);
+    await store.put({
+      jti: "jti-mcp-replay",
+      token: "",
+      settleRef: TX,
+      payer: `${row.network}:${payerAddr}`,
+      slug: "btc-insights",
+      kind: "mcp",
+      price: row.price,
+      idempotencyKey: idem,
+      expiresAtMs: Date.now() + 60_000,
+      callCap: 10,
+      rateLimit: 100,
+      grantId: "g-mcp-replay",
+    });
+    const inner = createHeaderMockPaymentGate();
+    let verifies = 0;
+    const gate = {
+      ...inner,
+      verifyOpeningPayment: async (
+        input: Parameters<typeof inner.verifyOpeningPayment>[0],
+      ) => {
+        verifies += 1;
+        return inner.verifyOpeningPayment(input);
+      },
+    };
+    let forwards = 0;
+    const forwarder: UpstreamForwarder = {
+      forward: async () => {
+        forwards += 1;
+        return jsonUpstream(successResult());
+      },
+    };
+    const deps = {
+      rows: [row],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: gate,
+      sessionSigningKey: SIGNING_KEY,
+      allowFreeForward: false,
+    };
+    const signature = encodePaymentSignatureHeader(paymentPayload as never);
+    const unknownTool = {
+      ...paymentPayload,
+      resource: { url: "mcp://tool/not_a_tool" },
+    } as unknown as PaymentPayload;
+    const rejected = await handlePaidSessionRequest(
+      requestFor(callBody("get_network_overview", {}), {
+        "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(unknownTool as never),
+      }),
+      "rid-mcp-replay-reject",
+      deps,
+    );
+    expect(rejected?.status).toBe(402);
+    expect(verifies).toBe(1);
+    expect(forwards).toBe(0);
+    expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(0);
+
+    const replayed = await handlePaidSessionRequest(
+      requestFor(callBody("get_network_overview", {}), {
+        "PAYMENT-SIGNATURE": signature,
+      }),
+      "rid-mcp-replay",
+      deps,
+    );
+    expect(replayed?.status).toBe(200);
+    expect(verifies).toBe(1);
+    expect(forwards).toBe(1);
+    expect(replayed?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(1);
   });
 });
 

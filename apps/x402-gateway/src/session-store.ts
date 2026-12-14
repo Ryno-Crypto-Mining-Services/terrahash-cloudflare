@@ -21,6 +21,7 @@ import {
   applySessionRelease,
   applySessionRevoke,
   createGrantFromPut,
+  UNCHARGED_COUNTER_TTL_MS,
 } from "./session-ledger-ops";
 
 export type SessionGrant = {
@@ -147,7 +148,30 @@ export class InMemorySessionStore implements SessionStore {
   private readonly byJti = new Map<string, SessionGrant>();
   private readonly byIdempotency = new Map<string, string>();
   /** Opening-path uncharged failures, keyed by payment idempotency key. */
-  private readonly unchargedByKey = new Map<string, number>();
+  private readonly unchargedByKey = new Map<
+    string,
+    { count: number; expiresAtMs: number }
+  >();
+
+  private dropExpiredUncharged(nowMs: number): void {
+    for (const [key, counter] of this.unchargedByKey) {
+      if (nowMs >= counter.expiresAtMs) {
+        this.unchargedByKey.delete(key);
+      }
+    }
+  }
+
+  private readUncharged(
+    key: string,
+    nowMs: number,
+  ): { count: number; expiresAtMs: number } | null {
+    const counter = this.unchargedByKey.get(key);
+    if (!counter || nowMs >= counter.expiresAtMs) {
+      this.unchargedByKey.delete(key);
+      return null;
+    }
+    return counter;
+  }
 
   async getByJti(jti: string): Promise<SessionGrant | null> {
     const grant = this.byJti.get(jti) ?? null;
@@ -191,14 +215,17 @@ export class InMemorySessionStore implements SessionStore {
       const existing = this.byJti.get(existingJti);
       // Non-revoked (including expired) blocks remint under the same idem key.
       if (existing && !existing.revoked) {
+        this.unchargedByKey.delete(input.idempotencyKey);
         return existing;
       }
     }
     const grant = createGrantFromPut(input);
-    const seeded = this.unchargedByKey.get(input.idempotencyKey) ?? 0;
-    if (seeded > 0) {
-      grant.unchargedFailureCount = seeded;
+    const seeded = this.readUncharged(input.idempotencyKey, Date.now());
+    if (seeded && seeded.count > 0) {
+      grant.unchargedFailureCount = seeded.count;
     }
+    this.unchargedByKey.delete(input.idempotencyKey);
+    this.dropExpiredUncharged(Date.now());
     this.byJti.set(grant.jti, grant);
     this.byIdempotency.set(key, grant.jti);
     return grant;
@@ -277,6 +304,8 @@ export class InMemorySessionStore implements SessionStore {
   }
 
   async claimUnchargedFailure(key: string, cap: number): Promise<boolean> {
+    const nowMs = Date.now();
+    this.dropExpiredUncharged(nowMs);
     const grant = this.byJti.get(key);
     if (grant) {
       const used = grant.unchargedFailureCount ?? 0;
@@ -286,11 +315,15 @@ export class InMemorySessionStore implements SessionStore {
       grant.unchargedFailureCount = used + 1;
       return true;
     }
-    const used = this.unchargedByKey.get(key) ?? 0;
+    const current = this.readUncharged(key, nowMs);
+    const used = current?.count ?? 0;
     if (!Number.isFinite(cap) || used >= cap) {
       return false;
     }
-    this.unchargedByKey.set(key, used + 1);
+    this.unchargedByKey.set(key, {
+      count: used + 1,
+      expiresAtMs: current?.expiresAtMs ?? nowMs + UNCHARGED_COUNTER_TTL_MS,
+    });
     return true;
   }
 

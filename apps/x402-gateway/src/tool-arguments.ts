@@ -57,16 +57,20 @@ export function validateBtcInsightsArguments(
       message: `Unknown tool ${toolName}`,
     };
   }
-  const instance =
-    argumentsValue === undefined || argumentsValue === null
-      ? {}
-      : argumentsValue;
-  if (!instance || typeof instance !== "object" || Array.isArray(instance)) {
+  if (argumentsValue === undefined) {
+    argumentsValue = {};
+  }
+  if (
+    argumentsValue === null ||
+    typeof argumentsValue !== "object" ||
+    Array.isArray(argumentsValue)
+  ) {
     return {
       fields: ["arguments"],
       message: "arguments must be an object",
     };
   }
+  const instance = argumentsValue;
   const result = validator.validate(instance);
   if (result.valid) {
     return null;
