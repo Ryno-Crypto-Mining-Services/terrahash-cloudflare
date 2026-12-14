@@ -176,6 +176,17 @@ describe("bazaar extension settle log", () => {
     expect(sanitizeBazaarReason(`schema ${jwt} end`)).toBe(
       "schema redacted end",
     );
+    const jwe =
+      "eyJhbGciOiJSU0EtT0FFUCIsImVuYyI6IkEyNTZHQ00ifQ.OKOawDo13gRp2ojaHV7LFpZcgV7T6DVZKTy7guT6l.48V1_ALb6US04U3b.5eym8TW_c8SuK0ltJ3rpYIzOeDQz7TALvtu6UG9oMo4vpzs9tX_EFShS8iB7j6jiSdiwkIr3ajwQzaBtQD_A.XFBoMYUZodetZdvTiFvSkQ";
+    const jweReason = sanitizeBazaarReason(`schema ${jwe} end`);
+    expect(jweReason).toBe("schema redacted end");
+    expect(jweReason).not.toContain("5eym8TW");
+    expect(jweReason).not.toContain("XFBoMYUZodetZdvTiFvSkQ");
+    const directJwe =
+      "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..48V1_ALb6US04U3b.5eym8TW_c8SuK0ltJ3rpYIzOeDQz7TALvtu6UG9oMo4vpzs9tX_EFShS8iB7j6jiSdiwkIr3ajwQzaBtQD_A.XFBoMYUZodetZdvTiFvSkQ";
+    expect(sanitizeBazaarReason(`schema ${directJwe} end`)).toBe(
+      "schema redacted end",
+    );
 
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     logBazaarExtension({
