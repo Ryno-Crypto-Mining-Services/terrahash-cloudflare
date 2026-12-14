@@ -1826,6 +1826,7 @@ export async function handlePaidSessionRequest(
         paymentResourceIsAllowlistedMcpTool(
           replayKeys.paymentPayload,
           row.allowedTools ?? [],
+          toolsCallName,
         );
       const replayBound =
         (httpBound || mcpBound) &&

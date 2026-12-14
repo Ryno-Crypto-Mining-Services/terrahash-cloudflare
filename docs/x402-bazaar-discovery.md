@@ -14,9 +14,9 @@ tracks Worker-local behavior.
   `bazaarResourceServerExtension` (same as `@x402/hono` auto-register).
 - Catalog key is the tuple (`resource.url`, `toolName`). `resource.url` is
   `mcp://tool/<toolName>` (an identifier, not the transport). The live
-  transport stays `POST /v1/paid/mcp/btc-insights`. Payment binding accepts
-  that exact identifier for an allowlisted tool and the absolute HTTP
-  session URL.
+  transport stays `POST /v1/paid/mcp/btc-insights`. Payment binding accepts that exact identifier only when it names the
+  tool in the `tools/call`, and also accepts the absolute HTTP session URL
+  for any allowlisted tool on the path.
 - Shape (`@x402/extensions@2.33.0` MCP `declareDiscoveryExtension`):
   - `info.input.type`: `"mcp"`
   - `info.input.toolName`: the called tool

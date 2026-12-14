@@ -163,7 +163,8 @@ session row shares an Exact USD amount with any other Path B settle SKU:
 Before enabling `X402_PAID_MCP_SESSION_SETTLE_ENABLED`, keep ping Exact-distinct
 from session (`$0.01` / 10000 atomic). Clients should echo the
 `PAYMENT-REQUIRED` `resource.url`, which is `mcp://tool/<toolName>` for
-btc-insights. The gateway also accepts the absolute HTTP session URL.
+btc-insights and must name the tool in that `tools/call`. The gateway also
+accepts the absolute HTTP session URL for any allowlisted tool on the path.
 Path-only `resource.url` is rejected.
 
 **Layer A:** Keycloak `client_credentials` as `x402-worker-mcp` /

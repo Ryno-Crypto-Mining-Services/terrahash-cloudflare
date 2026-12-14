@@ -462,11 +462,28 @@ describe("btc-insights synced catalog", () => {
     const payload = {
       resource: { url: "mcp://tool/get_network_overview" },
     } as PaymentPayload;
-    expect(paymentResourceIsAllowlistedMcpTool(payload, allowed)).toBe(true);
+    expect(
+      paymentResourceIsAllowlistedMcpTool(
+        payload,
+        allowed,
+        "get_network_overview",
+      ),
+    ).toBe(true);
+    expect(
+      paymentResourceIsAllowlistedMcpTool(
+        payload,
+        allowed,
+        "get_network_hashrate",
+      ),
+    ).toBe(false);
+    expect(paymentResourceIsAllowlistedMcpTool(payload, allowed, null)).toBe(
+      false,
+    );
     expect(
       paymentResourceIsAllowlistedMcpTool(
         { resource: { url: "mcp://tool/not_a_tool" } } as PaymentPayload,
         allowed,
+        "not_a_tool",
       ),
     ).toBe(false);
     expect(
@@ -475,6 +492,7 @@ describe("btc-insights synced catalog", () => {
           resource: { url: "mcp://tool/get_network_hashrate/extra" },
         } as PaymentPayload,
         allowed,
+        "get_network_hashrate",
       ),
     ).toBe(false);
     expect(
@@ -592,6 +610,34 @@ describe("btc-insights synced catalog", () => {
     expect(forwards).toBe(0);
     expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(0);
 
+    const otherTool = await handlePaidSessionRequest(
+      requestFor(callBody("get_network_hashrate", { sma: "30D", span: "1M" }), {
+        "PAYMENT-SIGNATURE": signature,
+      }),
+      "rid-mcp-replay-other-tool",
+      deps,
+    );
+    expect(otherTool?.status).toBe(402);
+    expect(verifies).toBe(2);
+    expect(forwards).toBe(0);
+    expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(0);
+
+    const httpPayload = {
+      ...paymentPayload,
+      resource: { url: "https://worker.test/v1/paid/mcp/btc-insights" },
+    } as unknown as PaymentPayload;
+    const httpReplay = await handlePaidSessionRequest(
+      requestFor(callBody("get_network_hashrate", { sma: "30D", span: "1M" }), {
+        "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(httpPayload as never),
+      }),
+      "rid-mcp-replay-http",
+      deps,
+    );
+    expect(httpReplay?.status).toBe(200);
+    expect(verifies).toBe(2);
+    expect(forwards).toBe(1);
+    expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(1);
+
     const replayed = await handlePaidSessionRequest(
       requestFor(callBody("get_network_overview", {}), {
         "PAYMENT-SIGNATURE": signature,
@@ -600,10 +646,10 @@ describe("btc-insights synced catalog", () => {
       deps,
     );
     expect(replayed?.status).toBe(200);
-    expect(verifies).toBe(1);
-    expect(forwards).toBe(1);
+    expect(verifies).toBe(2);
+    expect(forwards).toBe(2);
     expect(replayed?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
-    expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(1);
+    expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(2);
   });
 });
 

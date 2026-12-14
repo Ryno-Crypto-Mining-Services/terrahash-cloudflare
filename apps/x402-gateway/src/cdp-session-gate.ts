@@ -381,13 +381,15 @@ export function paymentResourceBoundToSession(
 }
 
 /**
- * Accept the per-tool catalog identifier `mcp://tool/<allowlisted name>`.
- * Arbitrary mcp:// URLs stay rejected. The HTTP session URL remains valid
- * via {@link paymentResourceBoundToSession}.
+ * Accept `mcp://tool/<name>` only when `<name>` is allowlisted and is the
+ * tool in this tools/call. A challenge for one tool cannot pay a different
+ * allowlisted tool. The HTTP session URL stays valid for any tool via
+ * {@link paymentResourceBoundToSession}.
  */
 export function paymentResourceIsAllowlistedMcpTool(
   paymentPayload: PaymentPayload,
   allowedTools: readonly string[],
+  toolName: string | null | undefined,
 ): boolean {
   const resource = paymentPayload.resource;
   if (!resource || typeof resource !== "object") {
@@ -398,7 +400,7 @@ export function paymentResourceIsAllowlistedMcpTool(
     return false;
   }
   const name = paidMcpToolNameFromResourceUrl(url);
-  if (!name) {
+  if (!name || !toolName || name !== toolName) {
     return false;
   }
   return allowedTools.includes(name);
@@ -693,6 +695,7 @@ export function createCdpSessionPaymentGate(
       paymentResourceIsAllowlistedMcpTool(
         paymentPayload,
         row.allowedTools ?? [],
+        toolName,
       );
     if (!httpBound && !mcpBound) {
       return challenge402(row, requestId);
