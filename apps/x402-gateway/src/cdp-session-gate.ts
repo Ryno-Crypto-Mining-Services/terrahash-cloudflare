@@ -259,35 +259,59 @@ function payerFromPaymentPayload(
   return typeof from === "string" ? normalizePayerCaip10(network, from) : null;
 }
 
+type EchoedPaymentRequired = {
+  resource?: unknown;
+  extensions?: unknown;
+};
+
+function isBtcInsightsRow(row: PaidRouteRow): boolean {
+  return row.kind === "mcp" && row.slug === "btc-insights";
+}
+
 function challenge402(
   row: PaidRouteRow,
   requestId: string,
-  paymentRequiredHeader?: string,
+  paymentRequired?: EchoedPaymentRequired,
 ): Response {
   const headers: HeadersInit = {};
-  if (paymentRequiredHeader) {
-    headers["PAYMENT-REQUIRED"] = paymentRequiredHeader;
+  if (paymentRequired) {
+    headers["PAYMENT-REQUIRED"] = encodePaymentRequiredHeader(
+      paymentRequired as Parameters<typeof encodePaymentRequiredHeader>[0],
+    );
   }
-  return jsonResponse(
-    {
-      error: "payment_required",
-      accepts: {
-        scheme: "exact",
-        network: row.network,
-        price: row.price,
-        resource: paidSessionResourcePath(row),
-        description: paidRouteSessionDescription(row),
-      },
-      session: {
-        window_seconds: row.sessionWindowSeconds,
-        call_cap: row.sessionCallCap,
-        rate_limit: row.sessionRateLimit,
-      },
+  // Per-tool MCP challenges copy the header resource and bazaar block.
+  // Other routes keep the path-only accepts.resource string.
+  const echoedResource = paymentRequired?.resource;
+  const perTool =
+    isBtcInsightsRow(row) &&
+    echoedResource !== null &&
+    typeof echoedResource === "object";
+  const echoedUrl =
+    perTool && typeof (echoedResource as { url?: unknown }).url === "string"
+      ? (echoedResource as { url: string }).url
+      : null;
+  const body: Record<string, unknown> = {
+    error: "payment_required",
+    accepts: {
+      scheme: "exact",
+      network: row.network,
+      price: row.price,
+      resource: echoedUrl ?? paidSessionResourcePath(row),
+      description: paidRouteSessionDescription(row),
     },
-    402,
-    requestId,
-    headers,
-  );
+    session: {
+      window_seconds: row.sessionWindowSeconds,
+      call_cap: row.sessionCallCap,
+      rate_limit: row.sessionRateLimit,
+    },
+  };
+  if (perTool && paymentRequired) {
+    body.resource = echoedResource;
+    if (paymentRequired.extensions !== undefined) {
+      body.extensions = paymentRequired.extensions;
+    }
+  }
+  return jsonResponse(body, 402, requestId, headers);
 }
 
 function paymentUnavailable(requestId: string): Response {
@@ -775,11 +799,7 @@ export function createCdpSessionPaymentGate(
         "Payment required",
         bazaarExtensions,
       );
-      return challenge402(
-        row,
-        requestId,
-        encodePaymentRequiredHeader(paymentRequired),
-      );
+      return challenge402(row, requestId, paymentRequired);
     }
 
     let paymentPayload: PaymentPayload;

@@ -135,11 +135,15 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
         resource?: string;
         description?: string;
       };
+      resource?: unknown;
     };
     expect(body.error).toBe("payment_required");
     expect(body.accepts?.network).toBe("eip155:8453");
     expect(body.accepts?.price).toBe(MAINNET_PAID_MCP_SESSION_PRICE);
-    expect(body.accepts?.resource).toBe("/v1/paid/mcp/btc-insights");
+    expect(body.accepts?.resource).toBe(
+      "https://worker.test/v1/paid/mcp/btc-insights#get_network_overview",
+    );
+    expect(body.resource).toEqual(decoded.resource);
     expect(body.session?.call_cap).toBe(10);
     expect(body.accepts?.description).toContain("10 tool calls");
     const resource = decoded.resource as { description?: string };

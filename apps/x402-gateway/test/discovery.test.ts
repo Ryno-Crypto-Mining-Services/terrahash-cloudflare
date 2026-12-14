@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { decodePaymentRequiredHeader } from "@x402/core/http";
+import type { x402ResourceServer } from "@x402/core/server";
 import { validateDiscoveryExtension } from "@x402/extensions/bazaar";
+import {
+  createCdpSessionPaymentGate,
+  resetSessionCdpServerCacheForTests,
+} from "../src/cdp-session-gate";
+import { NETWORK_BASE_SEPOLIA, type CdpRuntimeConfig } from "../src/env";
+import type { PaidRouteRow } from "../src/paid-routes";
 import {
   logBazaarExtension,
   readBazaarExtensionLog,
@@ -23,6 +31,73 @@ import {
 } from "../src/env";
 import { proposedNetworkOverviewContract } from "../src/product";
 import { validateBtcInsightsArguments } from "../src/tool-arguments";
+
+const DISCOVERY_PAY_TO =
+  "0x00000000000000000000000000000000000000aA" as `0x${string}`;
+
+function discoveryGateConfig(): CdpRuntimeConfig {
+  return {
+    apiKeyId: "organizations/test/apiKeys/test-key-id",
+    apiKeySecret: "test-secret",
+    facilitatorEndpoint: "https://api.cdp.coinbase.com/platform/v2/x402",
+    payToAddress: DISCOVERY_PAY_TO,
+    network: NETWORK_BASE_SEPOLIA,
+    price: "$0.001",
+    productPrice: "$0.01",
+    productEnabled: false,
+    productDeliveryReady: false,
+  };
+}
+
+function discoveryBtcRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
+  return {
+    slug: "btc-insights",
+    kind: "mcp",
+    price: "$0.01",
+    network: "eip155:84532",
+    enabled: true,
+    gatewayPath: "/registry/btc-insights/",
+    sessionWindowSeconds: 3600,
+    sessionCallCap: 10,
+    sessionRateLimit: 10,
+    requiredScope: "mcp-servers-restricted/btc-insights",
+    ...overrides,
+  };
+}
+
+function echoingPaymentServer(): x402ResourceServer {
+  const requirements = [
+    {
+      scheme: "exact",
+      network: "eip155:84532",
+      asset: "0x036CbD99040fF1234567890abcdef036CbD99040",
+      amount: "10000",
+      payTo: DISCOVERY_PAY_TO,
+      maxTimeoutSeconds: 300,
+      extra: {},
+    },
+  ];
+  return {
+    async initialize() {},
+    async buildPaymentRequirements() {
+      return requirements;
+    },
+    async createPaymentRequiredResponse(
+      _requirements: unknown,
+      resource: unknown,
+      error: unknown,
+      extensions: unknown,
+    ) {
+      return {
+        x402Version: 2,
+        error,
+        resource,
+        accepts: requirements,
+        extensions,
+      };
+    },
+  } as unknown as x402ResourceServer;
+}
 
 describe("bazaar discovery metadata", () => {
   it("validates ping and proposed product bazaar extensions", () => {
@@ -215,6 +290,66 @@ describe("bazaar extension settle log", () => {
       logWhenAbsent: false,
     });
     expect(info).not.toHaveBeenCalled();
+  });
+
+  it("402 JSON resource matches the PAYMENT-REQUIRED header for two tools", async () => {
+    resetSessionCdpServerCacheForTests();
+    const gate = createCdpSessionPaymentGate({
+      config: discoveryGateConfig(),
+      getServer: async () => echoingPaymentServer(),
+    });
+    for (const toolName of ["get_network_overview", "get_network_hashrate"]) {
+      const response = await gate.verifyOpeningPayment({
+        request: new Request(
+          "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
+          { method: "POST" },
+        ),
+        row: discoveryBtcRow(),
+        requestId: `rid-${toolName}`,
+        toolName,
+      });
+      expect(response).toBeInstanceOf(Response);
+      const res = response as Response;
+      expect(res.status).toBe(402);
+      const header =
+        res.headers.get("PAYMENT-REQUIRED") ||
+        res.headers.get("payment-required");
+      expect(header).toBeTruthy();
+      const decoded = decodePaymentRequiredHeader(header!);
+      const expectedUrl = `https://x402.rynocrypto.com/v1/paid/mcp/btc-insights#${toolName}`;
+      expect((decoded.resource as { url?: string }).url).toBe(expectedUrl);
+      const body = (await res.json()) as {
+        resource?: unknown;
+        extensions?: { bazaar?: { info?: { input?: { toolName?: string } } } };
+        accepts?: { resource?: string };
+      };
+      expect(body.resource).toEqual(decoded.resource);
+      expect(body.extensions?.bazaar).toEqual(
+        (decoded.extensions as { bazaar?: unknown } | undefined)?.bazaar,
+      );
+      expect(body.extensions?.bazaar?.info?.input?.toolName).toBe(toolName);
+      expect(body.accepts?.resource).toBe(expectedUrl);
+    }
+
+    const agent = await gate.verifyOpeningPayment({
+      request: new Request("https://x402.rynocrypto.com/v1/paid/agent/demo", {
+        method: "POST",
+      }),
+      row: discoveryBtcRow({
+        kind: "agent",
+        slug: "demo",
+        gatewayPath: "/registry/demo/",
+        requiredScope: "mcp-servers-restricted/demo",
+      }),
+      requestId: "rid-agent",
+    });
+    const agentRes = agent as Response;
+    const agentBody = (await agentRes.json()) as {
+      resource?: unknown;
+      accepts?: { resource?: string };
+    };
+    expect(agentBody.accepts?.resource).toBe("/v1/paid/agent/demo");
+    expect(agentBody.resource).toBeUndefined();
   });
 
   it("treats a discovery declaration without status as absent", () => {
