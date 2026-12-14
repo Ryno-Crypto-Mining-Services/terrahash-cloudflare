@@ -286,7 +286,11 @@ describe("btc-insights synced catalog", () => {
         join(here, "../vendor/btc-insights-mcp-server/tools-list.json"),
         "utf8",
       ),
-    ) as { tools: BtcInsightsTool[] };
+    ) as {
+      tools: Array<
+        BtcInsightsTool & { exampleArguments?: Record<string, unknown> }
+      >;
+    };
     const row = btcRow();
     expect(BTC_INSIGHTS_TOOLS.map((tool) => tool.name)).toEqual([
       ...(row.allowedTools ?? []),
@@ -296,12 +300,25 @@ describe("btc-insights synced catalog", () => {
     );
     for (const tool of BTC_INSIGHTS_TOOLS) {
       const source = artifact.tools.find((entry) => entry.name === tool.name);
+      const sourceExample = source?.example ?? source?.exampleArguments;
       expect(source?.description).toBe(tool.description);
+      expect(source?.description.startsWith("Use when")).toBe(true);
       expect(source?.inputSchema).toEqual(tool.inputSchema);
-      expect(source?.example).toEqual(tool.example);
+      expect(sourceExample).toEqual(tool.example);
       expect(source?.outputSchema).toEqual(tool.outputSchema);
       expect(tool.description.length).toBeGreaterThan(20);
     }
+    const overviewProvenance = toolByName("get_network_overview").outputSchema
+      ?.properties as
+      | {
+          provenance?: {
+            properties?: { self_timestamped?: { type?: string } };
+          };
+        }
+      | undefined;
+    expect(
+      overviewProvenance?.provenance?.properties?.self_timestamped?.type,
+    ).toBe("boolean");
     const names = BTC_INSIGHTS_TOOLS.map((tool) => tool.name);
     expect(names).not.toContain("get_asset_status");
     expect(names).not.toContain("set_asset_maintenance");
