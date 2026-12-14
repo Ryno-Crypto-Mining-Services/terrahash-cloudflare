@@ -257,6 +257,9 @@ describe("mcp method classification", () => {
   it("classifies free and session-opening methods", () => {
     expect(classifyMethod("initialize", "mcp").kind).toBe("free");
     expect(classifyMethod("server/discover", "mcp").kind).toBe("free");
+    expect(classifyMethod("server/discover", "agent").kind).toBe(
+      "session_continuing",
+    );
     expect(classifyMethod("tools/list", "mcp").kind).toBe("free");
     expect(classifyMethod("notifications/initialized", "mcp").kind).toBe(
       "free",
@@ -1323,6 +1326,72 @@ describe("session handler acceptance", () => {
       info.mockRestore();
       resetUnpaidProbeLogBudgetForTests();
     }
+  });
+
+  it("does not answer unpaid server/discover on an agent route", async () => {
+    let forwarded = 0;
+    let idpCalls = 0;
+    const rows = [
+      enabledRow({
+        kind: "agent",
+        requiredScope: "agents-restricted/dummy-fixture",
+        gatewayPath: "/agents/dummy-fixture",
+      }),
+    ];
+    const discover = () =>
+      new Request("https://worker.test/v1/paid/agent/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "server/discover",
+          "MCP-Protocol-Version": "2026-07-28",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: "discover-agent",
+          method: "server/discover",
+        }),
+      });
+    const idp = new KeycloakClientCredentials({
+      tokenUrl: "http://127.0.0.1:9/token",
+      kind: "agent",
+      scope: "agents-restricted/dummy-fixture",
+      clientSecret: "dummy",
+      fetchImpl: async () => {
+        idpCalls += 1;
+        return new Response(
+          JSON.stringify({ access_token: "kc-token", expires_in: 300 }),
+          { status: 200 },
+        );
+      },
+    });
+    for (const allowFreeForward of [false, undefined] as const) {
+      const response = await handlePaidSessionRequest(
+        discover(),
+        "rid-discover-agent",
+        {
+          rows,
+          store: new InMemorySessionStore(),
+          forwarder: mockForwarder(() => {
+            forwarded += 1;
+            return new Response("forwarded");
+          }),
+          idpFor: () => idp,
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+          ...(allowFreeForward === undefined ? {} : { allowFreeForward }),
+        },
+      );
+      expect(response?.status).toBe(402);
+      const body = (await response?.json()) as {
+        error?: string;
+        result?: { resultType?: string };
+      };
+      expect(body.error).toBe("payment_required");
+      expect(body.result?.resultType).toBeUndefined();
+    }
+    expect(forwarded).toBe(0);
+    expect(idpCalls).toBe(0);
   });
 
   it("logs an unpaid unknown MCP method on the 402", async () => {

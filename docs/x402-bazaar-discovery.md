@@ -107,7 +107,9 @@ implement it). The unpaid response is a JSON-RPC result with
 Tools stay on `tools/list`. `@x402/mcp` and the bazaar spec do not put
 payment or bazaar metadata on `tools/list`; an unpaid `tools/call` is still
 the payment challenge. An unknown RPC such as `prompts/list` stays **402**
-and does not open a session.
+and does not open a session. `server/discover` is free only on MCP rows.
+An A2A route classifies it as session-continuing: unpaid requests stay
+**402**, with no MCP discovery payload and no service-credential forward.
 
 Unpaid requests on this path log
 `event=unpaid_probe` with HTTP method, path, status, and a short reason

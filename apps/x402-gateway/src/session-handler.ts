@@ -1743,10 +1743,19 @@ export async function handlePaidSessionRequest(
     if (!allowFreeRate(freeMethodCallerKey(request), freeLimit, nowMs)) {
       return jsonResponse({ error: "rate_limited" }, 429, requestId);
     }
+    // server/discover is MCP-only. An A2A row must not get DiscoverResult
+    // or an unpaid service-credential forward if classification regresses.
+    if (classification.method === "server/discover" && row.kind !== "mcp") {
+      return traceUnpaid(
+        challenge402(row, requestId),
+        "session_continuing",
+        classification.method,
+      );
+    }
     // Overlay / mint-smoke: never mint Keycloak or proxy unpaid discovery
     // (TA-303). Answer initialize / tools/list / ping / server/discover
-    // locally instead of 404. server/discover is always local: the upstream
-    // pin is 2025-06-18 and does not implement that RPC.
+    // locally instead of 404. server/discover is always local on MCP rows:
+    // the upstream pin is 2025-06-18 and does not implement that RPC.
     if (
       classification.method === "server/discover" ||
       deps.allowFreeForward === false
