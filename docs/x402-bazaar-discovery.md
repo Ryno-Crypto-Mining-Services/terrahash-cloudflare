@@ -15,7 +15,11 @@ tracks Worker-local behavior.
 - Catalog key is the tuple (`resource.url`, `toolName`). `resource.url` is
   the request-derived session URL plus `#<toolName>`, for example
   `https://x402.rynocrypto.com/v1/paid/mcp/btc-insights#get_network_overview`
-  when that host is the request origin. The fragment is the tool name from
+  when that host is the request origin. The 402 JSON body for that
+  per-tool challenge copies the same `resource` object (url and related
+  fields) and the same `extensions.bazaar` block as the header.
+  `accepts.resource` is that absolute URL. Other paid routes keep the
+  path-only `accepts.resource` string. The fragment is the tool name from
   the synced artifact. HTTP does not send fragments, so the CDP indexer
   probe is routed by JSON-RPC `params.name` (and `params.arguments` = the
   artifact example). The live transport stays

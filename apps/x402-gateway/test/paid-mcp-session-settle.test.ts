@@ -378,6 +378,18 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       expect(input?.description).toBe(tool.description);
       expect(input?.inputSchema).toEqual(tool.inputSchema);
       expect(input?.example).toEqual(tool.example);
+      const body = (await response.json()) as {
+        resource?: unknown;
+        extensions?: { bazaar?: unknown };
+        accepts?: { resource?: string };
+      };
+      expect(body.resource).toEqual(decoded.resource);
+      expect(body.extensions?.bazaar).toEqual(
+        (decoded.extensions as { bazaar?: unknown } | undefined)?.bazaar,
+      );
+      expect(body.accepts?.resource).toBe(
+        `https://worker.test/v1/paid/mcp/btc-insights#${tool.name}`,
+      );
       expect(settleCalls).toBe(0);
       expect(verifyCalls).toBe(0);
     },

@@ -66,8 +66,13 @@ export function sanitizeBazaarReason(value: unknown): string {
   if (typeof value !== "string") {
     return "-";
   }
+  // Compact JWS is three segments and compact JWE is five. Try five first so
+  // the ciphertext and authentication tag are not left in the log.
   const cleaned = value
-    .replace(/eyJ[A-Za-z0-9_-]{8,}/g, "redacted")
+    .replace(
+      /eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){4}|eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){2}/g,
+      "redacted",
+    )
     .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, "redacted")
     .replace(/[^A-Za-z0-9 ._:/+-]/g, "_")
     .replace(/\s+/g, " ")
