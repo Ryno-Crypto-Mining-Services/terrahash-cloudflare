@@ -56,9 +56,9 @@ export type SessionLedgerOp =
       op: "refundCallKeepStamp";
       jti: string;
       reservationId: string;
+      cap: number;
     }
-  | { op: "readUnchargedFailureCount"; key: string }
-  | { op: "recordUnchargedFailure"; key: string };
+  | { op: "claimUnchargedFailure"; key: string; cap: number };
 
 /** Serialize ledger RMW across awaits (shim + DO isolate; AppSec Lead 1). */
 const ledgerLocks = new WeakMap<object, Promise<void>>();
@@ -273,34 +273,38 @@ export async function executeSessionLedgerOp(
     }
     case "refundCallKeepStamp": {
       const grant = await readGrant(kv, body.jti);
-      const result = applySessionRefundCallKeepStamp(grant, body.reservationId);
+      const result = applySessionRefundCallKeepStamp(
+        grant,
+        body.reservationId,
+        body.cap,
+      );
       if (result.ok) {
         await writeGrant(kv, result.grant);
         return { ok: true as const, grant: cloneGrant(result.grant) };
       }
       return result;
     }
-    case "readUnchargedFailureCount": {
+    case "claimUnchargedFailure": {
+      if (!Number.isFinite(body.cap) || body.cap < 0) {
+        return false;
+      }
       const grant = await readGrant(kv, body.key);
       if (grant) {
-        return grant.unchargedFailureCount ?? 0;
+        const used = grant.unchargedFailureCount ?? 0;
+        if (used >= body.cap) {
+          return false;
+        }
+        await writeGrant(kv, { ...grant, unchargedFailureCount: used + 1 });
+        return true;
       }
       const raw = await kv.get(unchargedKey(body.key));
-      const count = raw ? Number(raw) : 0;
-      return Number.isFinite(count) && count > 0 ? count : 0;
-    }
-    case "recordUnchargedFailure": {
-      const grant = await readGrant(kv, body.key);
-      if (grant) {
-        const next = (grant.unchargedFailureCount ?? 0) + 1;
-        await writeGrant(kv, { ...grant, unchargedFailureCount: next });
-        return next;
+      const parsed = raw ? Number(raw) : 0;
+      const used = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+      if (used >= body.cap) {
+        return false;
       }
-      const raw = await kv.get(unchargedKey(body.key));
-      const current = raw ? Number(raw) : 0;
-      const next = (Number.isFinite(current) && current > 0 ? current : 0) + 1;
-      await kv.put(unchargedKey(body.key), String(next));
-      return next;
+      await kv.put(unchargedKey(body.key), String(used + 1));
+      return true;
     }
     default: {
       const _exhaustive: never = body;

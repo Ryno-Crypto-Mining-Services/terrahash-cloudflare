@@ -606,3 +606,58 @@ describe("handleSessionLedgerRpc errors", () => {
     ).toBe(400);
   });
 });
+
+describe("uncharged failure cap is atomic", () => {
+  it("lets at most the cap concurrent opening claims succeed", async () => {
+    const store = createInMemoryDurableSessionStore();
+    const cap = 10;
+    const results = await Promise.all(
+      Array.from({ length: 25 }, () =>
+        store.claimUnchargedFailure("pay-concurrent", cap),
+      ),
+    );
+    expect(results.filter(Boolean)).toHaveLength(cap);
+    expect(await store.claimUnchargedFailure("pay-concurrent", cap)).toBe(
+      false,
+    );
+  });
+
+  it("refunds at most the cap when two session calls race", async () => {
+    const store = createInMemoryDurableSessionStore();
+    const now = Date.now();
+    const grant = await store.put({
+      jti: "jti-cap",
+      token: "",
+      settleRef: `tx:${"ab".repeat(32)}`,
+      payer: "eip155:84532:0x1111111111111111111111111111111111111111",
+      slug: "dummy-fixture",
+      kind: "mcp",
+      price: "$0.01",
+      idempotencyKey: "pay-refund-race",
+      expiresAtMs: now + 60_000,
+      callCap: 10,
+      rateLimit: 100,
+      grantId: "grant-cap",
+    });
+    const first = await store.increment(grant.jti, now, "res-a");
+    const second = await store.increment(grant.jti, now + 1, "res-b");
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (!first.ok || !second.ok) {
+      return;
+    }
+    const refunds = await Promise.all([
+      store.refundCallKeepStamp(grant.jti, first.reservedAtMs, "res-a", 1),
+      store.refundCallKeepStamp(grant.jti, second.reservedAtMs, "res-b", 1),
+    ]);
+    const kept = refunds.filter((result) => result.ok);
+    const capped = refunds.filter(
+      (result) => !result.ok && result.reason === "cap",
+    );
+    expect(kept).toHaveLength(1);
+    expect(capped).toHaveLength(1);
+    const after = await store.getByJti(grant.jti);
+    expect(after?.callCount).toBe(1);
+    expect(after?.unchargedFailureCount).toBe(1);
+  });
+});

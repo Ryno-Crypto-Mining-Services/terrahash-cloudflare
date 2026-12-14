@@ -13,6 +13,10 @@ export type ReleaseResult =
   | { ok: true; grant: SessionGrant }
   | { ok: false; reason: "missing" | "empty" };
 
+export type RefundKeepStampResult =
+  | { ok: true; grant: SessionGrant }
+  | { ok: false; reason: "missing" | "empty" | "cap" };
+
 export type ClearReservationResult =
   { ok: true; grant: SessionGrant } | { ok: false; reason: "missing" };
 
@@ -178,18 +182,16 @@ export function applySessionRelease(
 }
 
 /**
- * Drop an open reconcile id after the paid unit is kept (PR #83 N-3).
- * Does not change callCount — only prevents idempotent reuse of the id.
- */
-/**
  * Undo one reserved call unit without removing its rate-limit stamp.
- * Counts the refund toward the uncharged-failure cap. Idempotent when the
+ * The cap check and the counter increment happen together. At the cap the
+ * reservation stays open and the caller keeps the unit. Idempotent when the
  * reservation id is already gone.
  */
 export function applySessionRefundCallKeepStamp(
   grant: SessionGrant | null | undefined,
   reservationId: string,
-): ReleaseResult {
+  cap: number,
+): RefundKeepStampResult {
   if (!grant) {
     return { ok: false, reason: "missing" };
   }
@@ -200,6 +202,10 @@ export function applySessionRefundCallKeepStamp(
   if (!(reservationId in open)) {
     return { ok: false, reason: "empty" };
   }
+  const used = grant.unchargedFailureCount ?? 0;
+  if (!Number.isFinite(cap) || used >= cap) {
+    return { ok: false, reason: "cap" };
+  }
   delete open[reservationId];
   return {
     ok: true,
@@ -208,11 +214,15 @@ export function applySessionRefundCallKeepStamp(
       callCount: grant.callCount - 1,
       recentCallAtMs: [...grant.recentCallAtMs],
       openReservations: open,
-      unchargedFailureCount: (grant.unchargedFailureCount ?? 0) + 1,
+      unchargedFailureCount: used + 1,
     },
   };
 }
 
+/**
+ * Drop an open reconcile id after the paid unit is kept (PR #83 N-3).
+ * Does not change callCount — only prevents idempotent reuse of the id.
+ */
 export function applySessionClearReservation(
   grant: SessionGrant | null | undefined,
   reservationId: string,

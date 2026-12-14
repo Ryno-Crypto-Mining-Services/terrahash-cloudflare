@@ -1148,16 +1148,14 @@ async function claimOpeningUnchargedFailure(
   store: SessionStore,
   idempotencyKey: string,
 ): Promise<boolean> {
-  if (!store.readUnchargedFailureCount || !store.recordUnchargedFailure) {
+  if (!store.claimUnchargedFailure) {
     return false;
   }
   try {
-    const used = await store.readUnchargedFailureCount(idempotencyKey);
-    if (used >= unchargedFailureCap()) {
-      return false;
-    }
-    await store.recordUnchargedFailure(idempotencyKey);
-    return true;
+    return await store.claimUnchargedFailure(
+      idempotencyKey,
+      unchargedFailureCap(),
+    );
   } catch {
     return false;
   }
@@ -1241,30 +1239,22 @@ async function finishReservedPaidUpstream(
     const payload = await previewJsonRpcPayload(upstream);
     const category = payload ? refundableToolErrorCategory(payload) : null;
     if (category && store.refundCallKeepStamp) {
-      let used = unchargedFailureCap();
       try {
-        const grant = await store.getByJti(jti);
-        used = grant?.unchargedFailureCount ?? 0;
-      } catch {
-        used = unchargedFailureCap();
-      }
-      if (used < unchargedFailureCap()) {
-        try {
-          const refunded = await store.refundCallKeepStamp(
-            jti,
-            reservedAtMs,
-            reservationId,
+        const refunded = await store.refundCallKeepStamp(
+          jti,
+          reservedAtMs,
+          reservationId,
+          unchargedFailureCap(),
+        );
+        if (refunded.ok) {
+          keepUnit = false;
+          meteringOut = sessionMeteringFromGrant(refunded.grant);
+          console.warn(
+            `[x402-session] event=uncharged_tool_error request_id=${requestId} category=${category} session_issued=${sessionToken ? "true" : "false"}`,
           );
-          if (refunded.ok) {
-            keepUnit = false;
-            meteringOut = sessionMeteringFromGrant(refunded.grant);
-            console.warn(
-              `[x402-session] event=uncharged_tool_error request_id=${requestId} category=${category} session_issued=${sessionToken ? "true" : "false"}`,
-            );
-          }
-        } catch {
-          keepUnit = true;
         }
+      } catch {
+        keepUnit = true;
       }
     }
   }

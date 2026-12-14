@@ -120,24 +120,24 @@ export type SessionStore = {
   >;
   revoke(jti: string): Promise<boolean>;
   /**
-   * Refund one reserved call but keep its rate-limit stamp, and count the
-   * refund toward the uncharged-failure cap. Optional so partial test stores
-   * stay assignable. Missing means the caller charges the call.
+   * Refund one reserved call but keep its rate-limit stamp. The cap check
+   * and the uncharged-failure increment are one operation. Optional so
+   * partial test stores stay assignable. Missing means the caller charges.
    */
   refundCallKeepStamp?(
     jti: string,
     reservedAtMs: number | undefined,
     reservationId: string,
+    cap: number,
   ): Promise<
     | { ok: true; grant: SessionGrant }
-    | { ok: false; reason: "missing" | "empty" }
+    | { ok: false; reason: "missing" | "empty" | "cap" }
   >;
   /**
-   * Opening-payment counter keyed by paydigest before a grant exists.
-   * A jti key reads the grant field instead.
+   * Atomically claim one opening-path uncharged failure for this paydigest
+   * when the count is still under `cap`. False means charge.
    */
-  readUnchargedFailureCount?(key: string): Promise<number>;
-  recordUnchargedFailure?(key: string): Promise<number>;
+  claimUnchargedFailure?(key: string, cap: number): Promise<boolean>;
 };
 
 /**
@@ -260,13 +260,15 @@ export class InMemorySessionStore implements SessionStore {
     jti: string,
     _reservedAtMs: number | undefined,
     reservationId: string,
+    cap: number,
   ): Promise<
     | { ok: true; grant: SessionGrant }
-    | { ok: false; reason: "missing" | "empty" }
+    | { ok: false; reason: "missing" | "empty" | "cap" }
   > {
     const result = applySessionRefundCallKeepStamp(
       this.byJti.get(jti),
       reservationId,
+      cap,
     );
     if (result.ok) {
       this.byJti.set(jti, result.grant);
@@ -274,24 +276,22 @@ export class InMemorySessionStore implements SessionStore {
     return result;
   }
 
-  async readUnchargedFailureCount(key: string): Promise<number> {
+  async claimUnchargedFailure(key: string, cap: number): Promise<boolean> {
     const grant = this.byJti.get(key);
     if (grant) {
-      return grant.unchargedFailureCount ?? 0;
+      const used = grant.unchargedFailureCount ?? 0;
+      if (!Number.isFinite(cap) || used >= cap) {
+        return false;
+      }
+      grant.unchargedFailureCount = used + 1;
+      return true;
     }
-    return this.unchargedByKey.get(key) ?? 0;
-  }
-
-  async recordUnchargedFailure(key: string): Promise<number> {
-    const grant = this.byJti.get(key);
-    if (grant) {
-      const next = (grant.unchargedFailureCount ?? 0) + 1;
-      grant.unchargedFailureCount = next;
-      return next;
+    const used = this.unchargedByKey.get(key) ?? 0;
+    if (!Number.isFinite(cap) || used >= cap) {
+      return false;
     }
-    const next = (this.unchargedByKey.get(key) ?? 0) + 1;
-    this.unchargedByKey.set(key, next);
-    return next;
+    this.unchargedByKey.set(key, used + 1);
+    return true;
   }
 
   async revoke(jti: string): Promise<boolean> {

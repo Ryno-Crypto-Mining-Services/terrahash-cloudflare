@@ -8,8 +8,8 @@
  */
 
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const vendorPath = join(
@@ -39,7 +39,7 @@ function sortKeys(value) {
   return value;
 }
 
-function buildSnapshot(artifact, routes) {
+export function buildSnapshot(artifact, routes) {
   const row = routes.find(
     (entry) => entry.kind === "mcp" && entry.slug === "btc-insights",
   );
@@ -55,9 +55,14 @@ function buildSnapshot(artifact, routes) {
     if (!tool || typeof tool.name !== "string") {
       throw new Error("vendored tools-list entry is missing name");
     }
-    if (EXCLUDED.has(tool.name) || tool.readOnly === false) {
+    if (EXCLUDED.has(tool.name)) {
       throw new Error(
         `vendored tools-list includes excluded tool ${tool.name}`,
+      );
+    }
+    if (tool.readOnly !== true) {
+      throw new Error(
+        `vendored tools-list tool ${tool.name} must set readOnly true`,
       );
     }
     byName.set(tool.name, tool);
@@ -100,31 +105,45 @@ function buildSnapshot(artifact, routes) {
   return snapshot;
 }
 
-const check = process.argv.includes("--check");
-const [artifact, routes, current] = await Promise.all([
-  readFile(vendorPath, "utf8").then((text) => JSON.parse(text)),
-  readFile(routesPath, "utf8").then((text) => JSON.parse(text)),
-  readFile(outPath, "utf8")
-    .then((text) => JSON.parse(text))
-    .catch((err) => {
-      if (check || err.code !== "ENOENT") {
-        throw err;
-      }
-      return null;
-    }),
-]);
-
-const snapshot = buildSnapshot(artifact, routes);
-if (check) {
-  if (canonical(current) !== canonical(snapshot)) {
-    throw new Error(
-      "config/btc-insights-tools.json drifted from vendor/btc-insights-mcp-server/tools-list.json. Run node scripts/sync-btc-insights-tools.mjs",
-    );
+function invokedDirectly() {
+  const entry = process.argv[1];
+  if (!entry) {
+    return false;
   }
-  console.log(
-    `btc-insights tools snapshot matches the vendored artifact (${snapshot.length} tools).`,
-  );
-} else {
-  await writeFile(outPath, `${JSON.stringify(snapshot, null, 2)}\n`);
-  console.log(`wrote ${snapshot.length} tools to ${outPath}`);
+  return import.meta.url === pathToFileURL(resolve(entry)).href;
+}
+
+if (invokedDirectly()) {
+  await main();
+}
+
+async function main() {
+  const check = process.argv.includes("--check");
+  const [artifact, routes, current] = await Promise.all([
+    readFile(vendorPath, "utf8").then((text) => JSON.parse(text)),
+    readFile(routesPath, "utf8").then((text) => JSON.parse(text)),
+    readFile(outPath, "utf8")
+      .then((text) => JSON.parse(text))
+      .catch((err) => {
+        if (check || err.code !== "ENOENT") {
+          throw err;
+        }
+        return null;
+      }),
+  ]);
+
+  const snapshot = buildSnapshot(artifact, routes);
+  if (check) {
+    if (canonical(current) !== canonical(snapshot)) {
+      throw new Error(
+        "config/btc-insights-tools.json drifted from vendor/btc-insights-mcp-server/tools-list.json. Run node scripts/sync-btc-insights-tools.mjs",
+      );
+    }
+    console.log(
+      `btc-insights tools snapshot matches the vendored artifact (${snapshot.length} tools).`,
+    );
+  } else {
+    await writeFile(outPath, `${JSON.stringify(snapshot, null, 2)}\n`);
+    console.log(`wrote ${snapshot.length} tools to ${outPath}`);
+  }
 }

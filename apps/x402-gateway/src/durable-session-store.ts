@@ -279,19 +279,16 @@ export class DurableSessionStore implements SessionStore {
     jti: string,
     _reservedAtMs: number | undefined,
     reservationId: string,
+    cap: number,
   ): Promise<
     | { ok: true; grant: SessionGrant }
-    | { ok: false; reason: "missing" | "empty" }
+    | { ok: false; reason: "missing" | "empty" | "cap" }
   > {
-    return this.rpc({ op: "refundCallKeepStamp", jti, reservationId });
+    return this.rpc({ op: "refundCallKeepStamp", jti, reservationId, cap });
   }
 
-  async readUnchargedFailureCount(key: string): Promise<number> {
-    return this.rpc<number>({ op: "readUnchargedFailureCount", key });
-  }
-
-  async recordUnchargedFailure(key: string): Promise<number> {
-    return this.rpc<number>({ op: "recordUnchargedFailure", key });
+  async claimUnchargedFailure(key: string, cap: number): Promise<boolean> {
+    return this.rpc<boolean>({ op: "claimUnchargedFailure", key, cap });
   }
 
   async revoke(jti: string): Promise<boolean> {
