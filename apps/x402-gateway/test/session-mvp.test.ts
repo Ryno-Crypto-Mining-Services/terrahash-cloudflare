@@ -37,6 +37,7 @@ import {
   createStubPaymentGate,
   handlePaidSessionRequest,
   resetFreeRateWindowForTests,
+  resetUnpaidProbeLogBudgetForTests,
   resetIdpRemintRateWindowForTests,
   resetOpeningHopInflightForTests,
   openingHopInflightHasForTests,
@@ -1189,6 +1190,7 @@ describe("session handler acceptance", () => {
   });
 
   it("logs unpaid btc-insights probe method, path, status, and reason", async () => {
+    resetUnpaidProbeLogBudgetForTests();
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     try {
       const rows = withPaidRouteEnvOverrides(
@@ -1235,6 +1237,50 @@ describe("session handler acceptance", () => {
       expect(line).not.toContain("not_a_real_tool");
     } finally {
       info.mockRestore();
+    }
+  });
+
+  it("caps unpaid 402 probe logs per isolate", async () => {
+    resetUnpaidProbeLogBudgetForTests();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const rows = withPaidRouteEnvOverrides(
+        [
+          enabledRow({
+            slug: "btc-insights",
+            enabled: false,
+            gatewayPath: "/registry/btc-insights/",
+            requiredScope: "mcp-servers-restricted/btc-insights",
+          }),
+        ],
+        { enableBtcInsights: true },
+      );
+      const deps = {
+        rows,
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      };
+      for (let i = 0; i < 6; i += 1) {
+        const response = await handlePaidSessionRequest(
+          new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+            method: "GET",
+          }),
+          `rid-probe-cap-${i}`,
+          deps,
+        );
+        expect(response?.status).toBe(402);
+      }
+      const lines = info.mock.calls
+        .map((call) => String(call[0]))
+        .filter((entry) => entry.includes("event=unpaid_probe"));
+      expect(lines).toHaveLength(4);
+      expect(lines[0]).toContain("status=402");
+    } finally {
+      info.mockRestore();
+      resetUnpaidProbeLogBudgetForTests();
     }
   });
 

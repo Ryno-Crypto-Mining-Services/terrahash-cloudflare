@@ -1357,14 +1357,59 @@ function unpaidProbeLogToken(value: string, max: number): string {
 }
 
 /**
+ * Per-isolate cap on unpaid probe logs. Expected 402s and other statuses
+ * have separate budgets so a 402 flood cannot hide a 400. Each Worker
+ * isolate counts on its own. Dropped lines are silent.
+ */
+const UNPAID_PROBE_LOG_WINDOW_MS = 60_000;
+const UNPAID_PROBE_LOG_402_BUDGET = 4;
+const UNPAID_PROBE_LOG_OTHER_BUDGET = 8;
+let unpaidProbeLogWindowStart = 0;
+let unpaidProbeLog402 = 0;
+let unpaidProbeLogOther = 0;
+
+export function resetUnpaidProbeLogBudgetForTests(): void {
+  unpaidProbeLogWindowStart = 0;
+  unpaidProbeLog402 = 0;
+  unpaidProbeLogOther = 0;
+}
+
+function allowUnpaidProbeLog(status: number, nowMs: number): boolean {
+  if (
+    unpaidProbeLogWindowStart === 0 ||
+    nowMs - unpaidProbeLogWindowStart >= UNPAID_PROBE_LOG_WINDOW_MS
+  ) {
+    unpaidProbeLogWindowStart = nowMs;
+    unpaidProbeLog402 = 0;
+    unpaidProbeLogOther = 0;
+  }
+  if (status === 402) {
+    if (unpaidProbeLog402 >= UNPAID_PROBE_LOG_402_BUDGET) {
+      return false;
+    }
+    unpaidProbeLog402 += 1;
+    return true;
+  }
+  if (unpaidProbeLogOther >= UNPAID_PROBE_LOG_OTHER_BUDGET) {
+    return false;
+  }
+  unpaidProbeLogOther += 1;
+  return true;
+}
+
+/**
  * One line for an unpaid btc-insights probe. Method, path, status, and a
  * short reason token. No body, header, query, or payment material.
+ * Expected 402s are capped at 4 per minute per isolate; other statuses at 8.
  */
 function logUnpaidBtcInsightsProbe(
   request: Request,
   status: number,
   reason: string,
 ): void {
+  if (!allowUnpaidProbeLog(status, Date.now())) {
+    return;
+  }
   const path = new URL(request.url).pathname;
   console.info(
     `[x402-session] event=unpaid_probe method=${unpaidProbeLogToken(request.method, 16)} path=${unpaidProbeLogToken(path, 80)} status=${status} reason=${unpaidProbeLogToken(reason, 80)}`,

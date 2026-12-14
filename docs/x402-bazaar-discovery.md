@@ -100,7 +100,9 @@ value that is not JSON still 402s an unpaid tools/call; free methods keep
 
 Unpaid requests on this path log
 `event=unpaid_probe` with method, path, status, and a short reason token.
-No body, header, or payment material is logged.
+No body, header, or payment material is logged. Each isolate writes at most
+4 expected 402 lines and 8 other statuses per minute, then drops further
+lines. A 402 flood does not consume the budget for a 400.
 
 `info.output` is present for every tool: `{ "type": "json", "example": ... }`.
 The example fills only the output schema's required fields with placeholders
