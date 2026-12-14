@@ -4,14 +4,24 @@
  */
 
 import { SELF } from "cloudflare:test";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   decodePaymentRequiredHeader,
   decodePaymentResponseHeader,
   encodePaymentSignatureHeader,
 } from "@x402/core/http";
+import { BTC_INSIGHTS_TOOLS } from "../src/btc-insights-tools";
 import { resetSessionCdpServerCacheForTests } from "../src/cdp-session-gate";
 import { resetKeycloakClientCacheForTests } from "../src/index";
+import { validateBtcInsightsArguments } from "../src/tool-arguments";
 import { SESSION_TOKEN_HEADER } from "../src/upstream/headers";
 
 // TA-345 L2: IdP host (*.localhost allowlisted) ≠ registry loopback.
@@ -78,13 +88,29 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       if (url.includes("/platform/v2/x402/settle")) {
         settleCalls += 1;
         hopLog.push("cdp-settle");
-        return Response.json({
-          success: true,
-          transaction: TX,
-          network: "eip155:84532",
-          payer: PAYER,
-          amount: "10000",
-        });
+        return new Response(
+          JSON.stringify({
+            success: true,
+            transaction: TX,
+            network: "eip155:84532",
+            payer: PAYER,
+            amount: "10000",
+          }),
+          {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              "EXTENSION-RESPONSES": btoa(
+                JSON.stringify({
+                  bazaar: {
+                    status: "processing",
+                    apiKeySecret: "do-not-log",
+                  },
+                }),
+              ),
+            },
+          },
+        );
       }
 
       if (
@@ -210,9 +236,10 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       (extensions?.bazaar?.info?.input?.inputSchema as { type?: string })?.type,
     ).toBe("object");
     expect(decoded.resource).toMatchObject({
-      url: "mcp://tool/get_network_overview",
+      url: "https://worker.test/v1/paid/mcp/btc-insights#get_network_overview",
       mimeType: "application/json",
     });
+    expect(decoded.resource).not.toHaveProperty("iconUrl");
     const accepts = decoded.accepts as Array<Record<string, unknown>>;
     expect(accepts.length).toBeGreaterThan(0);
     const accepted = accepts[0]!;
@@ -266,7 +293,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       "get_network_hashrate",
     );
     expect((decoded.resource as { url?: string }).url).toBe(
-      "mcp://tool/get_network_hashrate",
+      "https://worker.test/v1/paid/mcp/btc-insights#get_network_hashrate",
     );
     const body = (await response.json()) as { error?: string };
     expect(body.error).toBe("payment_required");
@@ -297,6 +324,115 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(settleCalls).toBe(0);
     expect(verifyCalls).toBe(0);
     expect(registryHits).toBe(0);
+  });
+
+  it.each(BTC_INSIGHTS_TOOLS.map((tool) => [tool.name, tool] as const))(
+    "CDP indexer probe for %s returns 402 with https#tool resource",
+    async (_name, tool) => {
+      expect(validateBtcInsightsArguments(tool.name, tool.example)).toBeNull();
+      const response = await SELF.fetch(
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: tool.name, arguments: tool.example },
+          }),
+        },
+      );
+      expect(response.status, tool.name).toBe(402);
+      const paymentRequired =
+        response.headers.get("PAYMENT-REQUIRED") ||
+        response.headers.get("payment-required");
+      expect(paymentRequired, tool.name).toBeTruthy();
+      const decoded = decodePaymentRequiredHeader(paymentRequired!);
+      expect((decoded.resource as { url?: string }).url).toBe(
+        `https://worker.test/v1/paid/mcp/btc-insights#${tool.name}`,
+      );
+      expect(decoded.resource).not.toHaveProperty("iconUrl");
+      const input = (
+        decoded.extensions as {
+          bazaar?: {
+            info?: {
+              input?: {
+                type?: string;
+                transport?: string;
+                toolName?: string;
+                description?: string;
+                inputSchema?: unknown;
+                example?: unknown;
+              };
+            };
+          };
+        }
+      )?.bazaar?.info?.input;
+      expect(input?.type).toBe("mcp");
+      expect(input?.transport).toBe("streamable-http");
+      expect(input?.toolName).toBe(tool.name);
+      expect(input?.description).toBe(tool.description);
+      expect(input?.inputSchema).toEqual(tool.inputSchema);
+      expect(input?.example).toEqual(tool.example);
+      expect(settleCalls).toBe(0);
+      expect(verifyCalls).toBe(0);
+    },
+  );
+
+  it("routes the unpaid probe by body toolName when the fragment is absent or mismatched", async () => {
+    const withQuery = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_hashrate",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      },
+    );
+    expect(withQuery.status).toBe(402);
+    const queryHeader =
+      withQuery.headers.get("PAYMENT-REQUIRED") ||
+      withQuery.headers.get("payment-required");
+    const queryDecoded = decodePaymentRequiredHeader(queryHeader!);
+    expect((queryDecoded.resource as { url?: string }).url).toBe(
+      "https://worker.test/v1/paid/mcp/btc-insights#get_network_overview",
+    );
+
+    const withFragment = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights#get_network_hashrate",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      },
+    );
+    expect(withFragment.status).toBe(402);
+    const fragmentHeader =
+      withFragment.headers.get("PAYMENT-REQUIRED") ||
+      withFragment.headers.get("payment-required");
+    const fragmentDecoded = decodePaymentRequiredHeader(fragmentHeader!);
+    expect((fragmentDecoded.resource as { url?: string }).url).toBe(
+      "https://worker.test/v1/paid/mcp/btc-insights#get_network_overview",
+    );
+    const input = (
+      fragmentDecoded.extensions as {
+        bazaar?: { info?: { input?: { toolName?: string } } };
+      }
+    )?.bazaar?.info?.input;
+    expect(input?.toolName).toBe("get_network_overview");
   });
 
   it("paid tools/call verifies+settles, grants session token, posts entitlement", async () => {
@@ -343,6 +479,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       },
     };
 
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const paid = await SELF.fetch(
       "https://worker.test/v1/paid/mcp/btc-insights",
       {
@@ -363,6 +500,21 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       },
     );
 
+    const bazaarLogs = info.mock.calls
+      .map((call) => String(call[0]))
+      .filter((line) => line.includes("event=bazaar_extension"));
+    info.mockRestore();
+    expect(
+      bazaarLogs.some(
+        (line) =>
+          line.includes("phase=settle") &&
+          line.includes("outcome=accepted") &&
+          line.includes("status=processing") &&
+          line.includes("source=extension-responses"),
+      ),
+    ).toBe(true);
+    expect(bazaarLogs.join("\n")).not.toContain("do-not-log");
+
     expect(paid.status).toBe(200);
     expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
     // Authoritative x402 settle proof for buyers (not JWT-only).
@@ -375,6 +527,9 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(decodedSettle.success).toBe(true);
     expect(decodedSettle.transaction).toBe(TX.toLowerCase());
     expect(decodedSettle.network).toBe("eip155:84532");
+    expect(decodedSettle).not.toHaveProperty("extensionResponses");
+    expect(paid.headers.get("EXTENSION-RESPONSES")).toBeNull();
+    expect(paid.headers.get("extension-responses")).toBeNull();
     expect(paid.headers.get("Cache-Control")).toBe("private, no-store");
     // Upstream mcp-session-id must stay Worker-internal.
     expect(paid.headers.get("mcp-session-id")).toBeNull();

@@ -16,9 +16,14 @@ import {
   encodePaymentRequiredHeader,
 } from "@x402/core/http";
 import { HTTPFacilitatorClient, x402ResourceServer } from "@x402/core/server";
-import type { PaymentPayload, SettleResponse } from "@x402/core/types";
+import type {
+  PaymentPayload,
+  SettleResponse,
+  VerifyResponse,
+} from "@x402/core/types";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { bazaarResourceServerExtension } from "@x402/extensions/bazaar";
+import { logBazaarExtension } from "./bazaar-extension-log";
 import {
   paidMcpBtcInsightsBazaarExtensions,
   paidMcpToolNameFromResourceUrl,
@@ -369,6 +374,12 @@ export function paymentResourceBoundToSession(
   }
   try {
     const parsed = new URL(trimmed);
+    // A fragment is the per-tool catalog URL, not the any-tool session URL.
+    // HTTP clients never send that fragment; payment binding still sees it
+    // because the buyer echoes resource.url from the 402.
+    if (parsed.hash !== "") {
+      return false;
+    }
     if (parsed.pathname !== resourcePath) {
       return false;
     }
@@ -378,6 +389,100 @@ export function paymentResourceBoundToSession(
     // Relative / path-only resource.url is not bindable under Exact EVM.
     return false;
   }
+}
+
+/**
+ * Accept `https://<session-origin><session-path>#<tool>` when the fragment
+ * is the tool in this tools/call and that tool is allowlisted. The fragment
+ * is not taken from the inbound request URL.
+ */
+export function paymentResourceIsSessionToolUrl(
+  paymentPayload: PaymentPayload,
+  resourceUrl: string,
+  resourcePath: string,
+  allowedTools: readonly string[],
+  toolName: string | null | undefined,
+): boolean {
+  const resource = paymentPayload.resource;
+  if (!resource || typeof resource !== "object") {
+    return false;
+  }
+  const url = (resource as { url?: unknown }).url;
+  if (typeof url !== "string" || !url.trim() || !toolName) {
+    return false;
+  }
+  let parsed: URL;
+  let authored: URL;
+  try {
+    parsed = new URL(url.trim());
+    authored = new URL(resourceUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== authored.origin || parsed.pathname !== resourcePath) {
+    return false;
+  }
+  if (parsed.username || parsed.password) {
+    return false;
+  }
+  const rawHash = parsed.hash.startsWith("#")
+    ? parsed.hash.slice(1)
+    : parsed.hash;
+  if (!rawHash) {
+    return false;
+  }
+  let name: string;
+  try {
+    name = decodeURIComponent(rawHash);
+  } catch {
+    return false;
+  }
+  if (name !== toolName || !allowedTools.includes(name)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Opening-payment resource check. Hashless HTTP session URL authorizes any
+ * allowlisted tool. The advertised `#toolName` URL and legacy `mcp://tool/`
+ * URL authorize only the tool named in this tools/call.
+ */
+export function paymentResourceAuthorizesOpening(input: {
+  paymentPayload: PaymentPayload;
+  resourceUrl: string;
+  resourcePath: string;
+  toolName?: string | null;
+  allowedTools?: readonly string[] | null;
+  perToolResource: boolean;
+}): boolean {
+  if (
+    paymentResourceBoundToSession(
+      input.paymentPayload,
+      input.resourceUrl,
+      input.resourcePath,
+    )
+  ) {
+    return true;
+  }
+  if (!input.perToolResource) {
+    return false;
+  }
+  const allowed = input.allowedTools ?? [];
+  return (
+    paymentResourceIsSessionToolUrl(
+      input.paymentPayload,
+      input.resourceUrl,
+      input.resourcePath,
+      allowed,
+      input.toolName,
+    ) ||
+    paymentResourceIsAllowlistedMcpTool(
+      input.paymentPayload,
+      allowed,
+      input.toolName,
+    )
+  );
 }
 
 /**
@@ -658,7 +763,7 @@ export function createCdpSessionPaymentGate(
         ? paidMcpBtcInsightsBazaarExtensions(toolName)
         : undefined;
       const challengeResourceUrl = isBtcInsights
-        ? paidMcpToolResourceUrlForChallenge(toolName)
+        ? paidMcpToolResourceUrlForChallenge(resourceUrl, toolName)
         : resourceUrl;
       const paymentRequired = await server.createPaymentRequiredResponse(
         requirements,
@@ -684,20 +789,16 @@ export function createCdpSessionPaymentGate(
       return challenge402(row, requestId);
     }
 
-    const httpBound = paymentResourceBoundToSession(
-      paymentPayload,
-      resourceUrl,
-      resourcePath,
-    );
-    const mcpBound =
-      row.kind === "mcp" &&
-      row.slug === "btc-insights" &&
-      paymentResourceIsAllowlistedMcpTool(
+    if (
+      !paymentResourceAuthorizesOpening({
         paymentPayload,
-        row.allowedTools ?? [],
+        resourceUrl,
+        resourcePath,
         toolName,
-      );
-    if (!httpBound && !mcpBound) {
+        allowedTools: row.allowedTools,
+        perToolResource: row.kind === "mcp" && row.slug === "btc-insights",
+      })
+    ) {
       return challenge402(row, requestId);
     }
 
@@ -746,7 +847,7 @@ export function createCdpSessionPaymentGate(
       },
     };
 
-    let verifyResult: { isValid: boolean; payer?: string };
+    let verifyResult: VerifyResponse;
     try {
       verifyResult = await server.verifyPayment(
         paymentPayload,
@@ -757,6 +858,12 @@ export function createCdpSessionPaymentGate(
     } catch {
       return paymentUnavailable(requestId);
     }
+    logBazaarExtension({
+      phase: "verify",
+      requestId,
+      carrier: verifyResult,
+      logWhenAbsent: false,
+    });
     if (!verifyResult.isValid) {
       return challenge402(row, requestId);
     }
@@ -827,6 +934,14 @@ export function createCdpSessionPaymentGate(
       } catch {
         return { kind: "unavailable" };
       }
+      // Sidechannel only. Spec §7.2.1 forbids forwarding EXTENSION-RESPONSES
+      // to the buyer; PAYMENT-RESPONSE is built from the tx hash alone.
+      logBazaarExtension({
+        phase: "settle",
+        requestId,
+        carrier: settle,
+        logWhenAbsent: true,
+      });
       // After verify, do not return unpaid 402 — that prompts a new auth and
       // a second charge. Fail closed so the client retries the same payload.
       if (!settle.success) {

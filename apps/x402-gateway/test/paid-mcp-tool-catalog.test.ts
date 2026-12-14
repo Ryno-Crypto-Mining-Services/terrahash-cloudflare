@@ -16,8 +16,10 @@ import {
 } from "../src/btc-insights-tools";
 import {
   paymentPayloadIdempotencyKey,
+  paymentResourceAuthorizesOpening,
   paymentResourceBoundToSession,
   paymentResourceIsAllowlistedMcpTool,
+  paymentResourceIsSessionToolUrl,
 } from "../src/cdp-session-gate";
 import {
   paidMcpBtcInsightsBazaarExtensions,
@@ -410,7 +412,14 @@ describe("btc-insights synced catalog", () => {
       } else {
         expect(propertyCount).toBeGreaterThan(0);
       }
-      expect(paidMcpToolResourceUrl(tool.name)).toBe(`mcp://tool/${tool.name}`);
+      expect(
+        paidMcpToolResourceUrl(
+          "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
+          tool.name,
+        ),
+      ).toBe(
+        `https://x402.rynocrypto.com/v1/paid/mcp/btc-insights#${tool.name}`,
+      );
       expect(validateBtcInsightsArguments(tool.name, tool.example)).toBeNull();
     }
   });
@@ -512,14 +521,72 @@ describe("btc-insights synced catalog", () => {
         "get_network_hashrate",
       ),
     ).toBe(false);
+    const sessionUrl = "https://worker.test/v1/paid/mcp/btc-insights";
+    const sessionPath = "/v1/paid/mcp/btc-insights";
     expect(
       paymentResourceBoundToSession(
         {
-          resource: { url: "https://worker.test/v1/paid/mcp/btc-insights" },
+          resource: { url: sessionUrl },
         } as PaymentPayload,
-        "https://worker.test/v1/paid/mcp/btc-insights",
-        "/v1/paid/mcp/btc-insights",
+        sessionUrl,
+        sessionPath,
       ),
+    ).toBe(true);
+    const hashed = {
+      resource: { url: `${sessionUrl}#get_network_overview` },
+    } as PaymentPayload;
+    expect(paymentResourceBoundToSession(hashed, sessionUrl, sessionPath)).toBe(
+      false,
+    );
+    expect(
+      paymentResourceIsSessionToolUrl(
+        hashed,
+        sessionUrl,
+        sessionPath,
+        allowed,
+        "get_network_overview",
+      ),
+    ).toBe(true);
+    expect(
+      paymentResourceIsSessionToolUrl(
+        hashed,
+        sessionUrl,
+        sessionPath,
+        allowed,
+        "get_network_hashrate",
+      ),
+    ).toBe(false);
+    expect(
+      paymentResourceAuthorizesOpening({
+        paymentPayload: hashed,
+        resourceUrl: sessionUrl,
+        resourcePath: sessionPath,
+        toolName: "get_network_overview",
+        allowedTools: allowed,
+        perToolResource: true,
+      }),
+    ).toBe(true);
+    expect(
+      paymentResourceAuthorizesOpening({
+        paymentPayload: hashed,
+        resourceUrl: sessionUrl,
+        resourcePath: sessionPath,
+        toolName: "get_network_hashrate",
+        allowedTools: allowed,
+        perToolResource: true,
+      }),
+    ).toBe(false);
+    expect(
+      paymentResourceAuthorizesOpening({
+        paymentPayload: {
+          resource: { url: sessionUrl },
+        } as PaymentPayload,
+        resourceUrl: sessionUrl,
+        resourcePath: sessionPath,
+        toolName: "get_network_hashrate",
+        allowedTools: allowed,
+        perToolResource: true,
+      }),
     ).toBe(true);
   });
 
@@ -667,6 +734,99 @@ describe("btc-insights synced catalog", () => {
     expect(forwards).toBe(2);
     expect(replayed?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
     expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(2);
+  });
+
+  it("replays a paid grant only for the tool named in the https fragment", async () => {
+    const row = btcRow({ sessionRateLimit: 100 });
+    const store = new InMemorySessionStore();
+    const payerAddr = "0x1111111111111111111111111111111111111111";
+    const sessionUrl = "https://worker.test/v1/paid/mcp/btc-insights";
+    const paymentPayload = {
+      x402Version: 2,
+      resource: { url: `${sessionUrl}#get_network_overview` },
+      accepted: {
+        scheme: "exact",
+        network: row.network,
+        amount: "10000",
+      },
+      payload: {
+        signature: "0x",
+        authorization: {
+          from: payerAddr,
+          to: "0x00000000000000000000000000000000000000aa",
+          value: "10000",
+          validAfter: "0",
+          validBefore: "9999999999",
+          nonce: "0xhttpsfrag01",
+        },
+      },
+    } as unknown as PaymentPayload;
+    const idem = await paymentPayloadIdempotencyKey(paymentPayload);
+    await store.put({
+      jti: "jti-https-frag",
+      token: "",
+      settleRef: TX,
+      payer: `${row.network}:${payerAddr}`,
+      slug: "btc-insights",
+      kind: "mcp",
+      price: row.price,
+      idempotencyKey: idem,
+      expiresAtMs: Date.now() + 60_000,
+      callCap: 10,
+      rateLimit: 100,
+      grantId: "g-https-frag",
+    });
+    const inner = createHeaderMockPaymentGate();
+    let verifies = 0;
+    const gate = {
+      ...inner,
+      verifyOpeningPayment: async (
+        input: Parameters<typeof inner.verifyOpeningPayment>[0],
+      ) => {
+        verifies += 1;
+        return inner.verifyOpeningPayment(input);
+      },
+    };
+    let forwards = 0;
+    const forwarder: UpstreamForwarder = {
+      forward: async () => {
+        forwards += 1;
+        return jsonUpstream(successResult());
+      },
+    };
+    const deps = {
+      rows: [row],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: gate,
+      sessionSigningKey: SIGNING_KEY,
+      allowFreeForward: false,
+    };
+    const signature = encodePaymentSignatureHeader(paymentPayload as never);
+    const otherTool = await handlePaidSessionRequest(
+      requestFor(callBody("get_network_hashrate", { sma: "30D", span: "1M" }), {
+        "PAYMENT-SIGNATURE": signature,
+      }),
+      "rid-https-frag-other",
+      deps,
+    );
+    expect(otherTool?.status).toBe(402);
+    expect(verifies).toBe(1);
+    expect(forwards).toBe(0);
+    expect((await store.getByJti("jti-https-frag"))?.callCount).toBe(0);
+
+    const sameTool = await handlePaidSessionRequest(
+      requestFor(callBody("get_network_overview", {}), {
+        "PAYMENT-SIGNATURE": signature,
+      }),
+      "rid-https-frag-same",
+      deps,
+    );
+    expect(sameTool?.status).toBe(200);
+    expect(verifies).toBe(1);
+    expect(forwards).toBe(1);
+    expect((await store.getByJti("jti-https-frag"))?.callCount).toBe(1);
   });
 });
 
