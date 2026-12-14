@@ -26,6 +26,7 @@ import { bazaarResourceServerExtension } from "@x402/extensions/bazaar";
 import { logBazaarExtension } from "./bazaar-extension-log";
 import {
   paidMcpBtcInsightsBazaarExtensions,
+  paidMcpToolNameFromCatalogUrl,
   paidMcpToolNameFromResourceUrl,
   paidMcpToolResourceUrlForChallenge,
   paidRouteSessionDescription,
@@ -262,7 +263,56 @@ function payerFromPaymentPayload(
 type EchoedPaymentRequired = {
   resource?: unknown;
   extensions?: unknown;
+  accepts?: unknown;
 };
+
+/**
+ * Error string `@x402/mcp` `createPaymentWrapper` passes to
+ * `createPaymentRequiredResponse` when a tools/call has no payment.
+ * The HTTP header is that object. The MCP package then places the same
+ * object in a tool result (`isError`, `structuredContent`, `content[0].text`),
+ * which the streamable HTTP transport delivers as JSON-RPC. It does not
+ * emit an HTTP 402 by itself.
+ */
+export const PAID_MCP_PAYMENT_REQUIRED_ERROR =
+  "Payment required to access this tool";
+
+function declaredBazaarExtensions(
+  row: PaidRouteRow,
+  toolName?: string | null,
+): Record<string, unknown> | undefined {
+  if (!isBtcInsightsRow(row)) {
+    return undefined;
+  }
+  return paidMcpBtcInsightsBazaarExtensions(toolName);
+}
+
+function toolNameFromPaymentPayload(payload: PaymentPayload): string | null {
+  const resource = payload.resource;
+  if (!resource || typeof resource !== "object") {
+    return null;
+  }
+  const url = (resource as { url?: unknown }).url;
+  if (typeof url !== "string") {
+    return null;
+  }
+  return paidMcpToolNameFromCatalogUrl(url);
+}
+
+/**
+ * Tool name for the settle bazaar hook. Prefer the name verify already
+ * accepted. A hashless session URL has no fragment, and re-reading it would
+ * fall back to the example tool.
+ */
+function settleBazaarToolName(
+  verified: VerifiedSessionPayment,
+  paymentPayload: PaymentPayload,
+): string | null {
+  if (typeof verified.toolName === "string" && verified.toolName.length > 0) {
+    return verified.toolName;
+  }
+  return toolNameFromPaymentPayload(paymentPayload);
+}
 
 function isBtcInsightsRow(row: PaidRouteRow): boolean {
   return row.kind === "mcp" && row.slug === "btc-insights";
@@ -290,15 +340,21 @@ function challenge402(
     perTool && typeof (echoedResource as { url?: unknown }).url === "string"
       ? (echoedResource as { url: string }).url
       : null;
+  const headerAccepts = Array.isArray(paymentRequired?.accepts)
+    ? paymentRequired.accepts
+    : null;
   const body: Record<string, unknown> = {
     error: "payment_required",
-    accepts: {
-      scheme: "exact",
-      network: row.network,
-      price: row.price,
-      resource: echoedUrl ?? paidSessionResourcePath(row),
-      description: paidRouteSessionDescription(row),
-    },
+    accepts:
+      perTool && headerAccepts
+        ? headerAccepts
+        : {
+            scheme: "exact",
+            network: row.network,
+            price: row.price,
+            resource: echoedUrl ?? paidSessionResourcePath(row),
+            description: paidRouteSessionDescription(row),
+          },
     session: {
       window_seconds: row.sessionWindowSeconds,
       call_cap: row.sessionCallCap,
@@ -796,7 +852,7 @@ export function createCdpSessionPaymentGate(
           description: paidRouteSessionDescription(row),
           mimeType: "application/json",
         },
-        "Payment required",
+        isBtcInsights ? PAID_MCP_PAYMENT_REQUIRED_ERROR : "Payment required",
         bazaarExtensions,
       );
       return challenge402(row, requestId, paymentRequired);
@@ -857,6 +913,7 @@ export function createCdpSessionPaymentGate(
         paymentPayload,
         matched,
         cacheKey,
+        toolName: toolName ?? null,
       };
     }
 
@@ -872,7 +929,7 @@ export function createCdpSessionPaymentGate(
       verifyResult = await server.verifyPayment(
         paymentPayload,
         matched,
-        undefined,
+        declaredBazaarExtensions(row, toolName),
         transportContext,
       );
     } catch {
@@ -902,6 +959,7 @@ export function createCdpSessionPaymentGate(
       paymentPayload,
       matched,
       cacheKey,
+      toolName: toolName ?? null,
     };
   }
 
@@ -948,7 +1006,10 @@ export function createCdpSessionPaymentGate(
         settle = await server.settlePayment(
           paymentPayload,
           matched,
-          undefined,
+          declaredBazaarExtensions(
+            row,
+            settleBazaarToolName(verified, paymentPayload),
+          ),
           transportContext,
         );
       } catch {

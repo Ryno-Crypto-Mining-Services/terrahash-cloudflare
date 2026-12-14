@@ -89,6 +89,7 @@ function mockServer(opts: {
   throwOnSettle?: boolean;
   settleDelayMs?: number;
   onSettle?: () => void;
+  onSettleExtensions?: (extensions: unknown) => void;
 }): x402ResourceServer {
   const requirements = (opts.requirements ?? [
     {
@@ -134,7 +135,12 @@ function mockServer(opts: {
         payer: PAYER,
       };
     },
-    async settlePayment() {
+    async settlePayment(
+      _payload: unknown,
+      _requirements: unknown,
+      extensions: unknown,
+    ) {
+      opts.onSettleExtensions?.(extensions);
       opts.onSettle?.();
       if (opts.settleDelayMs) {
         await new Promise((resolve) => setTimeout(resolve, opts.settleDelayMs));
@@ -364,11 +370,14 @@ describe("createCdpSessionPaymentGate", () => {
     const body = (await res.json()) as {
       error?: string;
       session?: { call_cap?: number };
-      accepts?: { description?: string };
+      accepts?: unknown;
     };
     expect(body.error).toBe("payment_required");
     expect(body.session?.call_cap).toBe(10);
-    expect(body.accepts?.description).toContain("10 tool calls");
+    expect(Array.isArray(body.accepts)).toBe(true);
+    expect(
+      (body.accepts as Array<{ amount?: string; payTo?: string }>)[0]?.amount,
+    ).toBe("10000");
     const paymentRequired = res.headers.get("PAYMENT-REQUIRED");
     expect(paymentRequired).toBeTruthy();
     const decoded = JSON.parse(atob(paymentRequired as string)) as {
@@ -559,11 +568,14 @@ describe("createCdpSessionPaymentGate", () => {
     expect(res.headers.get("PAYMENT-REQUIRED")).toBeTruthy();
     const body = (await res.json()) as {
       error?: string;
-      accepts?: { network?: string; price?: string };
+      accepts?: unknown;
     };
     expect(body.error).toBe("payment_required");
-    expect(body.accepts?.network).toBe("eip155:8453");
-    expect(body.accepts?.price).toBe("$0.01");
+    const header = res.headers.get("PAYMENT-REQUIRED");
+    expect(header).toBeTruthy();
+    const decoded = JSON.parse(atob(header as string)) as { accepts?: unknown };
+    expect(body.accepts).toEqual(decoded.accepts);
+    expect(Array.isArray(body.accepts)).toBe(true);
   });
 
   it("fail-closes when mainnet session Exact collides with ping/product", async () => {
@@ -702,6 +714,100 @@ describe("createCdpSessionPaymentGate", () => {
     const bodyB = (await (b as Response).json()) as { error?: string };
     expect(bodyA.error).toBe("payment_unavailable");
     expect(bodyB.error).toBe("payment_unavailable");
+  });
+
+  it("settles a hashless session payment with the verified tool name", async () => {
+    const accepted = {
+      scheme: "exact",
+      network: "eip155:84532",
+      amount: "10000",
+      payTo: PAY_TO,
+      maxTimeoutSeconds: 300,
+      extra: {},
+    };
+    const settledTools: string[] = [];
+    const gate = createCdpSessionPaymentGate({
+      config,
+      getServer: async () =>
+        mockServer({
+          onSettleExtensions: (extensions) => {
+            const bazaar = extensions as {
+              bazaar?: { info?: { input?: { toolName?: string } } };
+            };
+            const name = bazaar.bazaar?.info?.input?.toolName;
+            if (name) {
+              settledTools.push(name);
+            }
+          },
+        }),
+    });
+    const hashless = paymentPayload(accepted);
+    const verified = await gate.verifyOpeningPayment({
+      request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(hashless),
+        },
+      }),
+      row: btcRow({ allowedTools: ["get_network_overview"] }),
+      requestId: "rid-hashless-tool",
+      toolName: "get_network_overview",
+    });
+    expect(verified).not.toBeInstanceOf(Response);
+    const opened = verified as Exclude<typeof verified, Response>;
+    expect(opened.toolName).toBe("get_network_overview");
+    const proof = await gate.settleVerifiedPayment({
+      verified: opened,
+      row: btcRow({ allowedTools: ["get_network_overview"] }),
+      requestId: "rid-hashless-tool-settle",
+    });
+    expect(proof).not.toBeInstanceOf(Response);
+    expect(settledTools).toEqual(["get_network_overview"]);
+
+    const base = paymentPayload(accepted);
+    const fragmented = {
+      ...base,
+      resource: {
+        url: "https://worker.test/v1/paid/mcp/btc-insights#get_network_overview",
+      },
+      payload: {
+        signature: "0xsig",
+        authorization: {
+          from: PAYER,
+          to: PAY_TO,
+          value: "10000",
+          validAfter: "0",
+          validBefore: "9999999999",
+          nonce: "0x02",
+        },
+      },
+    } as PaymentPayload;
+    const verifiedFragment = await gate.verifyOpeningPayment({
+      request: new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(fragmented),
+        },
+      }),
+      row: btcRow({ allowedTools: ["get_network_overview"] }),
+      requestId: "rid-fragment-tool",
+      toolName: "get_network_overview",
+    });
+    expect(verifiedFragment).not.toBeInstanceOf(Response);
+    const openedFragment = verifiedFragment as Exclude<
+      typeof verifiedFragment,
+      Response
+    >;
+    const fragmentProof = await gate.settleVerifiedPayment({
+      verified: openedFragment,
+      row: btcRow({ allowedTools: ["get_network_overview"] }),
+      requestId: "rid-fragment-tool-settle",
+    });
+    expect(fragmentProof).not.toBeInstanceOf(Response);
+    expect(settledTools).toEqual([
+      "get_network_overview",
+      "get_network_overview",
+    ]);
   });
 
   it("rejects accepted amount that does not match row price", () => {

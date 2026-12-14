@@ -123,8 +123,114 @@ export function paidMcpToolNameFromResourceUrl(url: string): string | null {
   return name;
 }
 
-function cloneJson(value: Record<string, unknown>): Record<string, unknown> {
-  return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+/**
+ * Tool name from a catalog resource URL.
+ * Accepts the legacy `mcp://tool/<name>` form and the https URL whose
+ * fragment is the tool name. The fragment is not on the HTTP request line;
+ * callers use this for payment payloads that copied `resource.url`.
+ */
+export function paidMcpToolNameFromCatalogUrl(url: string): string | null {
+  const fromScheme = paidMcpToolNameFromResourceUrl(url);
+  if (fromScheme) {
+    return fromScheme;
+  }
+  try {
+    const hash = new URL(url).hash;
+    if (!hash.startsWith("#") || hash.length < 2) {
+      return null;
+    }
+    const name = decodeURIComponent(hash.slice(1));
+    if (!MCP_TOOL_NAME_RE.test(name)) {
+      return null;
+    }
+    return name;
+  } catch {
+    return null;
+  }
+}
+
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/**
+ * Placeholder that satisfies a tool output schema.
+ * Strings are the literal "example", numbers are 0 (or the schema minimum).
+ * Not a live market snapshot.
+ */
+function exampleFromOutputSchema(schema: unknown): unknown {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+    return {};
+  }
+  const record = schema as Record<string, unknown>;
+  if ("const" in record) {
+    return record.const;
+  }
+  if (Array.isArray(record.enum) && record.enum.length > 0) {
+    return record.enum[0];
+  }
+  const branches = record.anyOf ?? record.oneOf;
+  if (Array.isArray(branches) && branches.length > 0) {
+    const preferred =
+      branches.find((branch) => {
+        if (!branch || typeof branch !== "object" || Array.isArray(branch)) {
+          return false;
+        }
+        return (branch as { type?: unknown }).type !== "null";
+      }) ?? branches[0];
+    return exampleFromOutputSchema(preferred);
+  }
+  const rawType = record.type;
+  const typeName = Array.isArray(rawType)
+    ? (rawType.find((item) => item !== "null") ?? rawType[0])
+    : rawType;
+  if (typeName === "string") {
+    return "example";
+  }
+  if (typeName === "number" || typeName === "integer") {
+    return typeof record.minimum === "number" ? record.minimum : 0;
+  }
+  if (typeName === "boolean") {
+    return false;
+  }
+  if (typeName === "null") {
+    return null;
+  }
+  if (typeName === "array") {
+    return [];
+  }
+  const properties = record.properties;
+  const required = Array.isArray(record.required)
+    ? record.required.filter((item): item is string => typeof item === "string")
+    : [];
+  const example: Record<string, unknown> = {};
+  if (
+    !properties ||
+    typeof properties !== "object" ||
+    Array.isArray(properties)
+  ) {
+    return example;
+  }
+  const props = properties as Record<string, unknown>;
+  for (const key of required) {
+    example[key] = exampleFromOutputSchema(props[key]);
+  }
+  return example;
+}
+
+function bazaarOutputForTool(tool: {
+  outputSchema?: Record<string, unknown>;
+}): { example: Record<string, unknown>; schema?: Record<string, unknown> } {
+  const schema = tool.outputSchema;
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+    return { example: {} };
+  }
+  const built = exampleFromOutputSchema(schema);
+  const example =
+    built !== null && typeof built === "object" && !Array.isArray(built)
+      ? (built as Record<string, unknown>)
+      : {};
+  return { example, schema: cloneJson(schema) };
 }
 
 function resolveBazaarTool(toolName?: string | null) {
@@ -217,8 +323,13 @@ export function paidProductBazaarExtensions() {
  * Per-tool Bazaar `extensions.bazaar` for unpaid 402 on paid MCP btc-insights.
  *
  * `@x402/extensions` MCP form: `declareDiscoveryExtension({ toolName,
- * inputSchema, example })`. toolName, description, inputSchema, and example
- * all come from the synced artifact. `transport` is streamable HTTP.
+ * inputSchema, example, output })`. toolName, description, inputSchema, and
+ * the input example all come from the synced artifact. `transport` is
+ * streamable HTTP. `info.output` is `{ type: "json", example }` from the
+ * same helper. The output example is a schema-shaped placeholder (required
+ * fields only), not a live reading. The helper's schema keeps
+ * `additionalProperties: false` on `info.input` and does not set it on
+ * `info.output`.
  * The distinct catalog URL is `paidMcpToolResourceUrl` (https URL plus
  * `#toolName`), not a field inside this extension. No public PNG/JPG icon
  * is checked in, so `resource.iconUrl` is omitted.
@@ -231,6 +342,7 @@ export function paidMcpBtcInsightsBazaarExtensions(toolName?: string | null) {
     transport: "streamable-http",
     inputSchema: cloneJson(tool.inputSchema),
     example: cloneJson(tool.example),
+    output: bazaarOutputForTool(tool),
   });
 }
 

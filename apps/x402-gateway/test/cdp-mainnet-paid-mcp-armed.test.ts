@@ -129,23 +129,27 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
     const body = (await response.json()) as {
       error?: string;
       session?: { call_cap?: number };
-      accepts?: {
-        network?: string;
-        price?: string;
-        resource?: string;
-        description?: string;
-      };
-      resource?: unknown;
+      accepts?: unknown;
+      resource?: { description?: string; url?: string };
+      result?: { structuredContent?: unknown; isError?: boolean };
     };
     expect(body.error).toBe("payment_required");
-    expect(body.accepts?.network).toBe("eip155:8453");
-    expect(body.accepts?.price).toBe(MAINNET_PAID_MCP_SESSION_PRICE);
-    expect(body.accepts?.resource).toBe(
+    expect(body.accepts).toEqual(decoded.accepts);
+    expect(Array.isArray(body.accepts)).toBe(true);
+    expect(
+      (body.accepts as Array<{ network?: string; amount?: string }>)[0],
+    ).toMatchObject({
+      network: "eip155:8453",
+      amount: "10000",
+    });
+    expect(body.resource).toEqual(decoded.resource);
+    expect(body.resource?.url).toBe(
       "https://worker.test/v1/paid/mcp/btc-insights#get_network_overview",
     );
-    expect(body.resource).toEqual(decoded.resource);
     expect(body.session?.call_cap).toBe(10);
-    expect(body.accepts?.description).toContain("10 tool calls");
+    expect(body.resource?.description).toContain("10 tool calls");
+    expect(body.result?.isError).toBe(true);
+    expect(body.result?.structuredContent).toEqual(decoded);
     const resource = decoded.resource as { description?: string };
     expect(String(resource.description)).toContain("10 tool calls");
   });
