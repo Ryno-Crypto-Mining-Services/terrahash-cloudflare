@@ -120,19 +120,29 @@ IdP mint). When session settle is armed with CDP secrets, session-opening
 report Autopilot entitlement via `onGrantCreated` when
 `X402_ENTITLEMENT_REPORT_ENABLED=true`.
 
-**Pricing:** `$0.01` USDC (10_000 atomic) buys a **1-hour session of 10
-tool calls** (`$0.001` per call). The opening `tools/call` counts as call 1;
-the 11th call in the window is a fresh 402 with
+**Pricing and metering:** `$0.01` USDC (10_000 atomic) buys a **1-hour
+session of 10 tool calls** (`$0.001` per successful call). A dispatched
+tools/call that returns a JSON-RPC validation or upstream-unavailable error
+does not consume a call and does not settle the opening payment, up to 10
+uncharged failures per session (`UNCHARGED_FAILURE_CAP`). Further failures
+of that kind are charged like successful calls (the unit is kept and an
+opening payment settles). Rate-limit stamps stay on those refunds. Other
+dispatched errors, including HTTP 4xx/5xx after the hop is sent and
+unreadable bodies, stay charged. The opening successful `tools/call` counts
+as call 1; the 11th successful call in the window is a fresh 402 with
 `reason: session_call_cap_reached` (a new Exact payment opens a new grant;
-replaying the exhausted paydigest does not). Do **not** lower the Exact
-amount to `$0.001` — that collides with diagnostic ping under the unique-
-amount guard. Product settle at `$0.01` stays disabled beside session.
+replaying the exhausted paydigest does not). Invalid arguments are rejected
+with HTTP 400 JSON-RPC `-32602` before payment or a reservation, so they
+never consume a call. Do **not** lower the Exact amount to `$0.001` — that
+collides with diagnostic ping under the unique-amount guard. Product settle
+at `$0.01` stays disabled beside session.
 
 **Free handshake:** overlay (`allowFreeForward=false`) never proxies unpaid
 `initialize` / `tools/list` / `ping` / `notifications/initialized` to the
 registry with the shared Keycloak credential (TA-303). Those methods are
-answered locally as JSON (tools/list from a checked-in snapshot filtered to
-`allowedTools`). Only `tools/call` is payment-gated. Stock MCP clients send
+answered locally as JSON (`tools/list` publishes each allowlisted tool's
+real `inputSchema`, `outputSchema`, and description from
+`config/btc-insights-tools.json`). Only `tools/call` is payment-gated. Stock MCP clients send
 `Accept: application/json, text/event-stream`; the Worker accepts that
 combined header (and `application/json` / `application/*` / `*/*` / absent)
 and always replies `Content-Type: application/json`. SSE-only Accept is
@@ -151,8 +161,11 @@ session row shares an Exact USD amount with any other Path B settle SKU:
   settle beside session settle.
 
 Before enabling `X402_PAID_MCP_SESSION_SETTLE_ENABLED`, keep ping Exact-distinct
-from session (`$0.01` / 10000 atomic). Path-only `resource.url` is rejected;
-clients must echo the absolute server-authored session resource URL.
+from session (`$0.01` / 10000 atomic). Clients should echo the
+`PAYMENT-REQUIRED` `resource.url`, which is `mcp://tool/<toolName>` for
+btc-insights and must name the tool in that `tools/call`. The gateway also
+accepts the absolute HTTP session URL for any allowlisted tool on the path.
+Path-only `resource.url` is rejected.
 
 **Layer A:** Keycloak `client_credentials` as `x402-worker-mcp` /
 `x402-worker-agent` (path-scoped `mcp-servers-restricted/*` only; realm/host

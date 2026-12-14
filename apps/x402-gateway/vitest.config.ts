@@ -57,6 +57,7 @@ export default defineConfig({
             "test/appsec-x402-version-skew.test.ts",
             "test/transport-isolation.test.ts",
             "test/mcp-streamable-http.test.ts",
+            "test/paid-mcp-tool-catalog.test.ts",
             "test/production-paid-mcp-wrangler.test.ts",
           ],
           environment: "node",

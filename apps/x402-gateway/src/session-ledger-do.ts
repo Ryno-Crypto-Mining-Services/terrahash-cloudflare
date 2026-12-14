@@ -20,8 +20,10 @@ import { DurableObject } from "cloudflare:workers";
 import {
   handleSessionLedgerRpc,
   purgeExpiredGrantEntries,
+  purgeExpiredUnchargedEntries,
   type SessionLedgerKv,
 } from "./session-ledger-rpc";
+import { UNCHARGED_COUNTER_TTL_MS } from "./session-ledger-ops";
 
 /** Minimal storage surface used by the DO (compatible with DO KV storage). */
 export type SessionLedgerDurableStorage = {
@@ -131,6 +133,11 @@ export class SessionLedgerDO extends DurableObject<unknown> {
             Number.isFinite(body.input.expiresAtMs)
           ) {
             await scheduleExpiryAlarm(this.#storage, body.input.expiresAtMs);
+          } else if (body?.op === "claimUnchargedFailure") {
+            await scheduleExpiryAlarm(
+              this.#storage,
+              Date.now() + UNCHARGED_COUNTER_TTL_MS,
+            );
           }
         } catch {
           // Ignore alarm scheduling failures — lazy purge still applies.
@@ -147,10 +154,15 @@ export class SessionLedgerDO extends DurableObject<unknown> {
         return;
       }
       const nowMs = Date.now();
-      const entries = await listGrantEntries(this.#storage);
+      const entries = await listStorageEntries(this.#storage, "grant:");
       await purgeExpiredGrantEntries(this.#kv, entries, nowMs);
-      // Fired alarms are cleared — reschedule for the next still-active grant.
-      const remaining = await listGrantEntries(this.#storage);
+      const uncharged = await listStorageEntries(this.#storage, "uncharged:");
+      await purgeExpiredUnchargedEntries(this.#kv, uncharged, nowMs);
+      const remaining = await listStorageEntries(this.#storage, "grant:");
+      const remainingUncharged = await listStorageEntries(
+        this.#storage,
+        "uncharged:",
+      );
       let nextExpiry: number | null = null;
       for (const [, raw] of remaining) {
         try {
@@ -168,6 +180,22 @@ export class SessionLedgerDO extends DurableObject<unknown> {
           // Skip corrupt rows; purge already deleted unparseable grant keys.
         }
       }
+      for (const [, raw] of remainingUncharged) {
+        try {
+          const counter = JSON.parse(raw) as { expiresAtMs?: number };
+          if (
+            typeof counter.expiresAtMs === "number" &&
+            Number.isFinite(counter.expiresAtMs) &&
+            counter.expiresAtMs > nowMs
+          ) {
+            if (nextExpiry === null || counter.expiresAtMs < nextExpiry) {
+              nextExpiry = counter.expiresAtMs;
+            }
+          }
+        } catch {
+          // Skip corrupt rows; purge already deleted unparseable counters.
+        }
+      }
       if (nextExpiry !== null) {
         await scheduleExpiryAlarm(this.#storage, nextExpiry, nowMs);
       }
@@ -175,13 +203,14 @@ export class SessionLedgerDO extends DurableObject<unknown> {
   }
 }
 
-async function listGrantEntries(
+async function listStorageEntries(
   storage: SessionLedgerDurableStorage,
+  prefix: string,
 ): Promise<[string, string][]> {
   if (typeof storage.list !== "function") {
     return [];
   }
-  const listed = await storage.list({ prefix: "grant:" });
+  const listed = await storage.list({ prefix });
   const entries: [string, string][] = [];
   if (listed instanceof Map) {
     for (const [key, value] of listed) {

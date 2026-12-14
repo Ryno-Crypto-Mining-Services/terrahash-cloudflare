@@ -188,14 +188,11 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
             info?: {
               input?: {
                 type?: string;
-                method?: string;
-                bodyType?: string;
-                body?: {
-                  method?: string;
-                  params?: { name?: string; arguments?: unknown };
-                };
+                toolName?: string;
+                transport?: string;
+                inputSchema?: { type?: string };
+                example?: unknown;
               };
-              output?: { type?: string; example?: unknown };
             };
             schema?: unknown;
           };
@@ -203,20 +200,19 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       | undefined;
     expect(extensions?.bazaar?.info).toBeTruthy();
     expect(extensions?.bazaar?.schema).toBeTruthy();
-    expect(extensions?.bazaar?.info?.input?.type).toBe("http");
-    expect(extensions?.bazaar?.info?.input?.method).toBe("POST");
-    expect(extensions?.bazaar?.info?.input?.bodyType).toBe("json");
-    expect(extensions?.bazaar?.info?.input?.body?.method).toBe("tools/call");
-    expect(extensions?.bazaar?.info?.input?.body?.params?.name).toBe(
-      "get_network_hashrate",
+    expect(extensions?.bazaar?.info?.input?.type).toBe("mcp");
+    expect(extensions?.bazaar?.info?.input?.toolName).toBe(
+      "get_network_overview",
     );
-    expect(extensions?.bazaar?.info?.input?.body?.params?.arguments).toEqual({
-      sma: "30D",
-      span: "1M",
+    expect(extensions?.bazaar?.info?.input?.transport).toBe("streamable-http");
+    expect(extensions?.bazaar?.info?.input?.example).toEqual({});
+    expect(
+      (extensions?.bazaar?.info?.input?.inputSchema as { type?: string })?.type,
+    ).toBe("object");
+    expect(decoded.resource).toMatchObject({
+      url: "mcp://tool/get_network_overview",
+      mimeType: "application/json",
     });
-    expect(extensions?.bazaar?.info?.output?.type).toBe("json");
-    expect(extensions?.bazaar?.info?.output?.example).toBeTruthy();
-
     const accepts = decoded.accepts as Array<Record<string, unknown>>;
     expect(accepts.length).toBeGreaterThan(0);
     const accepted = accepts[0]!;
@@ -226,9 +222,6 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(accepted.amount).toBe("10000");
     expect(typeof accepted.payTo).toBe("string");
     expect(typeof accepted.asset).toBe("string");
-    expect(decoded.resource).toMatchObject({
-      mimeType: "application/json",
-    });
     expect(
       String((decoded.resource as { description?: string }).description),
     ).toContain("10 tool calls");
@@ -260,9 +253,21 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(paymentRequired).toBeTruthy();
     const decoded = decodePaymentRequiredHeader(paymentRequired!);
     const extensions = decoded.extensions as
-      { bazaar?: { info?: unknown; schema?: unknown } } | undefined;
+      | {
+          bazaar?: {
+            info?: { input?: { toolName?: string } };
+            schema?: unknown;
+          };
+        }
+      | undefined;
     expect(extensions?.bazaar?.info).toBeTruthy();
     expect(extensions?.bazaar?.schema).toBeTruthy();
+    expect(extensions?.bazaar?.info?.input?.toolName).toBe(
+      "get_network_hashrate",
+    );
+    expect((decoded.resource as { url?: string }).url).toBe(
+      "mcp://tool/get_network_hashrate",
+    );
     const body = (await response.json()) as { error?: string };
     expect(body.error).toBe("payment_required");
     expect(settleCalls).toBe(0);

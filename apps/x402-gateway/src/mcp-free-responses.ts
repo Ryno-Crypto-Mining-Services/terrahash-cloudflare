@@ -7,7 +7,12 @@
  * issue a paid tools/call. Answer those methods from a checked-in snapshot.
  */
 
-import btcInsightsToolsJson from "../config/btc-insights-tools.json";
+import {
+  BTC_INSIGHTS_TOOLS,
+  publishedMcpTool,
+  type BtcInsightsTool,
+  type PublishedMcpTool,
+} from "./btc-insights-tools";
 import {
   MCP_PROTOCOL_VERSION,
   normalizeMcpProtocolVersion,
@@ -17,14 +22,11 @@ import { jsonResponse } from "./response";
 export type FreeMcpMethod =
   "initialize" | "ping" | "tools/list" | "notifications/initialized";
 
-export type McpToolDefinition = {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-};
+/** Synced catalog row, including the example used by Bazaar. */
+export type McpToolDefinition = BtcInsightsTool;
 
 export const BTC_INSIGHTS_TOOL_SNAPSHOT: readonly McpToolDefinition[] =
-  btcInsightsToolsJson as McpToolDefinition[];
+  BTC_INSIGHTS_TOOLS;
 
 export const FREE_MCP_SERVER_INFO = {
   name: "terrahash-x402-gateway",
@@ -71,18 +73,18 @@ export function initializeResult(
 
 export function filterToolsSnapshot(
   allowedTools: readonly string[] | undefined,
-): McpToolDefinition[] {
+): PublishedMcpTool[] {
   if (!allowedTools || allowedTools.length === 0) {
     return [];
   }
   const byName = new Map(
     BTC_INSIGHTS_TOOL_SNAPSHOT.map((tool) => [tool.name, tool] as const),
   );
-  const tools: McpToolDefinition[] = [];
+  const tools: PublishedMcpTool[] = [];
   for (const name of allowedTools) {
     const tool = byName.get(name);
     if (tool) {
-      tools.push(tool);
+      tools.push(publishedMcpTool(tool));
     }
   }
   return tools;

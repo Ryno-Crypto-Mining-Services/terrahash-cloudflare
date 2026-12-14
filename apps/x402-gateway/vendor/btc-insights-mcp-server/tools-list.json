@@ -1,0 +1,4963 @@
+{
+  "excluded": [],
+  "source": {
+    "commit": "f391ebb997d0a4e9a5cc24f335ae1fb86c6f75cd",
+    "generatedBy": "create_app(Settings(adapter='demo')) list_tools(); read tools only",
+    "note": "Vendored from btc-insights-mcp-server main because the upstream tools-list export (PR 1) is not merged. Read-only generation; get_asset_status and set_asset_maintenance are excluded.",
+    "ref": "main",
+    "repository": "Ryno-Crypto-Mining-Services/btc-insights-mcp-server"
+  },
+  "tools": [
+    {
+      "description": "Estimates daily revenue, electricity cost, overhead, and gross profit for a\nspecific ASIC model at a given electricity price. This is a bounded composite\nthat reads the ASIC catalog and current hashprice; it returns assumptions and\na disclaimer, not a guarantee.\n",
+      "example": {
+        "electricity_price_usd_per_kwh": 0.06,
+        "model_slug": "bitmain-antminer-s19-xp",
+        "overhead_usd_per_month": 100.0,
+        "pool_fee_percent": 2.0,
+        "uptake_percent": 99.0
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "default": "USD",
+            "enum": ["USD", "BTC"],
+            "type": "string"
+          },
+          "electricity_price_usd_per_kwh": {
+            "type": "number"
+          },
+          "model_slug": {
+            "type": "string"
+          },
+          "overhead_usd_per_month": {
+            "default": 0.0,
+            "type": "number"
+          },
+          "pool_fee_percent": {
+            "default": 0.0,
+            "type": "number"
+          },
+          "uptake_percent": {
+            "default": 100.0,
+            "type": "number"
+          }
+        },
+        "required": ["model_slug", "electricity_price_usd_per_kwh"],
+        "type": "object"
+      },
+      "name": "calculate_mining_economics",
+      "outputSchema": {
+        "description": "Daily mining economics estimate for a single ASIC model.",
+        "properties": {
+          "assumptions": {
+            "additionalProperties": true,
+            "description": "Formula assumptions and disclaimers.",
+            "type": "object"
+          },
+          "daily_electricity_cost": {
+            "description": "Estimated daily electricity cost.",
+            "type": "number"
+          },
+          "daily_gross_profit": {
+            "description": "Estimated daily gross profit.",
+            "type": "number"
+          },
+          "daily_overhead": {
+            "description": "Estimated daily overhead.",
+            "type": "number"
+          },
+          "daily_revenue": {
+            "description": "Estimated daily revenue.",
+            "type": "number"
+          },
+          "hashprice": {
+            "description": "Hashprice used in the estimate.",
+            "type": "number"
+          },
+          "hashrate_ths": {
+            "description": "ASIC hashrate in TH/s.",
+            "type": "number"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ASIC model name."
+          },
+          "model_slug": {
+            "description": "ASIC model slug.",
+            "type": "string"
+          },
+          "power_watts": {
+            "description": "ASIC power consumption in watts.",
+            "type": "integer"
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": [
+          "provenance",
+          "model_slug",
+          "model_name",
+          "hashrate_ths",
+          "power_watts",
+          "hashprice",
+          "assumptions",
+          "daily_revenue",
+          "daily_electricity_cost",
+          "daily_overhead",
+          "daily_gross_profit"
+        ],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns ASIC break-even cost over the requested span.",
+      "example": {
+        "span": "1M"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "span": {
+            "default": "1M",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_asic_break_even_cost",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns per-model ASIC energy economics.",
+      "example": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_asic_energy_calc",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns hashrate cost breakdown by energy sector.",
+      "example": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_asic_hashrate_costs",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the list of ASIC manufacturers.",
+      "example": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_asic_manufacturers",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the catalog of ASIC miner models.",
+      "example": {
+        "include_inactive": false
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "include_inactive": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_asic_models",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the ASIC price index by efficiency bucket for the requested span and currency.",
+      "example": {
+        "currency": "USD",
+        "span": "3M"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "enum": ["USD", "BTC"],
+            "type": "string"
+          },
+          "span": {
+            "default": "3M",
+            "enum": ["3M", "6M", "1Y", "ALL"],
+            "type": "string"
+          }
+        },
+        "required": ["currency"],
+        "type": "object"
+      },
+      "name": "get_asic_price_index",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns ASIC prices per model, optionally filtered by manufacturer slug.",
+      "example": {
+        "manufacturer_slug": "all"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "manufacturer_slug": {
+            "default": "all",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_asic_price_per_model",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns ASIC return-on-investment estimates in the requested currency.",
+      "example": {
+        "currency": "USD"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "enum": ["USD", "BTC"],
+            "type": "string"
+          }
+        },
+        "required": ["currency"],
+        "type": "object"
+      },
+      "name": "get_asic_roi",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns Bitcoin OHLCV price data for the requested span.",
+      "example": {
+        "span": "1M"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "span": {
+            "default": "1M",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_bitcoin_price",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns public Braiins Hashpower spot OHLC price summaries (bars).\nThe tool name uses ``bars``; the upstream path is ``GET /v2/spot/ohlc``.\n``interval`` is required (5m / 15m / 1h / 4h / 1d enum values).\n",
+      "example": {
+        "interval": "OHLC_INTERVAL_1H",
+        "limit": 24
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "interval": {
+            "enum": [
+              "OHLC_INTERVAL_5M",
+              "OHLC_INTERVAL_15M",
+              "OHLC_INTERVAL_1H",
+              "OHLC_INTERVAL_4H",
+              "OHLC_INTERVAL_1D"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": ["interval"],
+        "type": "object"
+      },
+      "name": "get_braiins_spot_bars",
+      "outputSchema": {
+        "description": "Braiins spot OHLC bars (tool name ``bars``; upstream ``/v2/spot/ohlc``).",
+        "properties": {
+          "bars": {
+            "description": "Summaries, oldest first. The last interval may still be open.",
+            "items": {
+              "description": "One OHLC price summary for a Braiins spot interval.",
+              "properties": {
+                "close_sat": {
+                  "description": "Last trade price, in satoshis per EH/day.",
+                  "type": "string"
+                },
+                "high_sat": {
+                  "description": "Highest trade price, in satoshis per EH/day.",
+                  "type": "string"
+                },
+                "low_sat": {
+                  "description": "Lowest trade price, in satoshis per EH/day.",
+                  "type": "string"
+                },
+                "open_sat": {
+                  "description": "First trade price, in satoshis per EH/day.",
+                  "type": "string"
+                },
+                "start_time": {
+                  "description": "Start of the interval.",
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "volume_eh_day": {
+                  "description": "Traded volume, in EH\u00b7day.",
+                  "type": "number"
+                },
+                "vwap_sat": {
+                  "description": "Volume-weighted average price, in satoshis per EH/day.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "start_time",
+                "open_sat",
+                "high_sat",
+                "low_sat",
+                "close_sat",
+                "vwap_sat",
+                "volume_eh_day"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "interval": {
+            "description": "Requested interval.",
+            "enum": [
+              "OHLC_INTERVAL_5M",
+              "OHLC_INTERVAL_15M",
+              "OHLC_INTERVAL_1H",
+              "OHLC_INTERVAL_4H",
+              "OHLC_INTERVAL_1D"
+            ],
+            "type": "string"
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "interval", "bars"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the public Braiins Hashpower spot order book, aggregated by\nprice level (bids highest-first, asks lowest-first). Prices are\nsatoshis per EH/day. No authentication is used; account and trading\nendpoints are not exposed.\n",
+      "example": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_braiins_spot_orderbook",
+      "outputSchema": {
+        "description": "Current Braiins Hashpower spot order book, aggregated by price level.",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When Hashpower published this order book, if reported."
+          },
+          "asks": {
+            "description": "Ask levels, lowest price first.",
+            "items": {
+              "description": "Asks aggregated at one price on the Braiins spot book.",
+              "properties": {
+                "hashrate_available_ph": {
+                  "description": "Hashrate offered at this level, estimated over 10 minutes (PH/s).",
+                  "type": "number"
+                },
+                "hashrate_matched_ph": {
+                  "description": "Hashrate being sold at this level, estimated over 10 minutes (PH/s).",
+                  "type": "number"
+                },
+                "price_sat": {
+                  "description": "Price of this level, in satoshis per EH/day.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "price_sat",
+                "hashrate_matched_ph",
+                "hashrate_available_ph"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "bids": {
+            "description": "Bid levels, highest price first.",
+            "items": {
+              "description": "Bids aggregated at one price on the Braiins spot book.",
+              "properties": {
+                "amount_sat": {
+                  "description": "Unspent budget of bids at this level, in satoshis.",
+                  "type": "string"
+                },
+                "hashrate_matched_ph": {
+                  "description": "Hashrate the bids are buying, estimated over 10 minutes (PH/s).",
+                  "type": "number"
+                },
+                "price_sat": {
+                  "description": "Price of this level, in satoshis per EH/day.",
+                  "type": "string"
+                },
+                "speed_limit_ph": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Sum of bid speed limits at this level (PH/s); null when unlimited or unknown."
+                }
+              },
+              "required": ["price_sat", "amount_sat", "hashrate_matched_ph"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "bids", "asks", "as_of"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the public Braiins Hashpower spot market settings: tick size,\nprice/amount/speed-limit bounds, and related duration limits a bid\nmust respect. Read-only market metadata; this server never places,\nupdates, or cancels bids.\n",
+      "example": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_braiins_spot_settings",
+      "outputSchema": {
+        "description": "Public Braiins spot market settings (bid limits); no trading is performed.",
+        "properties": {
+          "cancel_grace_period": {
+            "description": "Minimum bid age before it can be cancelled (protobuf Duration).",
+            "type": "string"
+          },
+          "max_amount_sat": {
+            "description": "Largest budget for a bid without a speed limit.",
+            "type": "string"
+          },
+          "max_current_bids": {
+            "description": "Maximum concurrent created/active/paused bids per account.",
+            "type": "integer"
+          },
+          "max_limited_amount_sat": {
+            "description": "Largest budget for a bid with a speed limit.",
+            "type": "string"
+          },
+          "max_price_sat": {
+            "description": "Highest allowed bid price.",
+            "type": "string"
+          },
+          "max_speed_limit_ph": {
+            "description": "Highest allowed speed limit (PH/s).",
+            "type": "number"
+          },
+          "min_amount_sat": {
+            "description": "Smallest budget for a bid without a speed limit.",
+            "type": "string"
+          },
+          "min_limited_amount_sat": {
+            "description": "Smallest budget for a bid with a speed limit.",
+            "type": "string"
+          },
+          "min_limited_duration": {
+            "description": "Shortest duration a limited bid must be able to run (protobuf Duration).",
+            "type": "string"
+          },
+          "min_price_sat": {
+            "description": "Lowest allowed bid price.",
+            "type": "string"
+          },
+          "min_speed_limit_ph": {
+            "description": "Lowest allowed speed limit (PH/s).",
+            "type": "number"
+          },
+          "price_decrease_interval": {
+            "description": "Minimum time between two price decreases (protobuf Duration).",
+            "type": "string"
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          },
+          "speed_limit_decrease_interval": {
+            "description": "Minimum time between two speed-limit decreases (protobuf Duration).",
+            "type": "string"
+          },
+          "tick_size_sat": {
+            "description": "Prices must be a multiple of this value.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provenance",
+          "tick_size_sat",
+          "min_price_sat",
+          "max_price_sat",
+          "min_amount_sat",
+          "max_amount_sat",
+          "min_limited_amount_sat",
+          "max_limited_amount_sat",
+          "min_limited_duration",
+          "min_speed_limit_ph",
+          "max_speed_limit_ph",
+          "max_current_bids",
+          "cancel_grace_period",
+          "price_decrease_interval",
+          "speed_limit_decrease_interval"
+        ],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns current public Braiins Hashpower spot market statistics:\ntrading status, best bid/ask, last price, 24h volume, and matched /\navailable hashrate.\n",
+      "example": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_braiins_spot_stats",
+      "outputSchema": {
+        "description": "Current Braiins Hashpower spot market statistics.",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the underlying order book was published, if reported."
+          },
+          "best_ask_price_sat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lowest ask price, or null when there are no asks."
+          },
+          "best_bid_price_sat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Highest bid price, or null when there are no bids."
+          },
+          "hashrate_available_ph": {
+            "description": "Hashrate offered by sellers, estimated over the last 10 minutes (PH/s).",
+            "type": "number"
+          },
+          "hashrate_matched_ph": {
+            "description": "Hashrate being bought, estimated over the last 10 minutes (PH/s).",
+            "type": "number"
+          },
+          "last_price_sat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Most recent trade price, or null when unknown."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          },
+          "status": {
+            "description": "Trading status.",
+            "enum": [
+              "MARKET_STATUS_UNSPECIFIED",
+              "MARKET_STATUS_OPEN",
+              "MARKET_STATUS_HALTED"
+            ],
+            "type": "string"
+          },
+          "volume_24h_eh_day": {
+            "description": "Volume traded during the last 24 hours, in EH\u00b7day.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "provenance",
+          "status",
+          "best_bid_price_sat",
+          "best_ask_price_sat",
+          "last_price_sat",
+          "volume_24h_eh_day",
+          "hashrate_matched_ph",
+          "hashrate_available_ph",
+          "as_of"
+        ],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the most recent public Braiins Hashpower spot trades, newest\nfirst. Optional ``limit`` (default 100 upstream; capped at 1000).\n",
+      "example": {
+        "limit": 50
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_braiins_spot_trades",
+      "outputSchema": {
+        "description": "Recent Braiins spot trades, newest first.",
+        "properties": {
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          },
+          "trades": {
+            "description": "Trades, newest first.",
+            "items": {
+              "description": "One matched Braiins spot trade.",
+              "properties": {
+                "price_sat": {
+                  "description": "Average trade price, in satoshis per EH/day.",
+                  "type": "string"
+                },
+                "time": {
+                  "description": "When the trade happened.",
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "volume_eh_day": {
+                  "description": "Traded volume, in EH\u00b7day.",
+                  "type": "number"
+                }
+              },
+              "required": ["time", "price_sat", "volume_eh_day"],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["provenance", "trades"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns Bitcoin coin detail from CoinGecko `/coins/bitcoin`, including\nmarket data when requested. Coin id is fixed to bitcoin.\n",
+      "example": {
+        "market_data": true,
+        "tickers": false
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "community_data": {
+            "default": false,
+            "type": "boolean"
+          },
+          "developer_data": {
+            "default": false,
+            "type": "boolean"
+          },
+          "localization": {
+            "default": false,
+            "type": "boolean"
+          },
+          "market_data": {
+            "default": true,
+            "type": "boolean"
+          },
+          "sparkline": {
+            "default": false,
+            "type": "boolean"
+          },
+          "tickers": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_coingecko_btc_coin",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns a Bitcoin historical market snapshot from\n`/coins/bitcoin/history` for a `dd-mm-yyyy` date.\n",
+      "example": {
+        "date": "01-01-2024"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "localization": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": ["date"],
+        "type": "object"
+      },
+      "name": "get_coingecko_btc_history",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns Bitcoin price / market-cap / volume series from\n`/coins/bitcoin/market_chart` for the requested lookback window.\n",
+      "example": {
+        "days": "30",
+        "vs_currency": "usd"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "default": "30",
+            "type": "string"
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "enum": ["hourly", "daily"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "vs_currency": {
+            "default": "usd",
+            "enum": ["usd", "eur", "btc", "eth"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_coingecko_btc_market_chart",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns Bitcoin price / market-cap / volume series from\n`/coins/bitcoin/market_chart/range` between two Unix timestamps.\n",
+      "example": {
+        "from_unix": 1700000000,
+        "to_unix": 1700604800,
+        "vs_currency": "usd"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "from_unix": {
+            "type": "integer"
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "enum": ["hourly", "daily"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "to_unix": {
+            "type": "integer"
+          },
+          "vs_currency": {
+            "default": "usd",
+            "enum": ["usd", "eur", "btc", "eth"],
+            "type": "string"
+          }
+        },
+        "required": ["from_unix", "to_unix"],
+        "type": "object"
+      },
+      "name": "get_coingecko_btc_market_chart_range",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the Bitcoin row from CoinGecko `/coins/markets` (market cap,\nvolume, price-change percentages). Coin id is fixed to bitcoin.\n",
+      "example": {
+        "vs_currency": "usd"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "price_change_percentage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "24h,7d,30d"
+          },
+          "sparkline": {
+            "default": false,
+            "type": "boolean"
+          },
+          "vs_currency": {
+            "default": "usd",
+            "enum": ["usd", "eur", "btc", "eth"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_coingecko_btc_markets",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns Bitcoin OHLC candles from `/coins/bitcoin/ohlc`, normalized\ninto objects with timestamp_ms / open / high / low / close.\n",
+      "example": {
+        "days": "30",
+        "vs_currency": "usd"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "default": "30",
+            "enum": ["1", "7", "14", "30", "90", "180", "365"],
+            "type": "string"
+          },
+          "vs_currency": {
+            "default": "usd",
+            "enum": ["usd", "eur", "btc", "eth"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_coingecko_btc_ohlc",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns Bitcoin spot price (and optional market-cap / 24h volume /\nchange) from CoinGecko `/simple/price` with `ids=bitcoin` fixed.\n",
+      "example": {
+        "vs_currencies": "usd"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "include_24hr_change": {
+            "default": true,
+            "type": "boolean"
+          },
+          "include_24hr_vol": {
+            "default": true,
+            "type": "boolean"
+          },
+          "include_last_updated_at": {
+            "default": true,
+            "type": "boolean"
+          },
+          "include_market_cap": {
+            "default": true,
+            "type": "boolean"
+          },
+          "vs_currencies": {
+            "default": "usd",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_coingecko_btc_price",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns Bitcoin exchange tickers from `/coins/bitcoin/tickers` for BTC\nmarket-context (not a full exchange catalog dump).\n",
+      "example": {
+        "order": "volume_desc",
+        "page": 1
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "depth": {
+            "default": false,
+            "type": "boolean"
+          },
+          "exchange_ids": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "include_exchange_logo": {
+            "default": false,
+            "type": "boolean"
+          },
+          "order": {
+            "default": "volume_desc",
+            "enum": [
+              "last_traded_at_desc",
+              "last_traded_at_asc",
+              "volume_desc",
+              "volume_asc"
+            ],
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_coingecko_btc_tickers",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns CoinGecko `/global` market totals, including Bitcoin market-cap\ndominance and related caps useful as BTC market context.\n",
+      "example": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_coingecko_global",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns CoinGecko Demo API health status from `/ping`.",
+      "example": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_coingecko_ping",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the current Bitcoin mining hashprice for the requested hash unit.",
+      "example": {
+        "currency": "USD",
+        "hashunit": "PHS"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "enum": ["USD", "BTC"],
+            "type": "string"
+          },
+          "hashunit": {
+            "enum": ["PHS", "THS"],
+            "type": "string"
+          }
+        },
+        "required": ["currency", "hashunit"],
+        "type": "object"
+      },
+      "name": "get_current_hashprice",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the live Luxor derivatives order book for hashrate forwards: the\ncurrent spot hashprice, the spot hashprice 24 hours earlier, and the\nquoted contracts with their mid-market prices and price ladders.\n\nThis is Luxor's derivatives market data, not a Hashrate Index dataset.\nThe spot hashprice is denominated per PH per day.\n",
+      "example": {
+        "currency_type": "USD",
+        "duration": "MONTHLY",
+        "type": "STANDARD"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "currency_type": {
+            "default": "USD",
+            "enum": ["BTC", "USD"],
+            "type": "string"
+          },
+          "duration": {
+            "default": "MONTHLY",
+            "enum": ["MONTHLY", "DAYS"],
+            "type": "string"
+          },
+          "type": {
+            "default": "STANDARD",
+            "enum": ["STANDARD", "UPFRONT"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_derivatives_orderbook",
+      "outputSchema": {
+        "description": "Live derivatives order book with the current spot hashprice.",
+        "properties": {
+          "book_type": {
+            "description": "Payment book quoted.",
+            "enum": ["STANDARD", "UPFRONT"],
+            "type": "string"
+          },
+          "contracts": {
+            "description": "Contracts currently quoted by the book.",
+            "items": {
+              "description": "One quoted contract in the derivatives order book.",
+              "properties": {
+                "contract": {
+                  "description": "Contract identifier: MMYY for monthly, D-prefixed tenor for days.",
+                  "type": "string"
+                },
+                "duration_days": {
+                  "description": "Tenor in days; 0 for monthly contracts.",
+                  "type": "integer"
+                },
+                "levels": {
+                  "description": "Price ladder levels, ascending by price.",
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "mid_market_price": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Midpoint between best bid and ask; null when the book is one-sided or empty."
+                }
+              },
+              "required": [
+                "contract",
+                "duration_days",
+                "mid_market_price",
+                "levels"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "currency_type": {
+            "description": "Denomination of the book.",
+            "enum": ["BTC", "USD"],
+            "type": "string"
+          },
+          "duration": {
+            "description": "Duration book quoted.",
+            "enum": ["MONTHLY", "DAYS"],
+            "type": "string"
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          },
+          "spot_hashprice": {
+            "description": "Current spot hashprice in the requested denomination, per PH/day.",
+            "type": "number"
+          },
+          "spot_hashprice_1d": {
+            "description": "Spot hashprice 24 hours earlier, per PH/day.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "provenance",
+          "currency_type",
+          "book_type",
+          "duration",
+          "spot_hashprice",
+          "spot_hashprice_1d",
+          "contracts"
+        ],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns an overview of electricity market metrics.",
+      "example": {
+        "span": "7D"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "span": {
+            "default": "7D",
+            "enum": ["7D", "1M", "1Y", "5Y"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_electricity_overview",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns electricity price per sector over the requested span.",
+      "example": {
+        "span": "5Y"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "span": {
+            "default": "5Y",
+            "enum": ["5Y", "ALL"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_electricity_price_per_sector",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the Bitcoin network energy consumption estimate.",
+      "example": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_energy_consumption_index",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns a time-series of Bitcoin mining hashprice for the requested currency,\nhash unit, span, and aggregation bucket. Hashprice is the revenue per unit of\nhashrate per day and is a core signal for mining economics.\n",
+      "example": {
+        "currency": "USD",
+        "hashunit": "PHS"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bucket": {
+            "anyOf": [
+              {
+                "enum": ["15s", "5m", "15m", "1H", "2H", "6H", "1D", "7D"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "currency": {
+            "enum": ["USD", "BTC"],
+            "type": "string"
+          },
+          "hashunit": {
+            "enum": ["PHS", "THS"],
+            "type": "string"
+          },
+          "span": {
+            "default": "1M",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "type": "string"
+          }
+        },
+        "required": ["currency", "hashunit"],
+        "type": "object"
+      },
+      "name": "get_hashprice",
+      "outputSchema": {
+        "description": "Hashprice time-series result, normalized and provenance-tagged.",
+        "properties": {
+          "bucket": {
+            "anyOf": [
+              {
+                "enum": ["15s", "5m", "15m", "1H", "2H", "6H", "1D", "7D"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Requested or defaulted bucket."
+          },
+          "currency": {
+            "description": "Requested currency.",
+            "enum": ["USD", "BTC"],
+            "type": "string"
+          },
+          "data": {
+            "description": "Time-series observations.",
+            "items": {
+              "description": "One timestamped hashprice observation.",
+              "properties": {
+                "price": {
+                  "description": "Hashprice value in the requested currency and hash unit.",
+                  "type": "number"
+                },
+                "timestamp": {
+                  "description": "Observation timestamp (UTC).",
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "required": ["timestamp", "price"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "hashunit": {
+            "description": "Requested hash unit.",
+            "enum": ["PHS", "THS"],
+            "type": "string"
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          },
+          "span": {
+            "description": "Requested span.",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "type": "string"
+          }
+        },
+        "required": [
+          "provenance",
+          "span",
+          "bucket",
+          "currency",
+          "hashunit",
+          "data"
+        ],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the 30-day rolling hashprice volatility.",
+      "example": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_hashprice_volatility",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the Bitcoin network average block time over the requested span.",
+      "example": {
+        "span": "1M"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "span": {
+            "default": "1M",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_network_blocktime",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the Bitcoin network difficulty time-series for the requested span.",
+      "example": {
+        "span": "1M"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "span": {
+            "default": "1M",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_network_difficulty",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns estimated Bitcoin network difficulty adjustment over the requested span.",
+      "example": {
+        "span": "1M"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "span": {
+            "default": "1M",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_network_difficulty_adjustment",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns the Bitcoin network hashrate time-series for the requested SMA window and span.",
+      "example": {
+        "sma": "30D",
+        "span": "1M"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "sma": {
+            "enum": ["3D", "7D", "14D", "30D"],
+            "type": "string"
+          },
+          "span": {
+            "default": "1M",
+            "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
+            "type": "string"
+          }
+        },
+        "required": ["sma"],
+        "type": "object"
+      },
+      "name": "get_network_hashrate",
+      "outputSchema": {
+        "description": "Generic provenance-tagged response for MVP capabilities.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "description": "Upstream response payload (array or object)."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": ["provenance", "data"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns a rights-cleared Option B Bitcoin network snapshot (height, difficulty) with units, source timestamps, and freshness limits. Shared by paid HTTP delivery and this MCP tool. Hashrate Index-derived fields are excluded until written redistribution rights exist.",
+      "example": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_network_overview",
+      "outputSchema": {
+        "additionalProperties": false,
+        "description": "Shared Option B envelope for paid HTTP and MCP get_network_overview.",
+        "properties": {
+          "assumptions": {
+            "description": "Caller-visible assumptions for this snapshot.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "data": {
+            "additionalProperties": false,
+            "description": "Rights-cleared metrics with units.",
+            "properties": {
+              "block_height": {
+                "description": "Best-known chain tip height.",
+                "properties": {
+                  "unit": {
+                    "description": "Unit for the value (e.g. blocks, dimensionless).",
+                    "type": "string"
+                  },
+                  "value": {
+                    "description": "Measured numeric value.",
+                    "type": "number"
+                  }
+                },
+                "required": ["value", "unit"],
+                "type": "object"
+              },
+              "difficulty": {
+                "description": "Current network difficulty.",
+                "properties": {
+                  "unit": {
+                    "description": "Unit for the value (e.g. blocks, dimensionless).",
+                    "type": "string"
+                  },
+                  "value": {
+                    "description": "Measured numeric value.",
+                    "type": "number"
+                  }
+                },
+                "required": ["value", "unit"],
+                "type": "object"
+              },
+              "network": {
+                "const": "bitcoin",
+                "description": "Network identifier.",
+                "type": "string"
+              }
+            },
+            "required": ["network", "block_height", "difficulty"],
+            "type": "object"
+          },
+          "provenance": {
+            "additionalProperties": false,
+            "description": "Source, timestamps, freshness.",
+            "properties": {
+              "capability": {
+                "description": "Capability id that produced this snapshot.",
+                "type": "string"
+              },
+              "freshness_limit_seconds": {
+                "description": "Maximum acceptable age in seconds before delivery must fail closed.",
+                "minimum": 0,
+                "type": "number"
+              },
+              "observed_at": {
+                "description": "When this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source": {
+                "description": "Rights-cleared source id (e.g. public-chain).",
+                "type": "string"
+              },
+              "source_timestamp": {
+                "description": "When the chain state was observed.",
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "capability",
+              "source_timestamp",
+              "freshness_limit_seconds",
+              "observed_at"
+            ],
+            "type": "object"
+          },
+          "resource": {
+            "const": "btc.network_overview",
+            "description": "Stable product resource id.",
+            "type": "string"
+          },
+          "status": {
+            "const": "ok",
+            "description": "Delivery status; failures raise instead of partial ok.",
+            "type": "string"
+          }
+        },
+        "required": ["resource", "status", "data", "provenance", "assumptions"],
+        "type": "object"
+      },
+      "readOnly": true
+    },
+    {
+      "description": "Returns Luxor Pool's own hashrate and worker telemetry over 5-minute,\n1-hour and 24-hour windows, plus the pool-reported hashprice.\n\nThis is a single pool's share of the network, not global network\nhashrate. Do not use it as a substitute for a network-wide hashrate\nestimate.\n",
+      "example": {
+        "currency_type": "BTC"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "currency_type": {
+            "default": "BTC",
+            "enum": ["BTC", "LTC", "DOGE", "SC", "ZEC"],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_pool_hashrate",
+      "outputSchema": {
+        "description": "Luxor Pool's own hashrate and worker telemetry.\n\nThis is a single pool's share, not global network hashrate.",
+        "properties": {
+          "active_workers_5m": {
+            "description": "Active pool workers over 5 minutes.",
+            "type": "integer"
+          },
+          "currency_type": {
+            "description": "Pool currency reported.",
+            "enum": ["BTC", "LTC", "DOGE", "SC", "ZEC"],
+            "type": "string"
+          },
+          "hashprice": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pool-reported hashprice, or null when unavailable."
+          },
+          "hashrate_1h": {
+            "description": "Pool hashrate over 1 hour, in H/s.",
+            "type": "number"
+          },
+          "hashrate_24h": {
+            "description": "Pool hashrate over 24 hours, in H/s.",
+            "type": "number"
+          },
+          "hashrate_5m": {
+            "description": "Pool hashrate over 5 minutes, in H/s.",
+            "type": "number"
+          },
+          "minimum_payment_threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Minimum pool payment threshold in the pool currency, or null when unavailable."
+          },
+          "provenance": {
+            "description": "Data provenance.",
+            "properties": {
+              "cache_hit": {
+                "default": false,
+                "description": "True when the payload was served from the cache.",
+                "type": "boolean"
+              },
+              "data_age_seconds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Age in seconds of the upstream observation when this response was assembled."
+              },
+              "provider": {
+                "description": "Upstream provider identifier (e.g. 'luxor', 'demo').",
+                "type": "string"
+              },
+              "response_assembled_at": {
+                "description": "UTC timestamp when this response was assembled.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "server_retrieved_at": {
+                "description": "UTC timestamp when the server retrieved the data from the upstream.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "source_ages_seconds": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": "Age in seconds of each source input, for a result derived from more than one upstream read. Empty for a single-source result.",
+                "type": "object"
+              },
+              "source_endpoint": {
+                "description": "Upstream endpoint path.",
+                "type": "string"
+              },
+              "stale": {
+                "default": false,
+                "description": "True when the observation was older than the capability's freshness policy.",
+                "type": "boolean"
+              },
+              "upstream_timestamp": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Observation time reported by the upstream, if any."
+              }
+            },
+            "required": ["provider", "source_endpoint"],
+            "type": "object"
+          }
+        },
+        "required": [
+          "provenance",
+          "currency_type",
+          "hashrate_5m",
+          "hashrate_1h",
+          "hashrate_24h",
+          "active_workers_5m",
+          "hashprice",
+          "minimum_payment_threshold"
+        ],
+        "type": "object"
+      },
+      "readOnly": true
+    }
+  ]
+}

@@ -10,6 +10,7 @@
     "deploy": "node ../../scripts/wrangler.mjs deploy --config wrangler.json"
   },
   "dependencies": {
+    "@cfworker/json-schema": "4.1.8",
     "@coinbase/x402": "2.1.0",
     "@x402/core": "2.33.0",
     "@x402/evm": "2.33.0",

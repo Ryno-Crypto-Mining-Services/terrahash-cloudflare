@@ -16,10 +16,12 @@ import { buildSessionIdempotencyKey } from "./session-idempotency";
 import {
   applySessionClearReservation,
   applySessionIncrement,
+  applySessionRefundCallKeepStamp,
   applySessionRelease,
   applySessionRevoke,
   cloneGrant,
   createGrantFromPut,
+  UNCHARGED_COUNTER_TTL_MS,
 } from "./session-ledger-ops";
 import type { PaidRouteKind } from "./paid-routes";
 import type { SessionGrant, SessionPutInput } from "./session-store";
@@ -50,7 +52,14 @@ export type SessionLedgerOp =
       reservationId?: string;
     }
   | { op: "clearReservation"; jti: string; reservationId: string }
-  | { op: "revoke"; jti: string };
+  | { op: "revoke"; jti: string }
+  | {
+      op: "refundCallKeepStamp";
+      jti: string;
+      reservationId: string;
+      cap: number;
+    }
+  | { op: "claimUnchargedFailure"; key: string; cap: number };
 
 /** Serialize ledger RMW across awaits (shim + DO isolate; AppSec Lead 1). */
 const ledgerLocks = new WeakMap<object, Promise<void>>();
@@ -82,6 +91,44 @@ function grantKey(jti: string): string {
 
 function idemKeyStorage(key: string): string {
   return `idem:${key}`;
+}
+
+function unchargedKey(idempotencyKey: string): string {
+  return `uncharged:${idempotencyKey}`;
+}
+
+type UnchargedCounter = { count: number; expiresAtMs: number };
+
+function parseUnchargedCounter(
+  raw: string | null,
+  nowMs: number,
+): UnchargedCounter | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as {
+      count?: unknown;
+      expiresAtMs?: unknown;
+    };
+    if (
+      typeof parsed.count !== "number" ||
+      typeof parsed.expiresAtMs !== "number" ||
+      !Number.isFinite(parsed.count) ||
+      !Number.isFinite(parsed.expiresAtMs) ||
+      parsed.count < 0 ||
+      nowMs >= parsed.expiresAtMs
+    ) {
+      return null;
+    }
+    return { count: parsed.count, expiresAtMs: parsed.expiresAtMs };
+  } catch {
+    return null;
+  }
+}
+
+function serializeUnchargedCounter(counter: UnchargedCounter): string {
+  return JSON.stringify(counter);
 }
 
 /** Persist grant without a Layer B bearer (AppSec PR #53 L1). */
@@ -191,6 +238,7 @@ export async function executeSessionLedgerOp(
       if (existingJti) {
         const existing = await readGrant(kv, existingJti);
         if (existing && !existing.revoked) {
+          await kv.delete(unchargedKey(body.input.idempotencyKey));
           if (nowMs >= existing.expiresAtMs) {
             return cloneGrant(await markGrantSpent(kv, existing));
           }
@@ -198,6 +246,14 @@ export async function executeSessionLedgerOp(
         }
       }
       const grant = createGrantFromPut(body.input);
+      const seeded = parseUnchargedCounter(
+        await kv.get(unchargedKey(body.input.idempotencyKey)),
+        nowMs,
+      );
+      if (seeded && seeded.count > 0) {
+        grant.unchargedFailureCount = seeded.count;
+      }
+      await kv.delete(unchargedKey(body.input.idempotencyKey));
       await writeGrant(kv, grant);
       await kv.put(idemKeyStorage(key), grant.jti);
       return cloneGrant(grant);
@@ -254,6 +310,48 @@ export async function executeSessionLedgerOp(
       await writeGrant(kv, revoked);
       return true;
     }
+    case "refundCallKeepStamp": {
+      const grant = await readGrant(kv, body.jti);
+      const result = applySessionRefundCallKeepStamp(
+        grant,
+        body.reservationId,
+        body.cap,
+      );
+      if (result.ok) {
+        await writeGrant(kv, result.grant);
+        return { ok: true as const, grant: cloneGrant(result.grant) };
+      }
+      return result;
+    }
+    case "claimUnchargedFailure": {
+      if (!Number.isFinite(body.cap) || body.cap < 0) {
+        return false;
+      }
+      const nowMs = Date.now();
+      const grant = await readGrant(kv, body.key);
+      if (grant) {
+        const used = grant.unchargedFailureCount ?? 0;
+        if (used >= body.cap) {
+          return false;
+        }
+        await writeGrant(kv, { ...grant, unchargedFailureCount: used + 1 });
+        return true;
+      }
+      const key = unchargedKey(body.key);
+      const current = parseUnchargedCounter(await kv.get(key), nowMs);
+      const used = current?.count ?? 0;
+      if (used >= body.cap) {
+        return false;
+      }
+      await kv.put(
+        key,
+        serializeUnchargedCounter({
+          count: used + 1,
+          expiresAtMs: current?.expiresAtMs ?? nowMs + UNCHARGED_COUNTER_TTL_MS,
+        }),
+      );
+      return true;
+    }
     default: {
       const _exhaustive: never = body;
       return _exhaustive;
@@ -288,6 +386,28 @@ export async function purgeExpiredGrantEntries(
       // Compact body only. Do not put(idem → this.jti) — that would clobber a
       // reminted live grant sharing the same idempotency key (Bugbot).
       await markGrantSpent(kv, { ...grant, token: "" });
+      purged += 1;
+    }
+  }
+  return purged;
+}
+
+/**
+ * Delete abandoned pre-grant uncharged counters whose TTL has passed.
+ * Live counters stay until grant put copies the count and deletes the row.
+ */
+export async function purgeExpiredUnchargedEntries(
+  kv: SessionLedgerKv,
+  entries: Iterable<[string, string]>,
+  nowMs: number,
+): Promise<number> {
+  let purged = 0;
+  for (const [key, raw] of entries) {
+    if (!key.startsWith("uncharged:")) {
+      continue;
+    }
+    if (!parseUnchargedCounter(raw, nowMs)) {
+      await kv.delete(key);
       purged += 1;
     }
   }

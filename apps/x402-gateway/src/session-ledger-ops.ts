@@ -13,6 +13,10 @@ export type ReleaseResult =
   | { ok: true; grant: SessionGrant }
   | { ok: false; reason: "missing" | "empty" };
 
+export type RefundKeepStampResult =
+  | { ok: true; grant: SessionGrant }
+  | { ok: false; reason: "missing" | "empty" | "cap" };
+
 export type ClearReservationResult =
   { ok: true; grant: SessionGrant } | { ok: false; reason: "missing" };
 
@@ -173,6 +177,51 @@ export function applySessionRelease(
       callCount: grant.callCount - 1,
       recentCallAtMs: recent,
       openReservations: open,
+    },
+  };
+}
+
+/**
+ * How long a pre-grant uncharged-failure counter lives when the opening
+ * payment never settles. Matches the one-hour paid session window. The
+ * grant put deletes the row earlier, after copying the count onto the grant.
+ */
+export const UNCHARGED_COUNTER_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * Undo one reserved call unit without removing its rate-limit stamp.
+ * The cap check and the counter increment happen together. At the cap the
+ * reservation stays open and the caller keeps the unit. Idempotent when the
+ * reservation id is already gone.
+ */
+export function applySessionRefundCallKeepStamp(
+  grant: SessionGrant | null | undefined,
+  reservationId: string,
+  cap: number,
+): RefundKeepStampResult {
+  if (!grant) {
+    return { ok: false, reason: "missing" };
+  }
+  if (grant.callCount <= 0) {
+    return { ok: false, reason: "empty" };
+  }
+  const open = { ...(grant.openReservations ?? {}) };
+  if (!(reservationId in open)) {
+    return { ok: false, reason: "empty" };
+  }
+  const used = grant.unchargedFailureCount ?? 0;
+  if (!Number.isFinite(cap) || used >= cap) {
+    return { ok: false, reason: "cap" };
+  }
+  delete open[reservationId];
+  return {
+    ok: true,
+    grant: {
+      ...grant,
+      callCount: grant.callCount - 1,
+      recentCallAtMs: [...grant.recentCallAtMs],
+      openReservations: open,
+      unchargedFailureCount: used + 1,
     },
   };
 }

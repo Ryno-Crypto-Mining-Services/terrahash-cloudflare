@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { validateDiscoveryExtension } from "@x402/extensions/bazaar";
+import { BTC_INSIGHTS_TOOLS } from "../src/btc-insights-tools";
 import {
   buildPaidPingRouteConfig,
   buildPaidProductRouteConfig,
   PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
-  PAID_MCP_BTC_INSIGHTS_OUTPUT_EXAMPLE,
-  PAID_MCP_BTC_INSIGHTS_REQUEST_BODY_EXAMPLE,
   PAID_PING_DESCRIPTION,
   PAID_PRODUCT_DESCRIPTION,
   paidMcpBtcInsightsBazaarExtensions,
+  paidMcpToolResourceUrl,
   paidPingBazaarExtensions,
   paidProductBazaarExtensions,
 } from "../src/discovery";
@@ -17,6 +17,7 @@ import {
   isAllowedFacilitatorEndpoint,
 } from "../src/env";
 import { proposedNetworkOverviewContract } from "../src/product";
+import { validateBtcInsightsArguments } from "../src/tool-arguments";
 
 describe("bazaar discovery metadata", () => {
   it("validates ping and proposed product bazaar extensions", () => {
@@ -28,38 +29,34 @@ describe("bazaar discovery metadata", () => {
     expect(validateDiscoveryExtension(product.bazaar).valid).toBe(true);
   });
 
-  it("validates paid MCP btc-insights HTTP POST bazaar extension shape", () => {
-    const bazaarExt = paidMcpBtcInsightsBazaarExtensions();
+  it("validates paid MCP btc-insights per-tool bazaar extension", () => {
+    const tool = BTC_INSIGHTS_TOOLS.find(
+      (entry) => entry.name === PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
+    );
+    expect(tool).toBeTruthy();
+    const bazaarExt = paidMcpBtcInsightsBazaarExtensions(tool?.name);
     expect(bazaarExt.bazaar).toBeTruthy();
     expect(validateDiscoveryExtension(bazaarExt.bazaar).valid).toBe(true);
 
     const input = bazaarExt.bazaar.info.input as {
       type?: string;
-      method?: string;
-      bodyType?: string;
-      body?: Record<string, unknown>;
+      toolName?: string;
+      transport?: string;
+      description?: string;
+      inputSchema?: Record<string, unknown>;
+      example?: Record<string, unknown>;
     };
-    expect(input.type).toBe("http");
-    expect(input.method).toBe("POST");
-    expect(input.bodyType).toBe("json");
-    expect(input.body).toEqual(PAID_MCP_BTC_INSIGHTS_REQUEST_BODY_EXAMPLE);
-    expect((input.body?.params as { name?: string } | undefined)?.name).toBe(
-      PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
-    );
-
-    expect(bazaarExt.bazaar.info.output?.type).toBe("json");
-    expect(bazaarExt.bazaar.info.output?.example).toEqual(
-      PAID_MCP_BTC_INSIGHTS_OUTPUT_EXAMPLE,
+    expect(input.type).toBe("mcp");
+    expect(input.toolName).toBe(PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL);
+    expect(input.transport).toBe("streamable-http");
+    expect(input.description).toBe(tool?.description);
+    expect(input.inputSchema).toEqual(tool?.inputSchema);
+    expect(input.example).toEqual(tool?.example);
+    expect(validateBtcInsightsArguments(tool!.name, tool!.example)).toBeNull();
+    expect(paidMcpToolResourceUrl(tool!.name)).toBe(
+      "mcp://tool/get_network_hashrate",
     );
     expect(bazaarExt.bazaar.schema).toBeTruthy();
-    const outputExampleSchema = (
-      bazaarExt.bazaar.schema as {
-        properties?: {
-          output?: { properties?: { example?: unknown } };
-        };
-      }
-    ).properties?.output?.properties?.example;
-    expect(outputExampleSchema).toBeTruthy();
   });
 
   it("keeps CDP facilitator client base (not x402.org, not /facilitator suffix)", () => {
