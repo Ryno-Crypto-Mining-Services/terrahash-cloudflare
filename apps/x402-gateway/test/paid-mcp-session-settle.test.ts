@@ -253,18 +253,26 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       String((decoded.resource as { description?: string }).description),
     ).toContain("10 tool calls");
     const body = (await response.json()) as {
-      error?: string;
-      session?: { call_cap?: number };
-      accepts?: unknown;
-      resource?: { description?: string };
-      result?: { isError?: boolean; structuredContent?: unknown };
+      jsonrpc?: string;
+      id?: number;
+      error?: unknown;
+      result?: {
+        isError?: boolean;
+        structuredContent?: unknown;
+        content?: Array<{ text?: string }>;
+      };
     };
-    expect(body.error).toBe("payment_required");
-    expect(body.session?.call_cap).toBe(10);
-    expect(body.accepts).toEqual(decoded.accepts);
-    expect(body.resource?.description).toContain("10 tool calls");
+    expect(body.jsonrpc).toBe("2.0");
+    expect(body.id).toBe(1);
+    expect(body).not.toHaveProperty("error");
+    expect(body).not.toHaveProperty("accepts");
+    expect(body).not.toHaveProperty("session");
     expect(body.result?.isError).toBe(true);
     expect(body.result?.structuredContent).toEqual(decoded);
+    expect(body.result?.content?.[0]?.text).toBe(JSON.stringify(decoded));
+    expect(
+      String((decoded.resource as { description?: string }).description),
+    ).toContain("10 tool calls");
     expect(settleCalls).toBe(0);
     expect(registryHits).toBe(0);
   });
@@ -333,11 +341,20 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       "https://worker.test/v1/paid/mcp/btc-insights#get_network_hashrate",
     );
     const body = (await response.json()) as {
-      error?: string;
-      result?: { isError?: boolean };
+      jsonrpc?: string;
+      id?: number;
+      result?: {
+        isError?: boolean;
+        structuredContent?: { resource?: { url?: string } };
+      };
     };
-    expect(body.error).toBe("payment_required");
+    expect(body).not.toHaveProperty("error");
+    expect(body.jsonrpc).toBe("2.0");
+    expect(body.id).toBe(1);
     expect(body.result?.isError).toBe(true);
+    expect(body.result?.structuredContent?.resource?.url).toBe(
+      "https://worker.test/v1/paid/mcp/btc-insights#get_network_hashrate",
+    );
     expect(settleCalls).toBe(0);
     expect(verifyCalls).toBe(0);
     expect(registryHits).toBe(0);
@@ -396,6 +413,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       id?: number;
       result?: { isError?: boolean; structuredContent?: unknown };
     };
+    expect(body).not.toHaveProperty("error");
     expect(body.id).toBe(7);
     expect(body.result?.isError).toBe(true);
     expect(body.result?.structuredContent).toEqual(decoded);
@@ -496,20 +514,21 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       expect(input?.inputSchema).toEqual(tool.inputSchema);
       expect(input?.example).toEqual(tool.example);
       const body = (await response.json()) as {
+        jsonrpc?: string;
+        id?: number;
+        error?: unknown;
         resource?: unknown;
-        extensions?: { bazaar?: unknown };
-        accepts?: unknown;
         result?: {
           isError?: boolean;
           structuredContent?: unknown;
           content?: Array<{ type?: string; text?: string }>;
         };
       };
-      expect(body.resource).toEqual(decoded.resource);
-      expect(body.extensions?.bazaar).toEqual(
-        (decoded.extensions as { bazaar?: unknown } | undefined)?.bazaar,
-      );
-      expect(body.accepts).toEqual(decoded.accepts);
+      expect(Object.keys(body).sort()).toEqual(["id", "jsonrpc", "result"]);
+      expect(body.jsonrpc).toBe("2.0");
+      expect(body.id).toBe(1);
+      expect(body).not.toHaveProperty("error");
+      expect(body).not.toHaveProperty("resource");
       expect(body.result?.isError).toBe(true);
       expect(body.result?.structuredContent).toEqual(decoded);
       expect(body.result?.content?.[0]?.type).toBe("text");
