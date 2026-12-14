@@ -1086,7 +1086,12 @@ describe("session handler acceptance", () => {
           "content-type": "application/json",
           "Mcp-Method": "tools/call",
         },
-        body: rpc("tools/call"),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
       }),
       "rid-btc-stub",
       {

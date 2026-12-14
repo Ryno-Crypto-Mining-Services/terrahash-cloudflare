@@ -7,6 +7,7 @@
  */
 
 import { declareDiscoveryExtension } from "@x402/extensions/bazaar";
+import { btcInsightsToolByName } from "./btc-insights-tools";
 import {
   PAID_PING_PATH,
   PAID_PING_ROUTE,
@@ -14,6 +15,7 @@ import {
   PAID_PRODUCT_ROUTE,
   type Caip2Network,
 } from "./env";
+import { paidMcpMeteringSentence } from "./tool-metering";
 
 /**
  * `@x402/extensions@2.33.0` `DeclareDiscoveryExtensionInput` omits `method`
@@ -25,26 +27,7 @@ type HttpGetDiscoveryDeclaration = {
   output: { example: Record<string, unknown> };
 };
 
-type HttpPostJsonDiscoveryDeclaration = {
-  method: "POST";
-  bodyType: "json";
-  input: Record<string, unknown>;
-  inputSchema: Record<string, unknown>;
-  output: {
-    example: Record<string, unknown>;
-    schema?: Record<string, unknown>;
-  };
-};
-
 function declareHttpGetDiscovery(config: HttpGetDiscoveryDeclaration) {
-  return declareDiscoveryExtension(
-    config as unknown as Parameters<typeof declareDiscoveryExtension>[0],
-  );
-}
-
-function declareHttpPostJsonDiscovery(
-  config: HttpPostJsonDiscoveryDeclaration,
-) {
   return declareDiscoveryExtension(
     config as unknown as Parameters<typeof declareDiscoveryExtension>[0],
   );
@@ -58,15 +41,22 @@ export const PAID_PRODUCT_DESCRIPTION =
   "TerraHash Bitcoin network overview snapshot via x402 exact USDC. Bounded rights-cleared read-only metrics with provenance fields.";
 
 /**
- * Paid MCP session sale (`POST /v1/paid/mcp/btc-insights`). Declared as an
- * HTTP POST JSON Bazaar resource (Agentic Market seller quickstart shape) so
- * unpaid 402 `PAYMENT-REQUIRED` carries `extensions.bazaar` with
- * `info.input` = tools/call request and `info.output.example` = JSON-RPC
- * result. Official Bazaar/SDK: request → input, response → output (wizard
- * samples that swap those fields are incorrect).
+ * Paid MCP session sale (`POST /v1/paid/mcp/btc-insights`).
+ * Bazaar uses the MCP discovery extension from the synced tool artifact.
+ * Catalog key is (`mcp://tool/<name>`, toolName). The live transport stays
+ * the HTTP path.
  */
+export function paidMcpBtcInsightsDescription(): string {
+  return (
+    "$0.01 USDC buys a 1-hour session of 10 tool calls ($0.001 per successful call). " +
+    `${paidMcpMeteringSentence()} ` +
+    "Free tools/list on this path publishes every allowlisted input schema."
+  );
+}
+
+/** Default description captured for tests that do not override metering. */
 export const PAID_MCP_BTC_INSIGHTS_DESCRIPTION =
-  "$0.01 USDC buys a 1-hour session of 10 tool calls ($0.001 per call)";
+  paidMcpBtcInsightsDescription();
 
 /** 402 JSON / PAYMENT-REQUIRED description for a paid session row. */
 export function paidRouteSessionDescription(row: {
@@ -74,138 +64,78 @@ export function paidRouteSessionDescription(row: {
   slug: string;
 }): string {
   if (row.kind === "mcp" && row.slug === "btc-insights") {
-    return PAID_MCP_BTC_INSIGHTS_DESCRIPTION;
+    return paidMcpBtcInsightsDescription();
   }
   return `Session access to ${row.kind}/${row.slug}`;
 }
 
-/** Representative allowlisted tool for Bazaar catalog + Agentic Market validate. */
+/**
+ * Fallback catalog tool when the unpaid body does not name an allowlisted
+ * tool (empty or unparseable probes). Schema and example come from the
+ * synced artifact, not a hand-written copy.
+ */
 export const PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL =
   "get_network_hashrate" as const;
 
-/** tools/call `params.arguments` example for get_network_hashrate. */
-export const PAID_MCP_BTC_INSIGHTS_TOOL_INPUT_EXAMPLE = {
-  sma: "30D",
-  span: "1M",
-} as const;
+/** x402 MCP seller identifier. Not a transport URL. */
+export const PAID_MCP_TOOL_RESOURCE_PREFIX = "mcp://tool/";
+
+const MCP_TOOL_NAME_RE = /^[a-z][a-z0-9_]{2,63}$/;
+
+export function paidMcpToolResourceUrl(toolName: string): string {
+  return `${PAID_MCP_TOOL_RESOURCE_PREFIX}${toolName}`;
+}
+
+/** Exact `mcp://tool/<name>` with no userinfo, query, or extra path. */
+export function paidMcpToolNameFromResourceUrl(url: string): string | null {
+  const trimmed = url.trim();
+  if (!trimmed.startsWith(PAID_MCP_TOOL_RESOURCE_PREFIX)) {
+    return null;
+  }
+  const name = trimmed.slice(PAID_MCP_TOOL_RESOURCE_PREFIX.length);
+  if (
+    name.includes("/") ||
+    name.includes("?") ||
+    name.includes("#") ||
+    name.includes("@")
+  ) {
+    return null;
+  }
+  if (!MCP_TOOL_NAME_RE.test(name)) {
+    return null;
+  }
+  return name;
+}
+
+function cloneJson(value: Record<string, unknown>): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+}
+
+function resolveBazaarTool(toolName?: string | null) {
+  if (toolName) {
+    const named = btcInsightsToolByName(toolName);
+    if (named) {
+      return named;
+    }
+  }
+  const fallback = btcInsightsToolByName(PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL);
+  if (!fallback) {
+    throw new Error(
+      "btc-insights example tool is missing from the synced snapshot",
+    );
+  }
+  return fallback;
+}
 
 /**
- * Full JSON-RPC `tools/call` POST body advertised in `info.input.body`.
- * This is the request agents should construct — not the response.
+ * Resource URL advertised on the 402 for this tools/call.
+ * Empty bodies fall back to the example tool.
  */
-export const PAID_MCP_BTC_INSIGHTS_REQUEST_BODY_EXAMPLE = {
-  jsonrpc: "2.0",
-  id: 1,
-  method: "tools/call",
-  params: {
-    name: PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
-    arguments: { ...PAID_MCP_BTC_INSIGHTS_TOOL_INPUT_EXAMPLE },
-  },
-} as const;
-
-/**
- * JSON Schema for the tools/call request body (`schema.properties.input.body`
- * via `declareDiscoveryExtension` inputSchema).
- */
-export const PAID_MCP_BTC_INSIGHTS_REQUEST_BODY_SCHEMA = {
-  type: "object",
-  properties: {
-    jsonrpc: { type: "string", const: "2.0" },
-    id: {},
-    method: { type: "string", const: "tools/call" },
-    params: {
-      type: "object",
-      properties: {
-        name: {
-          type: "string",
-          const: PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
-        },
-        arguments: {
-          type: "object",
-          properties: {
-            sma: {
-              type: "string",
-              description: "SMA window for network hashrate (for example 30D).",
-            },
-            span: {
-              type: "string",
-              description: "Lookback span for the series (for example 1M).",
-            },
-          },
-          required: ["sma", "span"],
-          additionalProperties: false,
-        },
-      },
-      required: ["name", "arguments"],
-      additionalProperties: false,
-    },
-  },
-  required: ["jsonrpc", "method", "params"],
-  additionalProperties: false,
-} as const;
-
-/**
- * Illustrative JSON-RPC success envelope for `info.output.example`.
- * Descriptive snapshot only — not live market truth.
- */
-export const PAID_MCP_BTC_INSIGHTS_OUTPUT_EXAMPLE = {
-  jsonrpc: "2.0",
-  id: 1,
-  result: {
-    content: [
-      {
-        type: "text",
-        text: JSON.stringify({
-          resource: "btc.network_hashrate",
-          status: "ok",
-          data: {
-            sma: "30D",
-            span: "1M",
-            hashrate_eh: 650.2,
-            unit: "EH/s",
-          },
-          provenance: {
-            source: "btc-insights-mcp",
-            capability: "get_network_hashrate",
-          },
-        }),
-      },
-    ],
-  },
-} as const;
-
-/**
- * JSON Schema for the illustrative JSON-RPC result (`output.schema` → embeds
- * under bazaar `schema.properties.output.properties.example`).
- */
-export const PAID_MCP_BTC_INSIGHTS_OUTPUT_SCHEMA = {
-  type: "object",
-  properties: {
-    jsonrpc: { type: "string", const: "2.0" },
-    id: {},
-    result: {
-      type: "object",
-      properties: {
-        content: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              type: { type: "string" },
-              text: { type: "string" },
-            },
-            required: ["type", "text"],
-            additionalProperties: false,
-          },
-        },
-      },
-      required: ["content"],
-      additionalProperties: false,
-    },
-  },
-  required: ["jsonrpc", "result"],
-  additionalProperties: false,
-} as const;
+export function paidMcpToolResourceUrlForChallenge(
+  toolName?: string | null,
+): string {
+  return paidMcpToolResourceUrl(resolveBazaarTool(toolName).name);
+}
 
 export const PAID_PING_OUTPUT_EXAMPLE = {
   status: "ok",
@@ -263,30 +193,22 @@ export function paidProductBazaarExtensions() {
 }
 
 /**
- * Bazaar `extensions.bazaar` for unpaid 402 on paid MCP btc-insights.
+ * Per-tool Bazaar `extensions.bazaar` for unpaid 402 on paid MCP btc-insights.
  *
- * Worker adaptation of Agentic Market Express wizard wiring (no Express):
- * `declareDiscoveryExtension` + session-gate `bazaarResourceServerExtension`.
- * Orientation (official Bazaar/SDK — wizard scaffolds swap these incorrectly):
- * - `info.input` = tools/call request (POST JSON body)
- * - `inputSchema` = tools/call request schema
- * - `info.output.example` = illustrative JSON-RPC result
- * - `output.schema` = result schema (SDK embeds under bazaar.schema)
+ * `@x402/extensions` MCP form: `declareDiscoveryExtension({ toolName,
+ * inputSchema, example })`. toolName, description, inputSchema, and example
+ * all come from the synced artifact. `transport` is streamable HTTP.
+ * The distinct catalog URL is `paidMcpToolResourceUrl`, not a field inside
+ * this extension.
  */
-export function paidMcpBtcInsightsBazaarExtensions() {
-  return declareHttpPostJsonDiscovery({
-    method: "POST",
-    bodyType: "json",
-    input: { ...PAID_MCP_BTC_INSIGHTS_REQUEST_BODY_EXAMPLE },
-    inputSchema: {
-      ...(PAID_MCP_BTC_INSIGHTS_REQUEST_BODY_SCHEMA as Record<string, unknown>),
-    },
-    output: {
-      example: { ...PAID_MCP_BTC_INSIGHTS_OUTPUT_EXAMPLE },
-      schema: {
-        ...(PAID_MCP_BTC_INSIGHTS_OUTPUT_SCHEMA as Record<string, unknown>),
-      },
-    },
+export function paidMcpBtcInsightsBazaarExtensions(toolName?: string | null) {
+  const tool = resolveBazaarTool(toolName);
+  return declareDiscoveryExtension({
+    toolName: tool.name,
+    description: tool.description,
+    transport: "streamable-http",
+    inputSchema: cloneJson(tool.inputSchema),
+    example: cloneJson(tool.example),
   });
 }
 

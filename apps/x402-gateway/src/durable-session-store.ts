@@ -275,6 +275,25 @@ export class DurableSessionStore implements SessionStore {
     return this.rpc({ op: "clearReservation", jti, reservationId });
   }
 
+  async refundCallKeepStamp(
+    jti: string,
+    _reservedAtMs: number | undefined,
+    reservationId: string,
+  ): Promise<
+    | { ok: true; grant: SessionGrant }
+    | { ok: false; reason: "missing" | "empty" }
+  > {
+    return this.rpc({ op: "refundCallKeepStamp", jti, reservationId });
+  }
+
+  async readUnchargedFailureCount(key: string): Promise<number> {
+    return this.rpc<number>({ op: "readUnchargedFailureCount", key });
+  }
+
+  async recordUnchargedFailure(key: string): Promise<number> {
+    return this.rpc<number>({ op: "recordUnchargedFailure", key });
+  }
+
   async revoke(jti: string): Promise<boolean> {
     return this.rpc<boolean>({ op: "revoke", jti });
   }

@@ -21,6 +21,8 @@ import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { bazaarResourceServerExtension } from "@x402/extensions/bazaar";
 import {
   paidMcpBtcInsightsBazaarExtensions,
+  paidMcpToolNameFromResourceUrl,
+  paidMcpToolResourceUrlForChallenge,
   paidRouteSessionDescription,
 } from "./discovery";
 import type { CdpRuntimeConfig } from "./env";
@@ -379,6 +381,30 @@ export function paymentResourceBoundToSession(
 }
 
 /**
+ * Accept the per-tool catalog identifier `mcp://tool/<allowlisted name>`.
+ * Arbitrary mcp:// URLs stay rejected. The HTTP session URL remains valid
+ * via {@link paymentResourceBoundToSession}.
+ */
+export function paymentResourceIsAllowlistedMcpTool(
+  paymentPayload: PaymentPayload,
+  allowedTools: readonly string[],
+): boolean {
+  const resource = paymentPayload.resource;
+  if (!resource || typeof resource !== "object") {
+    return false;
+  }
+  const url = (resource as { url?: unknown }).url;
+  if (typeof url !== "string" || !url.trim()) {
+    return false;
+  }
+  const name = paidMcpToolNameFromResourceUrl(url);
+  if (!name) {
+    return false;
+  }
+  return allowedTools.includes(name);
+}
+
+/**
  * Exact EVM authorizations bind amount+payTo, not resource URL. Identical USD
  * prices across settle-registered SKUs (ping / product / session) allow
  * authorization reuse after rewriting unsigned `resource.url` (Security
@@ -610,10 +636,12 @@ export function createCdpSessionPaymentGate(
     request,
     row,
     requestId,
+    toolName,
   }: {
     request: Request;
     row: PaidRouteRow;
     requestId: string;
+    toolName?: string | null;
   }): Promise<Response | VerifiedSessionPayment> {
     const prepared = await prepareServer(request, row, requestId);
     if (prepared instanceof Response) {
@@ -623,14 +651,17 @@ export function createCdpSessionPaymentGate(
 
     const signatureHeader = extractPaymentSignature(request);
     if (!signatureHeader) {
-      const bazaarExtensions =
-        row.kind === "mcp" && row.slug === "btc-insights"
-          ? paidMcpBtcInsightsBazaarExtensions()
-          : undefined;
+      const isBtcInsights = row.kind === "mcp" && row.slug === "btc-insights";
+      const bazaarExtensions = isBtcInsights
+        ? paidMcpBtcInsightsBazaarExtensions(toolName)
+        : undefined;
+      const challengeResourceUrl = isBtcInsights
+        ? paidMcpToolResourceUrlForChallenge(toolName)
+        : resourceUrl;
       const paymentRequired = await server.createPaymentRequiredResponse(
         requirements,
         {
-          url: resourceUrl,
+          url: challengeResourceUrl,
           description: paidRouteSessionDescription(row),
           mimeType: "application/json",
         },
@@ -651,9 +682,19 @@ export function createCdpSessionPaymentGate(
       return challenge402(row, requestId);
     }
 
-    if (
-      !paymentResourceBoundToSession(paymentPayload, resourceUrl, resourcePath)
-    ) {
+    const httpBound = paymentResourceBoundToSession(
+      paymentPayload,
+      resourceUrl,
+      resourcePath,
+    );
+    const mcpBound =
+      row.kind === "mcp" &&
+      row.slug === "btc-insights" &&
+      paymentResourceIsAllowlistedMcpTool(
+        paymentPayload,
+        row.allowedTools ?? [],
+      );
+    if (!httpBound && !mcpBound) {
       return challenge402(row, requestId);
     }
 

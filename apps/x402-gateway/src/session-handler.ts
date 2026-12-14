@@ -8,10 +8,15 @@
  * session-authenticated requests keep full body validation (400). Allowlisted
  * `tools/call` name checks still run before 402 when a body parses.
  * Keycloak mint failure / upstream ≥400 / timeout → cancel settle (5xx).
- * JSON-RPC errors as HTTP 200 inside a paid session count against cap (no refund).
- * Call-cap is reserved (increment) before forward. Release on pre-send
- * failures — including IdP mint failure before the registry hop is
- * dispatched (AppSec #87 Lead 1). Once tools/call is sent, keep the unit
+ * Dispatched tools/call results that are JSON-RPC validation or
+ * upstream-unavailable errors are not charged, up to
+ * UNCHARGED_FAILURE_CAP per session; further failures of that kind are
+ * charged like successes. Rate-limit stamps stay on those refunds.
+ * Other dispatched errors stay charged. Call-cap is reserved (increment)
+ * before forward. Release on pre-send failures — including IdP mint
+ * failure before the registry hop is dispatched (AppSec #87 Lead 1).
+ * Allowlisted tools/call arguments are validated before 402, payment, and
+ * any reservation. Once tools/call is sent, keep the unit
  * even on timeout/5xx (AppSec PR #82 Lead 2). IdP remint attempts during an
  * outage are capped by a separate jti remint limiter that does not charge
  * buyer call/rate units. Concurrent callers cannot over-serve a callCap
@@ -40,6 +45,15 @@ import {
   parseJsonRpcBody,
 } from "./mcp-method";
 import { assertAllowedToolsCall } from "./tool-allowlist";
+import {
+  invalidParamsBody,
+  validateBtcInsightsArguments,
+} from "./tool-arguments";
+import {
+  chargeAnyDispatchedCall,
+  refundableToolErrorCategory,
+  unchargedFailureCap,
+} from "./tool-metering";
 import {
   extractPaymentSignature,
   forgetSettledProof,
@@ -80,6 +94,7 @@ import {
 } from "./upstream/headers";
 import { shouldPrimeMcpSession } from "./upstream/mcp-session";
 import {
+  coerceSingleEventSseToJsonRpc,
   disposeStreamingUpstream,
   type SseCoerceReason,
 } from "./upstream/sse-json";
@@ -134,6 +149,8 @@ export type SessionPaymentGate = {
     request: Request;
     row: PaidRouteRow;
     requestId: string;
+    /** Allowlisted tools/call name, when the body parsed. */
+    toolName?: string | null;
   }): Promise<Response | VerifiedSessionPayment>;
   /** Settle a previously verified opening payment → `tx:{hash}` proof. */
   settleVerifiedPayment(input: {
@@ -1014,6 +1031,138 @@ async function withSessionOnWorkerAuthoredError(
   );
 }
 
+const MAX_TOOL_ERROR_PREVIEW_BYTES = 262_144;
+
+function toolArgumentsFromBody(body: Record<string, unknown>): unknown {
+  const params = body.params;
+  if (!params || typeof params !== "object" || Array.isArray(params)) {
+    return undefined;
+  }
+  return (params as Record<string, unknown>).arguments;
+}
+
+async function readCappedText(
+  response: Response,
+  maxBytes: number,
+): Promise<string | null> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return null;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) {
+        break;
+      }
+      if (!next.value) {
+        continue;
+      }
+      total += next.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(next.value);
+    }
+  } catch {
+    try {
+      await reader.cancel();
+    } catch {
+      // Already closed.
+    }
+    return null;
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
+/**
+ * Clone and parse a dispatched tools/call body so the original stays readable
+ * for settle or the client. Over-cap, unreadable, or non-JSON-RPC bodies
+ * return null and stay charged.
+ */
+async function previewJsonRpcPayload(
+  upstream: Response,
+): Promise<Record<string, unknown> | null> {
+  const declared = upstream.headers.get("content-length");
+  if (declared) {
+    const size = Number(declared);
+    if (Number.isFinite(size) && size > MAX_TOOL_ERROR_PREVIEW_BYTES) {
+      return null;
+    }
+  }
+  let clone: Response;
+  try {
+    clone = upstream.clone();
+  } catch {
+    return null;
+  }
+  const text = await readCappedText(clone, MAX_TOOL_ERROR_PREVIEW_BYTES);
+  if (text === null) {
+    return null;
+  }
+  const contentType = (clone.headers.get("content-type") ?? "").toLowerCase();
+  if (contentType.includes("text/event-stream")) {
+    const coerced = coerceSingleEventSseToJsonRpc(text);
+    return coerced.ok ? coerced.payload : null;
+  }
+  if (contentType.includes("application/x-ndjson")) {
+    const lines = text
+      .split(/\r?\n/)
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    if (lines.length !== 1) {
+      return null;
+    }
+    return jsonRpcObject(lines[0]!);
+  }
+  return jsonRpcObject(text);
+}
+
+function jsonRpcObject(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Record one opening-path uncharged failure when the paydigest is still
+ * under the cap. False means charge (missing store methods, cap reached,
+ * or ledger error).
+ */
+async function claimOpeningUnchargedFailure(
+  store: SessionStore,
+  idempotencyKey: string,
+): Promise<boolean> {
+  if (!store.readUnchargedFailureCount || !store.recordUnchargedFailure) {
+    return false;
+  }
+  try {
+    const used = await store.readUnchargedFailureCount(idempotencyKey);
+    if (used >= unchargedFailureCap()) {
+      return false;
+    }
+    await store.recordUnchargedFailure(idempotencyKey);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function finishReservedPaidUpstream(
   store: SessionStore,
   jti: string,
@@ -1086,32 +1235,70 @@ async function finishReservedPaidUpstream(
     return upstreamError;
   }
 
+  let meteringOut = metering;
+  let keepUnit = true;
+  if (hopSent && !chargeAnyDispatchedCall()) {
+    const payload = await previewJsonRpcPayload(upstream);
+    const category = payload ? refundableToolErrorCategory(payload) : null;
+    if (category && store.refundCallKeepStamp) {
+      let used = unchargedFailureCap();
+      try {
+        const grant = await store.getByJti(jti);
+        used = grant?.unchargedFailureCount ?? 0;
+      } catch {
+        used = unchargedFailureCap();
+      }
+      if (used < unchargedFailureCap()) {
+        try {
+          const refunded = await store.refundCallKeepStamp(
+            jti,
+            reservedAtMs,
+            reservationId,
+          );
+          if (refunded.ok) {
+            keepUnit = false;
+            meteringOut = sessionMeteringFromGrant(refunded.grant);
+            console.warn(
+              `[x402-session] event=uncharged_tool_error request_id=${requestId} category=${category} session_issued=${sessionToken ? "true" : "false"}`,
+            );
+          }
+        } catch {
+          keepUnit = true;
+        }
+      }
+    }
+  }
+
   const disposition = await disposeStreamingUpstream(upstream);
   switch (disposition.kind) {
     case "passthrough":
-      await clearKeptReservation(store, jti, reservationId);
+      if (keepUnit) {
+        await clearKeptReservation(store, jti, reservationId);
+      }
       return withHeaders(
         disposition.response,
         requestId,
         sessionToken,
         paymentResponseHeader,
-        metering,
+        meteringOut,
       );
     case "json":
-      // Single-event SSE/NDJSON coerced to JSON-RPC — treat as successful hop.
-      await clearKeptReservation(store, jti, reservationId);
+      if (keepUnit) {
+        await clearKeptReservation(store, jti, reservationId);
+      }
       return withHeaders(
         disposition.response,
         requestId,
         sessionToken,
         paymentResponseHeader,
-        metering,
+        meteringOut,
       );
     case "reject": {
-      // Multi-event / invalid stream after a dispatched hop — keep the unit.
+      // Multi-event / invalid stream after a dispatched hop — keep the unit
+      // unless a refundable JSON-RPC error was already released above.
       if (!hopSent) {
         await releaseReservedCall(store, jti, reservedAtMs, reservationId);
-      } else {
+      } else if (keepUnit) {
         await clearKeptReservation(store, jti, reservationId);
       }
       return streamingRejectResponse(
@@ -1266,6 +1453,19 @@ export async function handlePaidSessionRequest(
     toolsCallGate.name && toolsCallGate.name.length > 0
       ? toolsCallGate.name
       : null;
+  if (toolsCallName && row.kind === "mcp" && row.slug === "btc-insights") {
+    const failure = validateBtcInsightsArguments(
+      toolsCallName,
+      toolArgumentsFromBody(parsed.body),
+    );
+    if (failure) {
+      return jsonResponse(
+        invalidParamsBody(parsed.body.id, failure),
+        400,
+        requestId,
+      );
+    }
+  }
   const nowMs = (deps.nowMs ?? Date.now)();
   const nowSec = Math.floor(nowMs / 1000);
   const freeLimit = deps.freeRateLimitPerMinute ?? 60;
@@ -1694,6 +1894,7 @@ export async function handlePaidSessionRequest(
       request,
       row,
       requestId,
+      toolName: toolsCallName,
     });
     if (verifiedOrChallenge instanceof Response) {
       return verifiedOrChallenge;
@@ -1995,6 +2196,27 @@ export async function handlePaidSessionRequest(
                 reason: `paid_upstream_status_${status}`,
               },
             };
+          }
+
+          const toolPayload = await previewJsonRpcPayload(upstream);
+          const toolCategory = toolPayload
+            ? refundableToolErrorCategory(toolPayload)
+            : null;
+          if (
+            toolCategory &&
+            toolPayload &&
+            !chargeAnyDispatchedCall() &&
+            (await claimOpeningUnchargedFailure(
+              deps.store,
+              verified.idempotencyKey,
+            ))
+          ) {
+            releaseUnchargedRemint();
+            cancelUpstreamBody(upstream);
+            console.warn(
+              `[x402-session] event=uncharged_tool_error request_id=${requestId} category=${toolCategory} session_issued=false`,
+            );
+            return { kind: "error", status: 200, body: toolPayload };
           }
 
           const settled = await deps.paymentGate.settleVerifiedPayment({

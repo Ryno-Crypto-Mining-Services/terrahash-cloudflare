@@ -1,4 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { assertNoOutboundFetch } from "./lib/forbid-outbound-fetch.mjs";
 
 const configPath = new URL(
@@ -759,6 +762,23 @@ if (
 ) {
   throw new Error(
     "x402 entry must wire allowlisted registry gateway base URL.",
+  );
+}
+
+const sync = spawnSync(
+  process.execPath,
+  [
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "sync-btc-insights-tools.mjs",
+    ),
+    "--check",
+  ],
+  { stdio: "inherit" },
+);
+if (sync.status !== 0) {
+  throw new Error(
+    "btc-insights tools snapshot drifted from the vendored artifact.",
   );
 }
 

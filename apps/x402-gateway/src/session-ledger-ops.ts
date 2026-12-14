@@ -181,6 +181,38 @@ export function applySessionRelease(
  * Drop an open reconcile id after the paid unit is kept (PR #83 N-3).
  * Does not change callCount — only prevents idempotent reuse of the id.
  */
+/**
+ * Undo one reserved call unit without removing its rate-limit stamp.
+ * Counts the refund toward the uncharged-failure cap. Idempotent when the
+ * reservation id is already gone.
+ */
+export function applySessionRefundCallKeepStamp(
+  grant: SessionGrant | null | undefined,
+  reservationId: string,
+): ReleaseResult {
+  if (!grant) {
+    return { ok: false, reason: "missing" };
+  }
+  if (grant.callCount <= 0) {
+    return { ok: false, reason: "empty" };
+  }
+  const open = { ...(grant.openReservations ?? {}) };
+  if (!(reservationId in open)) {
+    return { ok: false, reason: "empty" };
+  }
+  delete open[reservationId];
+  return {
+    ok: true,
+    grant: {
+      ...grant,
+      callCount: grant.callCount - 1,
+      recentCallAtMs: [...grant.recentCallAtMs],
+      openReservations: open,
+      unchargedFailureCount: (grant.unchargedFailureCount ?? 0) + 1,
+    },
+  };
+}
+
 export function applySessionClearReservation(
   grant: SessionGrant | null | undefined,
   reservationId: string,

@@ -296,7 +296,12 @@ describe("#73 L1 — overlay closes free MCP (no IdP/registry)", () => {
           "content-type": "application/json",
           "Mcp-Method": "tools/call",
         },
-        body: rpc("tools/call"),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
       }),
       "rid-l1-open",
       overlayMintSmokeDeps({

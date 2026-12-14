@@ -16,6 +16,7 @@ import { buildSessionIdempotencyKey } from "./session-idempotency";
 import {
   applySessionClearReservation,
   applySessionIncrement,
+  applySessionRefundCallKeepStamp,
   applySessionRelease,
   applySessionRevoke,
   cloneGrant,
@@ -50,7 +51,14 @@ export type SessionLedgerOp =
       reservationId?: string;
     }
   | { op: "clearReservation"; jti: string; reservationId: string }
-  | { op: "revoke"; jti: string };
+  | { op: "revoke"; jti: string }
+  | {
+      op: "refundCallKeepStamp";
+      jti: string;
+      reservationId: string;
+    }
+  | { op: "readUnchargedFailureCount"; key: string }
+  | { op: "recordUnchargedFailure"; key: string };
 
 /** Serialize ledger RMW across awaits (shim + DO isolate; AppSec Lead 1). */
 const ledgerLocks = new WeakMap<object, Promise<void>>();
@@ -82,6 +90,10 @@ function grantKey(jti: string): string {
 
 function idemKeyStorage(key: string): string {
   return `idem:${key}`;
+}
+
+function unchargedKey(idempotencyKey: string): string {
+  return `uncharged:${idempotencyKey}`;
 }
 
 /** Persist grant without a Layer B bearer (AppSec PR #53 L1). */
@@ -198,6 +210,11 @@ export async function executeSessionLedgerOp(
         }
       }
       const grant = createGrantFromPut(body.input);
+      const seededRaw = await kv.get(unchargedKey(body.input.idempotencyKey));
+      const seeded = seededRaw ? Number(seededRaw) : 0;
+      if (Number.isFinite(seeded) && seeded > 0) {
+        grant.unchargedFailureCount = seeded;
+      }
       await writeGrant(kv, grant);
       await kv.put(idemKeyStorage(key), grant.jti);
       return cloneGrant(grant);
@@ -253,6 +270,37 @@ export async function executeSessionLedgerOp(
       }
       await writeGrant(kv, revoked);
       return true;
+    }
+    case "refundCallKeepStamp": {
+      const grant = await readGrant(kv, body.jti);
+      const result = applySessionRefundCallKeepStamp(grant, body.reservationId);
+      if (result.ok) {
+        await writeGrant(kv, result.grant);
+        return { ok: true as const, grant: cloneGrant(result.grant) };
+      }
+      return result;
+    }
+    case "readUnchargedFailureCount": {
+      const grant = await readGrant(kv, body.key);
+      if (grant) {
+        return grant.unchargedFailureCount ?? 0;
+      }
+      const raw = await kv.get(unchargedKey(body.key));
+      const count = raw ? Number(raw) : 0;
+      return Number.isFinite(count) && count > 0 ? count : 0;
+    }
+    case "recordUnchargedFailure": {
+      const grant = await readGrant(kv, body.key);
+      if (grant) {
+        const next = (grant.unchargedFailureCount ?? 0) + 1;
+        await writeGrant(kv, { ...grant, unchargedFailureCount: next });
+        return next;
+      }
+      const raw = await kv.get(unchargedKey(body.key));
+      const current = raw ? Number(raw) : 0;
+      const next = (Number.isFinite(current) && current > 0 ? current : 0) + 1;
+      await kv.put(unchargedKey(body.key), String(next));
+      return next;
     }
     default: {
       const _exhaustive: never = body;

@@ -17,6 +17,7 @@ import { buildSessionIdempotencyKey } from "./session-idempotency";
 import {
   applySessionClearReservation,
   applySessionIncrement,
+  applySessionRefundCallKeepStamp,
   applySessionRelease,
   applySessionRevoke,
   createGrantFromPut,
@@ -49,6 +50,11 @@ export type SessionGrant = {
   openReservations?: Record<string, number>;
   revoked: boolean;
   grantId: string;
+  /**
+   * Validation and upstream-unavailable failures already refunded in this
+   * session. Absent on older rows; treat as 0. Not a call-cap counter.
+   */
+  unchargedFailureCount?: number;
 };
 
 export type SessionPutInput = {
@@ -113,6 +119,25 @@ export type SessionStore = {
     { ok: true; grant: SessionGrant } | { ok: false; reason: "missing" }
   >;
   revoke(jti: string): Promise<boolean>;
+  /**
+   * Refund one reserved call but keep its rate-limit stamp, and count the
+   * refund toward the uncharged-failure cap. Optional so partial test stores
+   * stay assignable. Missing means the caller charges the call.
+   */
+  refundCallKeepStamp?(
+    jti: string,
+    reservedAtMs: number | undefined,
+    reservationId: string,
+  ): Promise<
+    | { ok: true; grant: SessionGrant }
+    | { ok: false; reason: "missing" | "empty" }
+  >;
+  /**
+   * Opening-payment counter keyed by paydigest before a grant exists.
+   * A jti key reads the grant field instead.
+   */
+  readUnchargedFailureCount?(key: string): Promise<number>;
+  recordUnchargedFailure?(key: string): Promise<number>;
 };
 
 /**
@@ -121,6 +146,8 @@ export type SessionStore = {
 export class InMemorySessionStore implements SessionStore {
   private readonly byJti = new Map<string, SessionGrant>();
   private readonly byIdempotency = new Map<string, string>();
+  /** Opening-path uncharged failures, keyed by payment idempotency key. */
+  private readonly unchargedByKey = new Map<string, number>();
 
   async getByJti(jti: string): Promise<SessionGrant | null> {
     const grant = this.byJti.get(jti) ?? null;
@@ -168,6 +195,10 @@ export class InMemorySessionStore implements SessionStore {
       }
     }
     const grant = createGrantFromPut(input);
+    const seeded = this.unchargedByKey.get(input.idempotencyKey) ?? 0;
+    if (seeded > 0) {
+      grant.unchargedFailureCount = seeded;
+    }
     this.byJti.set(grant.jti, grant);
     this.byIdempotency.set(key, grant.jti);
     return grant;
@@ -223,6 +254,44 @@ export class InMemorySessionStore implements SessionStore {
       this.byJti.set(jti, result.grant);
     }
     return result;
+  }
+
+  async refundCallKeepStamp(
+    jti: string,
+    _reservedAtMs: number | undefined,
+    reservationId: string,
+  ): Promise<
+    | { ok: true; grant: SessionGrant }
+    | { ok: false; reason: "missing" | "empty" }
+  > {
+    const result = applySessionRefundCallKeepStamp(
+      this.byJti.get(jti),
+      reservationId,
+    );
+    if (result.ok) {
+      this.byJti.set(jti, result.grant);
+    }
+    return result;
+  }
+
+  async readUnchargedFailureCount(key: string): Promise<number> {
+    const grant = this.byJti.get(key);
+    if (grant) {
+      return grant.unchargedFailureCount ?? 0;
+    }
+    return this.unchargedByKey.get(key) ?? 0;
+  }
+
+  async recordUnchargedFailure(key: string): Promise<number> {
+    const grant = this.byJti.get(key);
+    if (grant) {
+      const next = (grant.unchargedFailureCount ?? 0) + 1;
+      grant.unchargedFailureCount = next;
+      return next;
+    }
+    const next = (this.unchargedByKey.get(key) ?? 0) + 1;
+    this.unchargedByKey.set(key, next);
+    return next;
   }
 
   async revoke(jti: string): Promise<boolean> {
