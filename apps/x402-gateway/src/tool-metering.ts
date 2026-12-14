@@ -61,52 +61,45 @@ export function paidMcpMeteringSentence(): string {
   );
 }
 
-const VALIDATION_CATEGORY = /\[validation\]/i;
-const UNAVAILABLE_CATEGORY = /\[unavailable\]/i;
+/**
+ * Upstream ToolError text is `[{category}] {public_message}`. Only that
+ * prefix is trusted. Buyer-controlled text later in the message, and any
+ * nested `category` field, do not classify the call.
+ */
+const REFUNDABLE_PREFIX = /^\[(validation|unavailable)\](?:\s|$)/;
 
-function categoryInText(text: string): RefundableToolCategory | null {
-  if (VALIDATION_CATEGORY.test(text)) {
+function categoryFromPrefix(text: string): RefundableToolCategory | null {
+  const match = REFUNDABLE_PREFIX.exec(text.trimStart());
+  if (!match) {
+    return null;
+  }
+  if (match[1] === "validation") {
     return "validation";
   }
-  if (UNAVAILABLE_CATEGORY.test(text)) {
-    return "upstream-unavailable";
-  }
-  return null;
+  return "upstream-unavailable";
 }
 
-function collectText(value: unknown): string {
-  if (typeof value === "string") {
-    return value;
+function firstContentText(content: unknown): string | null {
+  if (!Array.isArray(content)) {
+    return null;
   }
-  if (!value || typeof value !== "object") {
-    return "";
+  for (const item of content) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const text = (item as Record<string, unknown>).text;
+    if (typeof text === "string") {
+      return text;
+    }
   }
-  if (Array.isArray(value)) {
-    return value.map(collectText).join("\n");
-  }
-  const record = value as Record<string, unknown>;
-  const parts: string[] = [];
-  if (typeof record.text === "string") {
-    parts.push(record.text);
-  }
-  if (typeof record.message === "string") {
-    parts.push(record.message);
-  }
-  if (typeof record.category === "string") {
-    parts.push(`[${record.category}]`);
-  }
-  if ("content" in record) {
-    parts.push(collectText(record.content));
-  }
-  if ("data" in record) {
-    parts.push(collectText(record.data));
-  }
-  return parts.join("\n");
+  return null;
 }
 
 /**
  * Categories that are not charged while the session is under
  * {@link UNCHARGED_FAILURE_CAP}. Other JSON-RPC / isError results stay charged.
+ * JSON-RPC -32602 is invalid params and counts as validation. An isError
+ * result counts only when its first content text carries the upstream prefix.
  */
 export function refundableToolErrorCategory(
   payload: Record<string, unknown>,
@@ -117,9 +110,11 @@ export function refundableToolErrorCategory(
   const error = payload.error;
   if (error && typeof error === "object" && !Array.isArray(error)) {
     const record = error as Record<string, unknown>;
-    const fromText = categoryInText(collectText(record));
-    if (fromText) {
-      return fromText;
+    if (typeof record.message === "string") {
+      const fromPrefix = categoryFromPrefix(record.message);
+      if (fromPrefix) {
+        return fromPrefix;
+      }
     }
     if (record.code === -32602) {
       return "validation";
@@ -130,8 +125,13 @@ export function refundableToolErrorCategory(
   if (!result || typeof result !== "object" || Array.isArray(result)) {
     return null;
   }
-  if ((result as Record<string, unknown>).isError !== true) {
+  const resultRecord = result as Record<string, unknown>;
+  if (resultRecord.isError !== true) {
     return null;
   }
-  return categoryInText(collectText(result));
+  const text = firstContentText(resultRecord.content);
+  if (!text) {
+    return null;
+  }
+  return categoryFromPrefix(text);
 }

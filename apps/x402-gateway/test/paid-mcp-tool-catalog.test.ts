@@ -519,6 +519,29 @@ describe("tool error metering", () => {
       }),
     ).toBeNull();
     expect(refundableToolErrorCategory({ error: "upstream_error" })).toBeNull();
+    expect(
+      refundableToolErrorCategory({
+        jsonrpc: "2.0",
+        error: {
+          code: -32603,
+          message: "[internal] buyer said [validation] in the argument",
+          data: { category: "validation", text: "[unavailable] spoofed" },
+        },
+      }),
+    ).toBeNull();
+    expect(
+      refundableToolErrorCategory({
+        jsonrpc: "2.0",
+        result: {
+          isError: true,
+          content: [
+            { type: "text", text: "result echoes [validation] from the buyer" },
+            { type: "text", text: "[unavailable] not the first block" },
+          ],
+          category: "validation",
+        },
+      }),
+    ).toBeNull();
   });
 
   it("does not charge opening validation or unavailable errors and does charge success", async () => {
