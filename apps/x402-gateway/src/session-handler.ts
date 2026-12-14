@@ -59,8 +59,7 @@ import {
   forgetSettledProof,
   paidSessionResourcePath,
   paymentAcceptedMatchesRow,
-  paymentResourceBoundToSession,
-  paymentResourceIsAllowlistedMcpTool,
+  paymentResourceAuthorizesOpening,
   paymentSignatureReplayKeys,
   serverAuthoredSessionResourceUrl,
   settleCacheKey,
@@ -1815,22 +1814,15 @@ export async function handlePaidSessionRequest(
     if (replayKeys) {
       const resourceUrl = serverAuthoredSessionResourceUrl(request, row);
       const resourcePath = paidSessionResourcePath(row);
-      const httpBound = paymentResourceBoundToSession(
-        replayKeys.paymentPayload,
-        resourceUrl,
-        resourcePath,
-      );
-      const mcpBound =
-        row.kind === "mcp" &&
-        row.slug === "btc-insights" &&
-        paymentResourceIsAllowlistedMcpTool(
-          replayKeys.paymentPayload,
-          row.allowedTools ?? [],
-          toolsCallName,
-        );
       const replayBound =
-        (httpBound || mcpBound) &&
-        paymentAcceptedMatchesRow(replayKeys.paymentPayload, row);
+        paymentResourceAuthorizesOpening({
+          paymentPayload: replayKeys.paymentPayload,
+          resourceUrl,
+          resourcePath,
+          toolName: toolsCallName,
+          allowedTools: row.allowedTools,
+          perToolResource: row.kind === "mcp" && row.slug === "btc-insights",
+        }) && paymentAcceptedMatchesRow(replayKeys.paymentPayload, row);
       if (replayBound) {
         const prior = await deps.store.getByIdempotency(
           replayKeys.idempotencyKey,

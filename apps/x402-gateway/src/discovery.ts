@@ -43,8 +43,10 @@ export const PAID_PRODUCT_DESCRIPTION =
 /**
  * Paid MCP session sale (`POST /v1/paid/mcp/btc-insights`).
  * Bazaar uses the MCP discovery extension from the synced tool artifact.
- * Catalog key is (`mcp://tool/<name>`, toolName). The live transport stays
- * the HTTP path.
+ * Catalog key is (`<session-url>#<toolName>`, toolName). The fragment is
+ * the tool name from that artifact. HTTP does not transmit fragments, so
+ * unpaid probes are routed by JSON-RPC `params.name`. The live transport
+ * stays POST on the session path.
  */
 export function paidMcpBtcInsightsDescription(): string {
   return (
@@ -77,13 +79,27 @@ export function paidRouteSessionDescription(row: {
 export const PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL =
   "get_network_hashrate" as const;
 
-/** x402 MCP seller identifier. Not a transport URL. */
+/**
+ * Legacy seller identifier still accepted on in-flight payments.
+ * New 402 challenges advertise {@link paidMcpToolResourceUrl} instead.
+ */
 export const PAID_MCP_TOOL_RESOURCE_PREFIX = "mcp://tool/";
 
 const MCP_TOOL_NAME_RE = /^[a-z][a-z0-9_]{2,63}$/;
 
-export function paidMcpToolResourceUrl(toolName: string): string {
-  return `${PAID_MCP_TOOL_RESOURCE_PREFIX}${toolName}`;
+/**
+ * Public HTTPS catalog URL for one tool. `sessionResourceUrl` is the
+ * request-derived session transport (origin + route, no query or fragment).
+ * The fragment is the tool name from the synced artifact.
+ */
+export function paidMcpToolResourceUrl(
+  sessionResourceUrl: string,
+  toolName: string,
+): string {
+  const parsed = new URL(sessionResourceUrl);
+  parsed.search = "";
+  parsed.hash = toolName;
+  return parsed.toString();
 }
 
 /** Exact `mcp://tool/<name>` with no userinfo, query, or extra path. */
@@ -129,12 +145,17 @@ function resolveBazaarTool(toolName?: string | null) {
 
 /**
  * Resource URL advertised on the 402 for this tools/call.
- * Empty bodies fall back to the example tool.
+ * Empty bodies fall back to the example tool. The session URL is the
+ * request origin and route, not a hardcoded public hostname.
  */
 export function paidMcpToolResourceUrlForChallenge(
+  sessionResourceUrl: string,
   toolName?: string | null,
 ): string {
-  return paidMcpToolResourceUrl(resolveBazaarTool(toolName).name);
+  return paidMcpToolResourceUrl(
+    sessionResourceUrl,
+    resolveBazaarTool(toolName).name,
+  );
 }
 
 export const PAID_PING_OUTPUT_EXAMPLE = {
@@ -198,8 +219,9 @@ export function paidProductBazaarExtensions() {
  * `@x402/extensions` MCP form: `declareDiscoveryExtension({ toolName,
  * inputSchema, example })`. toolName, description, inputSchema, and example
  * all come from the synced artifact. `transport` is streamable HTTP.
- * The distinct catalog URL is `paidMcpToolResourceUrl`, not a field inside
- * this extension.
+ * The distinct catalog URL is `paidMcpToolResourceUrl` (https URL plus
+ * `#toolName`), not a field inside this extension. No public PNG/JPG icon
+ * is checked in, so `resource.iconUrl` is omitted.
  */
 export function paidMcpBtcInsightsBazaarExtensions(toolName?: string | null) {
   const tool = resolveBazaarTool(toolName);

@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { validateDiscoveryExtension } from "@x402/extensions/bazaar";
+import {
+  logBazaarExtension,
+  readBazaarExtensionLog,
+  sanitizeBazaarReason,
+} from "../src/bazaar-extension-log";
 import { BTC_INSIGHTS_TOOLS } from "../src/btc-insights-tools";
 import {
   buildPaidPingRouteConfig,
@@ -53,9 +58,20 @@ describe("bazaar discovery metadata", () => {
     expect(input.inputSchema).toEqual(tool?.inputSchema);
     expect(input.example).toEqual(tool?.example);
     expect(validateBtcInsightsArguments(tool!.name, tool!.example)).toBeNull();
-    expect(paidMcpToolResourceUrl(tool!.name)).toBe(
-      "mcp://tool/get_network_hashrate",
+    expect(
+      paidMcpToolResourceUrl(
+        "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
+        tool!.name,
+      ),
+    ).toBe(
+      "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights#get_network_hashrate",
     );
+    expect(
+      paidMcpToolResourceUrl(
+        "https://worker.test/v1/paid/mcp/btc-insights?tool=other#ignored",
+        "get_network_overview",
+      ),
+    ).toBe("https://worker.test/v1/paid/mcp/btc-insights#get_network_overview");
     expect(bazaarExt.bazaar.schema).toBeTruthy();
   });
 
@@ -122,5 +138,82 @@ describe("bazaar discovery metadata", () => {
     );
     expect(contract.outputExample.data.block_height.unit).toBe("blocks");
     expect(contract.outputExample.data.difficulty.unit).toBe("dimensionless");
+  });
+});
+
+describe("bazaar extension settle log", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reads EXTENSION-RESPONSES status and does not log secrets", () => {
+    const secret = "eyJhbGciOiJub25lIn0.payload.signaturevalue";
+    const fields = readBazaarExtensionLog({
+      extensionResponses: {
+        bazaar: {
+          status: "rejected",
+          rejectedReason: `info failed schema validation ${secret}`,
+          apiKeySecret: "super-secret-value",
+        },
+      },
+      extensions: {
+        bazaar: { info: { input: { type: "mcp" } }, schema: {} },
+      },
+    });
+    expect(fields).toEqual({
+      outcome: "rejected",
+      status: "rejected",
+      source: "extension-responses",
+      reason: "info failed schema validation redacted.payload.signaturevalue",
+    });
+    expect(fields.reason).not.toContain("eyJ");
+    expect(JSON.stringify(fields)).not.toContain("super-secret-value");
+    expect(sanitizeBazaarReason("line\nbreak")).toBe("line_break");
+
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    logBazaarExtension({
+      phase: "settle",
+      requestId: "req-1\nbad",
+      carrier: {
+        extensions: { bazaar: { status: "processing" } },
+      },
+      logWhenAbsent: true,
+    });
+    expect(info).toHaveBeenCalledTimes(1);
+    const line = String(info.mock.calls[0]?.[0]);
+    expect(line).toContain("event=bazaar_extension");
+    expect(line).toContain("phase=settle");
+    expect(line).toContain("outcome=accepted");
+    expect(line).toContain("status=processing");
+    expect(line).toContain("source=extensions");
+    expect(line).toContain("request_id=req-1_bad");
+    expect(line).not.toContain("\n");
+
+    info.mockClear();
+    logBazaarExtension({
+      phase: "verify",
+      requestId: "req-2",
+      carrier: {},
+      logWhenAbsent: false,
+    });
+    expect(info).not.toHaveBeenCalled();
+  });
+
+  it("treats a discovery declaration without status as absent", () => {
+    expect(
+      readBazaarExtensionLog({
+        extensions: {
+          bazaar: {
+            info: { input: { type: "mcp", toolName: "get_network_overview" } },
+            schema: { type: "object" },
+          },
+        },
+      }),
+    ).toEqual({
+      outcome: "absent",
+      status: "absent",
+      source: "none",
+      reason: "-",
+    });
   });
 });
