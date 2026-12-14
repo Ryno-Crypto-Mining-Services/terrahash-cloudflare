@@ -314,8 +314,16 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
       );
       expect(listed.status, sessionId ?? "none").toBe(200);
       const body = (await listed.json()) as {
-        result?: { tools?: unknown[] };
+        result?: {
+          resultType?: string;
+          ttlMs?: number;
+          cacheScope?: string;
+          tools?: unknown[];
+        };
       };
+      expect(body.result?.resultType).toBe("complete");
+      expect(body.result?.ttlMs).toBe(3_600_000);
+      expect(body.result?.cacheScope).toBe("public");
       expect((body.result?.tools ?? []).length).toBeGreaterThan(0);
     }
     expect(tokenProbes).toHaveLength(0);

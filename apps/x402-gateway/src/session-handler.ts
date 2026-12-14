@@ -1753,13 +1753,16 @@ export async function handlePaidSessionRequest(
       );
     }
     // Overlay / mint-smoke: never mint Keycloak or proxy unpaid discovery
-    // (TA-303). Answer initialize / tools/list / ping / server/discover
-    // locally instead of 404. server/discover is always local on MCP rows:
-    // the upstream pin is 2025-06-18 and does not implement that RPC.
-    if (
-      classification.method === "server/discover" ||
-      deps.allowFreeForward === false
-    ) {
+    // (TA-303). Answer initialize / tools/list / ping locally instead of
+    // 404. btc-insights also answers server/discover locally when free
+    // forward is on: the upstream pin is 2025-06-18 and does not implement
+    // that RPC. Other MCP rows forward it in that case, so they do not
+    // advertise the Bitcoin catalog or protocol 2026-07-28.
+    const localDiscover =
+      classification.method === "server/discover" &&
+      row.kind === "mcp" &&
+      (row.slug === "btc-insights" || deps.allowFreeForward === false);
+    if (localDiscover || deps.allowFreeForward === false) {
       if (!isFreeMcpMethod(classification.method)) {
         return jsonResponse({ error: "method_not_supported" }, 400, requestId);
       }
@@ -1768,6 +1771,7 @@ export async function handlePaidSessionRequest(
         body: parsed.body,
         allowedTools: row.allowedTools,
         requestId,
+        slug: row.slug,
       });
       if (unpaidBtcInsights && classification.method === "server/discover") {
         return traceUnpaid(local, "free_method", classification.method);

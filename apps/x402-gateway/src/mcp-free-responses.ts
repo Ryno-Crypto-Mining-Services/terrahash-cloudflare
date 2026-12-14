@@ -88,17 +88,26 @@ export function initializeResult(
 /**
  * MCP 2026-07-28 DiscoverResult.
  * `capabilities.tools` is the tools capability (`{}`), not the tool catalog.
+ *
+ * Only `btc-insights` lists `2026-07-28`. That route's unpaid handshake is
+ * answered here, and the Bazaar indexer opens with that version. Other rows
+ * list the legacy pin only, so a client is not told to continue in a version
+ * this route does not implement.
  */
-export function discoverResult(): Record<string, unknown> {
+export function discoverResult(slug?: string): Record<string, unknown> {
+  const btcInsights = slug === "btc-insights";
   return {
     resultType: "complete",
-    supportedVersions: [MCP_DISCOVER_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION],
+    supportedVersions: btcInsights
+      ? [MCP_DISCOVER_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION]
+      : [MCP_PROTOCOL_VERSION],
     capabilities: { tools: {} },
     _meta: {
       "io.modelcontextprotocol/serverInfo": { ...FREE_MCP_SERVER_INFO },
     },
-    instructions:
-      "Read-only Bitcoin mining metrics. server/discover, initialize, ping, and tools/list are unpaid. tools/call is paid.",
+    instructions: btcInsights
+      ? "Read-only Bitcoin mining metrics. server/discover, initialize, ping, and tools/list are unpaid. tools/call is paid."
+      : "initialize, ping, and tools/list are unpaid. tools/call is paid.",
     ttlMs: 3_600_000,
     cacheScope: "public",
   };
@@ -145,6 +154,7 @@ export function localFreeMcpResponse(input: {
   body: Record<string, unknown>;
   allowedTools: readonly string[] | undefined;
   requestId: string;
+  slug?: string;
 }): Response {
   switch (input.method) {
     case "initialize":
@@ -155,19 +165,30 @@ export function localFreeMcpResponse(input: {
       );
     case "ping":
       return jsonResponse(jsonRpcResult(input.body, {}), 200, input.requestId);
-    case "tools/list":
+    case "tools/list": {
+      const tools = filterToolsSnapshot(input.allowedTools);
+      // btc-insights advertises 2026-07-28, so its list result includes the
+      // modern cache fields. Other rows stay the legacy `{ tools }` object.
+      const result =
+        input.slug === "btc-insights"
+          ? {
+              resultType: "complete",
+              tools,
+              ttlMs: 3_600_000,
+              cacheScope: "public",
+            }
+          : { tools };
       return jsonResponse(
-        jsonRpcResult(input.body, {
-          tools: filterToolsSnapshot(input.allowedTools),
-        }),
+        jsonRpcResult(input.body, result),
         200,
         input.requestId,
       );
+    }
     case "notifications/initialized":
       return emptyAcceptedResponse(input.requestId);
     case "server/discover":
       return jsonResponse(
-        jsonRpcResult(input.body, discoverResult()),
+        jsonRpcResult(input.body, discoverResult(input.slug)),
         200,
         input.requestId,
       );

@@ -1394,6 +1394,83 @@ describe("session handler acceptance", () => {
     expect(idpCalls).toBe(0);
   });
 
+  it("does not advertise Bitcoin discovery on other MCP routes", async () => {
+    let forwarded = 0;
+    const discover = (path: string) =>
+      new Request(`https://worker.test${path}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "server/discover",
+          "MCP-Protocol-Version": "2026-07-28",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: "discover-other",
+          method: "server/discover",
+        }),
+      });
+    const row = enabledRow({
+      slug: "dummy-fixture",
+      kind: "mcp",
+      gatewayPath: "/dummy-fixture",
+      requiredScope: "mcp-servers-restricted/dummy-fixture",
+      allowedTools: ["fixture_tool"],
+    });
+    const forwardedResponse = await handlePaidSessionRequest(
+      discover("/v1/paid/mcp/dummy-fixture"),
+      "rid-discover-forward",
+      {
+        rows: [row],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => {
+          forwarded += 1;
+          return new Response('{"ok":true}', {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(forwarded).toBe(1);
+    expect(forwardedResponse?.status).toBe(200);
+    const forwardedBody = (await forwardedResponse?.json()) as {
+      result?: { instructions?: string; supportedVersions?: string[] };
+    };
+    expect(forwardedBody.result?.supportedVersions).toBeUndefined();
+    expect(JSON.stringify(forwardedBody)).not.toContain("Bitcoin");
+
+    const local = await handlePaidSessionRequest(
+      discover("/v1/paid/mcp/dummy-fixture"),
+      "rid-discover-overlay",
+      {
+        rows: [row],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => {
+          forwarded += 1;
+          return new Response("forwarded");
+        }),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+        allowFreeForward: false,
+      },
+    );
+    expect(forwarded).toBe(1);
+    expect(local?.status).toBe(200);
+    const localBody = (await local?.json()) as {
+      result?: {
+        instructions?: string;
+        supportedVersions?: string[];
+      };
+    };
+    expect(localBody.result?.supportedVersions).toEqual(["2025-06-18"]);
+    expect(localBody.result?.instructions ?? "").not.toContain("Bitcoin");
+  });
+
   it("logs an unpaid unknown MCP method on the 402", async () => {
     resetUnpaidProbeLogBudgetForTests();
     const info = vi.spyOn(console, "info").mockImplementation(() => {});

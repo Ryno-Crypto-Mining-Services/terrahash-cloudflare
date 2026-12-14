@@ -99,14 +99,22 @@ echoed). An Accept value that is not JSON still 402s an unpaid tools/call;
 free methods keep **406** when JSON is not acceptable.
 
 `server/discover` is the MCP 2026-07-28 discovery RPC (servers must
-implement it). The unpaid response is a JSON-RPC result with
-`resultType: "complete"`, `supportedVersions` (`2026-07-28` and
+implement it). On `btc-insights` the unpaid response is a JSON-RPC result
+with `resultType: "complete"`, `supportedVersions` (`2026-07-28` and
 `2025-06-18`), `capabilities.tools` set to `{}`, server identity under
-`_meta["io.modelcontextprotocol/serverInfo"]`, `ttlMs`, and
-`cacheScope: "public"`. That capability object is not the tool catalog.
-Tools stay on `tools/list`. `@x402/mcp` and the bazaar spec do not put
-payment or bazaar metadata on `tools/list`; an unpaid `tools/call` is still
-the payment challenge. An unknown RPC such as `prompts/list` stays **402**
+`_meta["io.modelcontextprotocol/serverInfo"]`, Bitcoin mining instructions,
+`ttlMs`, and `cacheScope: "public"`. That capability object is not the tool
+catalog. `2026-07-28` is listed because the Bazaar indexer opens with that
+version and this route answers the unpaid handshake locally. The registry
+session pin stays `2025-06-18`. The local `tools/list` for this route also
+includes `resultType`, `ttlMs`, and `cacheScope` beside `tools`.
+`@x402/mcp` and the bazaar spec do not put payment or bazaar metadata on
+`tools/list`; an unpaid `tools/call` is still the payment challenge.
+
+Other MCP rows do not get that Bitcoin document. With free forward on,
+`server/discover` is forwarded upstream. Under the btc-insights overlay,
+another MCP row's local discover result lists only `2025-06-18` and does
+not describe Bitcoin. An unknown RPC such as `prompts/list` stays **402**
 and does not open a session. `server/discover` is free only on MCP rows.
 An A2A route classifies it as session-continuing: unpaid requests stay
 **402**, with no MCP discovery payload and no service-credential forward.
