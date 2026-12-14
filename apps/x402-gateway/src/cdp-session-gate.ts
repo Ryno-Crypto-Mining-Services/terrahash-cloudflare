@@ -299,6 +299,21 @@ function toolNameFromPaymentPayload(payload: PaymentPayload): string | null {
   return paidMcpToolNameFromCatalogUrl(url);
 }
 
+/**
+ * Tool name for the settle bazaar hook. Prefer the name verify already
+ * accepted. A hashless session URL has no fragment, and re-reading it would
+ * fall back to the example tool.
+ */
+function settleBazaarToolName(
+  verified: VerifiedSessionPayment,
+  paymentPayload: PaymentPayload,
+): string | null {
+  if (typeof verified.toolName === "string" && verified.toolName.length > 0) {
+    return verified.toolName;
+  }
+  return toolNameFromPaymentPayload(paymentPayload);
+}
+
 function isBtcInsightsRow(row: PaidRouteRow): boolean {
   return row.kind === "mcp" && row.slug === "btc-insights";
 }
@@ -898,6 +913,7 @@ export function createCdpSessionPaymentGate(
         paymentPayload,
         matched,
         cacheKey,
+        toolName: toolName ?? null,
       };
     }
 
@@ -943,6 +959,7 @@ export function createCdpSessionPaymentGate(
       paymentPayload,
       matched,
       cacheKey,
+      toolName: toolName ?? null,
     };
   }
 
@@ -991,7 +1008,7 @@ export function createCdpSessionPaymentGate(
           matched,
           declaredBazaarExtensions(
             row,
-            toolNameFromPaymentPayload(paymentPayload),
+            settleBazaarToolName(verified, paymentPayload),
           ),
           transportContext,
         );

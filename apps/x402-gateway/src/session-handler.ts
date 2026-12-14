@@ -133,6 +133,12 @@ export type VerifiedSessionPayment = {
   paymentPayload: unknown;
   matched: unknown;
   cacheKey: string;
+  /**
+   * Allowlisted tools/call name from the request that verified.
+   * A hashless session resource does not name a tool, so settle uses this
+   * instead of re-reading the payment resource fragment.
+   */
+  toolName?: string | null;
 };
 
 function proofFromGrant(grant: SessionGrant): SessionPaymentProof {
