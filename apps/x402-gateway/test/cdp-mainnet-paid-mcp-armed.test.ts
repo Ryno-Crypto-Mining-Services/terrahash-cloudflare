@@ -127,30 +127,30 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
     );
 
     const body = (await response.json()) as {
-      error?: string;
-      session?: { call_cap?: number };
+      jsonrpc?: string;
+      id?: number;
+      error?: unknown;
       accepts?: unknown;
-      resource?: { description?: string; url?: string };
-      result?: { structuredContent?: unknown; isError?: boolean };
+      result?: {
+        structuredContent?: unknown;
+        isError?: boolean;
+        content?: Array<{ type?: string; text?: string }>;
+      };
     };
-    expect(body.error).toBe("payment_required");
-    expect(body.accepts).toEqual(decoded.accepts);
-    expect(Array.isArray(body.accepts)).toBe(true);
-    expect(
-      (body.accepts as Array<{ network?: string; amount?: string }>)[0],
-    ).toMatchObject({
-      network: "eip155:8453",
-      amount: "10000",
-    });
-    expect(body.resource).toEqual(decoded.resource);
-    expect(body.resource?.url).toBe(
-      "https://worker.test/v1/paid/mcp/btc-insights#get_network_overview",
-    );
-    expect(body.session?.call_cap).toBe(10);
-    expect(body.resource?.description).toContain("10 tool calls");
+    expect(body.jsonrpc).toBe("2.0");
+    expect(body.id).toBe(1);
+    expect(body).not.toHaveProperty("error");
+    expect(body).not.toHaveProperty("accepts");
+    expect(body).not.toHaveProperty("resource");
+    expect(body).not.toHaveProperty("extensions");
+    expect(body).not.toHaveProperty("session");
     expect(body.result?.isError).toBe(true);
     expect(body.result?.structuredContent).toEqual(decoded);
-    const resource = decoded.resource as { description?: string };
+    expect(body.result?.content?.[0]?.text).toBe(JSON.stringify(decoded));
+    const resource = decoded.resource as { description?: string; url?: string };
+    expect(resource.url).toBe(
+      "https://worker.test/v1/paid/mcp/btc-insights#get_network_overview",
+    );
     expect(String(resource.description)).toContain("10 tool calls");
   });
 });

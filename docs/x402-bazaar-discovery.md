@@ -85,9 +85,11 @@ by `isAllowedFacilitatorEndpoint`.
 omitted, or a tools/call that omits `params.name`) returns **402** with
 `PAYMENT-REQUIRED` plus the per-tool MCP Bazaar extension. A missing name
 uses the fallback tool `get_network_hashrate`, because HTTP does not send
-the `#tool` fragment. An unpaid tools/call also includes the `@x402/mcp`
-tool result: JSON-RPC `result.isError` with `structuredContent` equal to
-the decoded `PAYMENT-REQUIRED` object. Invalid argument objects for an
+the `#tool` fragment. An unpaid tools/call JSON body is only the
+`@x402/mcp` tool result: `{ jsonrpc, id, result }` with `result.isError`
+and `structuredContent` equal to the decoded `PAYMENT-REQUIRED` object.
+It does not repeat `error`, `accepts`, `resource`, `extensions`, or
+`session` beside `result`. Invalid argument objects for an
 allowlisted tool still return **400** JSON-RPC `-32602` before any 402.
 A presented session token or payment signature still requires `params.name`.
 
@@ -135,8 +137,8 @@ The example fills only the output schema's required fields with placeholders
 The Worker does not bundle `@x402/mcp`. `createPaymentWrapper` returns an
 in-process tool result (`isError` / `structuredContent`) and settles inside
 the tool callback. This gateway verifies once, then serves a 1-hour session
-of 10 calls, and answers unpaid tools/call with HTTP 402 plus that same tool
-result on the JSON body. The `PAYMENT-REQUIRED` object is
+of 10 calls, and answers unpaid tools/call with HTTP 402. The JSON body
+is that tool result alone. The `PAYMENT-REQUIRED` object is
 `x402ResourceServer.createPaymentRequiredResponse` with
 `declareDiscoveryExtension`, which is the call the wrapper makes. The
 resource URL stays the request https URL plus `#toolName`. The bazaar spec

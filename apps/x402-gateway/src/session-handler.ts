@@ -1436,9 +1436,12 @@ function isUnpaidBtcInsightsProbe(
 /**
  * `@x402/mcp` createPaymentWrapper answers an unpaid tools/call with a tool
  * result: `isError`, `structuredContent` = the PaymentRequired object, and
- * the same object JSON-encoded in `content[0].text`. Keep HTTP 402 and
- * PAYMENT-REQUIRED so HTTP buyers and the CDP probe still see a payment
- * challenge. Challenge-only gates have no header, so their body is unchanged.
+ * the same object JSON-encoded in `content[0].text`. The JSON-RPC response
+ * is only `{ jsonrpc, id, result }`. A sibling `error` member is forbidden
+ * by JSON-RPC 2.0 and is not in the x402 MCP transport example. HTTP status
+ * stays 402 and `PAYMENT-REQUIRED` stays on the header: that is the CDP
+ * probe's payment challenge, and bazaar.md puts the extension on that
+ * response. Challenge-only gates have no header, so their body is unchanged.
  */
 async function withMcpPaymentToolResult(
   response: Response,
@@ -1460,20 +1463,17 @@ async function withMcpPaymentToolResult(
   } catch {
     return response;
   }
-  let body: Record<string, unknown>;
   try {
     const parsed: unknown = await response.json();
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return response;
     }
-    body = parsed as Record<string, unknown>;
   } catch {
     return response;
   }
   const headers = new Headers(response.headers);
   return jsonResponse(
     {
-      ...body,
       jsonrpc: "2.0",
       id: rpcId ?? null,
       result: {

@@ -196,18 +196,27 @@ grant (or a revoked / wrong-price grant) is **not** a 402. Auto-paying
 clients must not treat those as “buy another session.” Call-cap exhaustion
 and an expired/invalid token still invite a new Exact payment via 402.
 
-| Situation                                                            | HTTP    | Body                                                                                         | `PAYMENT-REQUIRED`                                                |
-| -------------------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Valid signature, unexpired token, no ledger grant                    | **401** | `{"error":"session_unknown","calls_remaining":0,"expires_at":<token exp ISO 8601>}`          | no                                                                |
-| Valid token, grant revoked                                           | **401** | `{"error":"session_revoked","calls_remaining":0,"expires_at":<token or grant exp ISO 8601>}` | no                                                                |
-| Same paydigest replay after revoke                                   | **401** | `session_revoked` (as above)                                                                 | no                                                                |
-| Valid signature, unexpired token, JWT or grant `price` ≠ current row | **409** | `{"error":"session_price_mismatch","calls_remaining":0,"expires_at":<token exp ISO 8601>}`   | no                                                                |
-| Expired Layer B token                                                | **402** | `payment_required` + `"reason":"session_expired"` + `accepts` / `session`                    | no on this handler path (CDP unpaid probes still send the header) |
-| Invalid signature / malformed / wrong slug                           | **402** | `payment_required` + `"reason":"session_invalid"`                                            | no on this handler path                                           |
-| Call cap reached before the hour ends                                | **402** | `payment_required` + `"reason":"session_call_cap_reached"`                                   | no on this handler path                                           |
-| Per-minute session rate limit                                        | **429** | `{"error":"session_rate_limited"}` + `Retry-After` (seconds)                                 | no                                                                |
-| Durable session ledger unreachable                                   | **503** | `{"error":"session_ledger_unavailable",...}`                                                 | no                                                                |
-| Unpaid / no session (CDP or challenge-only gate)                     | **402** | `payment_required` (no `reason`) + `accepts` / `session`                                     | yes when CDP challenge is armed                                   |
+| Situation                                                            | HTTP    | Body                                                                                                                     | `PAYMENT-REQUIRED`                                                |
+| -------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| Valid signature, unexpired token, no ledger grant                    | **401** | `{"error":"session_unknown","calls_remaining":0,"expires_at":<token exp ISO 8601>}`                                      | no                                                                |
+| Valid token, grant revoked                                           | **401** | `{"error":"session_revoked","calls_remaining":0,"expires_at":<token or grant exp ISO 8601>}`                             | no                                                                |
+| Same paydigest replay after revoke                                   | **401** | `session_revoked` (as above)                                                                                             | no                                                                |
+| Valid signature, unexpired token, JWT or grant `price` ≠ current row | **409** | `{"error":"session_price_mismatch","calls_remaining":0,"expires_at":<token exp ISO 8601>}`                               | no                                                                |
+| Expired Layer B token                                                | **402** | `payment_required` + `"reason":"session_expired"` + `accepts` / `session`                                                | no on this handler path (CDP unpaid probes still send the header) |
+| Invalid signature / malformed / wrong slug                           | **402** | `payment_required` + `"reason":"session_invalid"`                                                                        | no on this handler path                                           |
+| Call cap reached before the hour ends                                | **402** | `payment_required` + `"reason":"session_call_cap_reached"`                                                               | no on this handler path                                           |
+| Per-minute session rate limit                                        | **429** | `{"error":"session_rate_limited"}` + `Retry-After` (seconds)                                                             | no                                                                |
+| Durable session ledger unreachable                                   | **503** | `{"error":"session_ledger_unavailable",...}`                                                                             | no                                                                |
+| Unpaid / no session (CDP or challenge-only gate)                     | **402** | `payment_required` + `accepts` / `session`, except armed CDP `btc-insights` `tools/call` (JSON-RPC `result` only; below) | yes when CDP challenge is armed                                   |
+
+Unpaid `btc-insights` `tools/call`, when the CDP challenge is armed,
+is the exception. HTTP status stays **402** and `PAYMENT-REQUIRED` stays
+on the header, but the body is only `{ jsonrpc, id, result }`:
+`result.isError` is true and `structuredContent` equals the decoded
+header. That body has no sibling `error`, `accepts`, `resource`,
+`extensions`, or `session`. Challenge-only gates, and unpaid requests
+that are not `tools/call`, still return `payment_required` plus
+`accepts` / `session`.
 
 Call-cap 402 does **not** charge a further call. A **new** `PAYMENT-SIGNATURE`
 (new paydigest) after exhaustion opens a fresh grant even if the old Layer B
