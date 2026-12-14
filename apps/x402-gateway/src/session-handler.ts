@@ -6,7 +6,10 @@
  * 402 before JSON-RPC body/method validation so marketplace probes that
  * only POST empty bodies still observe PAYMENT-REQUIRED / accepts. Paid or
  * session-authenticated requests keep full body validation (400). Allowlisted
- * `tools/call` name checks still run before 402 when a body parses.
+ * `tools/call` name checks still run before 402 when a body parses, except
+ * an unpaid btc-insights probe that omits `params.name` (the catalog
+ * fragment is not on the wire) or sends null/omitted arguments. Those
+ * challenge 402. Truly invalid argument objects stay JSON-RPC -32602.
  * Keycloak mint failure / upstream ≥400 / timeout → cancel settle (5xx).
  * Dispatched tools/call results that are JSON-RPC validation or
  * upstream-unavailable errors are not charged, up to
@@ -25,6 +28,7 @@
  * one facilitator-valid PAYMENT-SIGNATURE cannot burst uncounted MCP work.
  */
 
+import { decodePaymentRequiredHeader } from "@x402/core/http";
 import {
   assembleKeycloakMintScope,
   isUnexpiredAccessToken,
@@ -1341,6 +1345,93 @@ function paidUpstreamErrorResponseLogged(
   });
 }
 
+function unpaidProbeLogToken(value: string, max: number): string {
+  const cleaned = value.replace(/[^A-Za-z0-9_./:-]/g, "_").slice(0, max);
+  return cleaned.length > 0 ? cleaned : "-";
+}
+
+/**
+ * One line for an unpaid btc-insights probe. Method, path, status, and a
+ * short reason token. No body, header, query, or payment material.
+ */
+function logUnpaidBtcInsightsProbe(
+  request: Request,
+  status: number,
+  reason: string,
+): void {
+  const path = new URL(request.url).pathname;
+  console.info(
+    `[x402-session] event=unpaid_probe method=${unpaidProbeLogToken(request.method, 16)} path=${unpaidProbeLogToken(path, 80)} status=${status} reason=${unpaidProbeLogToken(reason, 80)}`,
+  );
+}
+
+function isUnpaidBtcInsightsProbe(
+  row: PaidRouteRow,
+  request: Request,
+): boolean {
+  return (
+    row.kind === "mcp" &&
+    row.slug === "btc-insights" &&
+    !isPaidOrAuthenticatedRequest(request) &&
+    !hasOpeningPaymentProof(request)
+  );
+}
+
+/**
+ * `@x402/mcp` createPaymentWrapper answers an unpaid tools/call with a tool
+ * result: `isError`, `structuredContent` = the PaymentRequired object, and
+ * the same object JSON-encoded in `content[0].text`. Keep HTTP 402 and
+ * PAYMENT-REQUIRED so HTTP buyers and the CDP probe still see a payment
+ * challenge. Challenge-only gates have no header, so their body is unchanged.
+ */
+async function withMcpPaymentToolResult(
+  response: Response,
+  requestId: string,
+  rpcId: unknown,
+): Promise<Response> {
+  const header =
+    response.headers.get("PAYMENT-REQUIRED") ||
+    response.headers.get("payment-required");
+  if (response.status !== 402 || !header) {
+    return response;
+  }
+  let paymentRequired: Record<string, unknown>;
+  try {
+    paymentRequired = decodePaymentRequiredHeader(header) as Record<
+      string,
+      unknown
+    >;
+  } catch {
+    return response;
+  }
+  let body: Record<string, unknown>;
+  try {
+    const parsed: unknown = await response.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return response;
+    }
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  return jsonResponse(
+    {
+      ...body,
+      jsonrpc: "2.0",
+      id: rpcId ?? null,
+      result: {
+        isError: true,
+        structuredContent: paymentRequired,
+        content: [{ type: "text", text: JSON.stringify(paymentRequired) }],
+      },
+    },
+    402,
+    requestId,
+    headers,
+  );
+}
+
 export async function handlePaidSessionRequest(
   request: Request,
   requestId: string,
@@ -1357,21 +1448,45 @@ export async function handlePaidSessionRequest(
     return textResponse("Not Found", 404, requestId);
   }
 
+  const unpaidBtcInsights = isUnpaidBtcInsightsProbe(row, request);
+  const traceUnpaid = (response: Response, reason: string): Response => {
+    if (unpaidBtcInsights) {
+      logUnpaidBtcInsightsProbe(request, response.status, reason);
+    }
+    return response;
+  };
+
   if (request.method !== "POST") {
-    return jsonResponse({ error: "method_not_allowed" }, 405, requestId, {
-      Allow: "POST",
-    });
+    if (
+      unpaidBtcInsights &&
+      (request.method === "GET" || request.method === "HEAD")
+    ) {
+      const challenge = await deps.paymentGate.verifyOpeningPayment({
+        request,
+        row,
+        requestId,
+      });
+      if (challenge instanceof Response) {
+        return traceUnpaid(challenge, "payment_required");
+      }
+    }
+    return traceUnpaid(
+      jsonResponse({ error: "method_not_allowed" }, 405, requestId, {
+        Allow: "POST",
+      }),
+      "method_not_allowed",
+    );
   }
 
-  if (!acceptsJson(request.headers.get("accept"))) {
+  const jsonAccept = acceptsJson(request.headers.get("accept"));
+  if (!jsonAccept && !unpaidBtcInsights) {
     return jsonResponse({ error: "not_acceptable" }, 406, requestId);
   }
 
   if (request.headers.get(SIGNED_PAYMENT_HEADER)) {
-    return jsonResponse(
-      { error: "forged_payment_header_rejected" },
-      400,
-      requestId,
+    return traceUnpaid(
+      jsonResponse({ error: "forged_payment_header_rejected" }, 400, requestId),
+      "forged_payment_header_rejected",
     );
   }
 
@@ -1397,10 +1512,13 @@ export async function handlePaidSessionRequest(
       requestId,
     });
     if (challenge instanceof Response) {
-      return challenge;
+      return traceUnpaid(challenge, "payment_required");
     }
     // Unpaid path should never verify; fail closed if a gate misbehaves.
-    return jsonResponse({ error: "invalid_jsonrpc_body" }, 400, requestId);
+    return traceUnpaid(
+      jsonResponse({ error: "invalid_jsonrpc_body" }, 400, requestId),
+      "invalid_jsonrpc_body",
+    );
   };
 
   let bodyJson: unknown;
@@ -1421,12 +1539,26 @@ export async function handlePaidSessionRequest(
     return jsonResponse({ error: parsed.reason }, 400, requestId);
   }
 
+  if (
+    unpaidBtcInsights &&
+    !jsonAccept &&
+    isFreeMcpMethod(parsed.method.trim())
+  ) {
+    return traceUnpaid(
+      jsonResponse({ error: "not_acceptable" }, 406, requestId),
+      "not_acceptable",
+    );
+  }
+
   const headerMatch = assertMethodHeaderMatch(
     request.headers.get("Mcp-Method"),
     parsed.method,
   );
   if (!headerMatch.ok) {
-    return jsonResponse({ error: headerMatch.reason }, 400, requestId);
+    return traceUnpaid(
+      jsonResponse({ error: headerMatch.reason }, 400, requestId),
+      headerMatch.reason,
+    );
   }
 
   const classification = classifyMethod(parsed.method, row.kind);
@@ -1436,24 +1568,37 @@ export async function handlePaidSessionRequest(
     allowedTools: row.allowedTools,
     rowKind: row.kind,
   });
-  if (!toolsCallGate.ok) {
-    return jsonResponse({ error: toolsCallGate.reason }, 400, requestId);
+  const unpaidMissingToolName =
+    unpaidBtcInsights &&
+    !toolsCallGate.ok &&
+    (toolsCallGate.reason === "tools_call_missing_params" ||
+      toolsCallGate.reason === "tools_call_missing_name");
+  if (!toolsCallGate.ok && !unpaidMissingToolName) {
+    return traceUnpaid(
+      jsonResponse({ error: toolsCallGate.reason }, 400, requestId),
+      toolsCallGate.reason,
+    );
   }
   const toolsCallName =
-    toolsCallGate.name && toolsCallGate.name.length > 0
+    toolsCallGate.ok && toolsCallGate.name && toolsCallGate.name.length > 0
       ? toolsCallGate.name
       : null;
   if (toolsCallName && row.kind === "mcp" && row.slug === "btc-insights") {
-    const failure = validateBtcInsightsArguments(
-      toolsCallName,
-      toolArgumentsFromBody(parsed.body),
-    );
-    if (failure) {
-      return jsonResponse(
-        invalidParamsBody(parsed.body.id, failure),
-        400,
-        requestId,
-      );
+    const args = toolArgumentsFromBody(parsed.body);
+    const unpaidProbeWithoutArgs =
+      unpaidBtcInsights && (args === undefined || args === null);
+    if (!unpaidProbeWithoutArgs) {
+      const failure = validateBtcInsightsArguments(toolsCallName, args);
+      if (failure) {
+        return traceUnpaid(
+          jsonResponse(
+            invalidParamsBody(parsed.body.id, failure),
+            400,
+            requestId,
+          ),
+          "invalid_params",
+        );
+      }
     }
   }
   const nowMs = (deps.nowMs ?? Date.now)();
@@ -1890,7 +2035,18 @@ export async function handlePaidSessionRequest(
       toolName: toolsCallName,
     });
     if (verifiedOrChallenge instanceof Response) {
-      return verifiedOrChallenge;
+      const challenged =
+        unpaidBtcInsights && parsed.method.trim() === "tools/call"
+          ? await withMcpPaymentToolResult(
+              verifiedOrChallenge,
+              requestId,
+              parsed.body.id,
+            )
+          : verifiedOrChallenge;
+      return traceUnpaid(
+        challenged,
+        challenged.status === 402 ? "payment_required" : "payment_challenge",
+      );
     }
     const verified = verifiedOrChallenge;
     // Use settleCacheKey (not gate cacheKey) so PAYMENT-SIGNATURE replay and

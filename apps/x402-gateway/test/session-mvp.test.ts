@@ -1,6 +1,6 @@
 import { decodePaymentResponseHeader } from "@x402/core/http";
 import { encodePaymentSignatureHeader } from "@x402/core/http";
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import type { PaymentPayload } from "@x402/core/types";
 import { idpClientIdForKind } from "../src/env";
 import {
@@ -1157,7 +1157,7 @@ describe("session handler acceptance", () => {
     expect(res?.headers.get("mcp-session-id")).toBeNull();
   });
 
-  it("GET on enabled btc-insights is 405 (POST-only session path)", async () => {
+  it("GET on enabled btc-insights is a 402 challenge", async () => {
     const rows = withPaidRouteEnvOverrides(
       [
         enabledRow({
@@ -1183,8 +1183,59 @@ describe("session handler acceptance", () => {
         sessionSigningKey: SIGNING_KEY,
       },
     );
-    expect(res?.status).toBe(405);
-    expect(res?.headers.get("Allow")).toBe("POST");
+    expect(res?.status).toBe(402);
+    const body = (await res?.json()) as { error?: string };
+    expect(body.error).toBe("payment_required");
+  });
+
+  it("logs unpaid btc-insights probe method, path, status, and reason", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const rows = withPaidRouteEnvOverrides(
+        [
+          enabledRow({
+            slug: "btc-insights",
+            enabled: false,
+            gatewayPath: "/registry/btc-insights/",
+            requiredScope: "mcp-servers-restricted/btc-insights",
+          }),
+        ],
+        { enableBtcInsights: true },
+      );
+      const deps = {
+        rows,
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => new Response("ok")),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      };
+      const response = await handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "not_a_real_tool", arguments: {} },
+          }),
+        }),
+        "rid-probe-log",
+        deps,
+      );
+      expect(response?.status).toBe(400);
+      const line = info.mock.calls
+        .map((call) => String(call[0]))
+        .find((entry) => entry.includes("event=unpaid_probe"));
+      expect(line).toContain("method=POST");
+      expect(line).toContain("path=/v1/paid/mcp/btc-insights");
+      expect(line).toContain("status=400");
+      expect(line).toContain("reason=tools_call_name_not_allowed");
+      expect(line).not.toContain("not_a_real_tool");
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it("returns 402 when unpaid session-opening", async () => {

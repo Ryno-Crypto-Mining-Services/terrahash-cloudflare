@@ -364,11 +364,14 @@ describe("createCdpSessionPaymentGate", () => {
     const body = (await res.json()) as {
       error?: string;
       session?: { call_cap?: number };
-      accepts?: { description?: string };
+      accepts?: unknown;
     };
     expect(body.error).toBe("payment_required");
     expect(body.session?.call_cap).toBe(10);
-    expect(body.accepts?.description).toContain("10 tool calls");
+    expect(Array.isArray(body.accepts)).toBe(true);
+    expect(
+      (body.accepts as Array<{ amount?: string; payTo?: string }>)[0]?.amount,
+    ).toBe("10000");
     const paymentRequired = res.headers.get("PAYMENT-REQUIRED");
     expect(paymentRequired).toBeTruthy();
     const decoded = JSON.parse(atob(paymentRequired as string)) as {
@@ -559,11 +562,14 @@ describe("createCdpSessionPaymentGate", () => {
     expect(res.headers.get("PAYMENT-REQUIRED")).toBeTruthy();
     const body = (await res.json()) as {
       error?: string;
-      accepts?: { network?: string; price?: string };
+      accepts?: unknown;
     };
     expect(body.error).toBe("payment_required");
-    expect(body.accepts?.network).toBe("eip155:8453");
-    expect(body.accepts?.price).toBe("$0.01");
+    const header = res.headers.get("PAYMENT-REQUIRED");
+    expect(header).toBeTruthy();
+    const decoded = JSON.parse(atob(header as string)) as { accepts?: unknown };
+    expect(body.accepts).toEqual(decoded.accepts);
+    expect(Array.isArray(body.accepts)).toBe(true);
   });
 
   it("fail-closes when mainnet session Exact collides with ping/product", async () => {

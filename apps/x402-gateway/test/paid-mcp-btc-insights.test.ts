@@ -129,15 +129,14 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
     expect(response.headers.get("X-Request-ID")).toBeTruthy();
   });
 
-  it("GET /v1/paid/mcp/btc-insights stays 405 (POST-only; validate with method POST)", async () => {
+  it("GET /v1/paid/mcp/btc-insights returns 402 without an IdP mint", async () => {
     const response = await SELF.fetch(
       "https://worker.test/v1/paid/mcp/btc-insights",
       { method: "GET" },
     );
-    expect(response.status).toBe(405);
-    expect(response.headers.get("Allow")).toBe("POST");
+    expect(response.status).toBe(402);
     const body = (await response.json()) as { error?: string };
-    expect(body.error).toBe("method_not_allowed");
+    expect(body.error).toBe("payment_required");
     expect(tokenProbes).toHaveLength(0);
   });
 
@@ -209,6 +208,72 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
     } finally {
       globalThis.fetch = previousFetch;
     }
+  });
+
+  it("answers the indexer handshake with or without Mcp-Session-Id", async () => {
+    for (const sessionId of [undefined, "indexer-session"] as const) {
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        Accept: "application/json, text/event-stream",
+      };
+      if (sessionId) {
+        headers["Mcp-Session-Id"] = sessionId;
+      }
+      const initialize = await SELF.fetch(
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        {
+          method: "POST",
+          headers: { ...headers, "Mcp-Method": "initialize" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "indexer", version: "0" },
+            },
+          }),
+        },
+      );
+      expect(initialize.status, sessionId ?? "none").toBe(200);
+      expect(initialize.headers.get("mcp-session-id")).toBeNull();
+
+      const initialized = await SELF.fetch(
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        {
+          method: "POST",
+          headers: {
+            ...headers,
+            "Mcp-Method": "notifications/initialized",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            method: "notifications/initialized",
+          }),
+        },
+      );
+      expect(initialized.status, sessionId ?? "none").toBe(202);
+
+      const listed = await SELF.fetch(
+        "https://worker.test/v1/paid/mcp/btc-insights",
+        {
+          method: "POST",
+          headers: { ...headers, "Mcp-Method": "tools/list" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/list",
+          }),
+        },
+      );
+      expect(listed.status, sessionId ?? "none").toBe(200);
+      const body = (await listed.json()) as {
+        result?: { tools?: unknown[] };
+      };
+      expect((body.result?.tools ?? []).length).toBeGreaterThan(0);
+    }
+    expect(tokenProbes).toHaveLength(0);
   });
 
   it("combined Accept handshake stays local JSON; tools/call is still 402", async () => {

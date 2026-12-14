@@ -18,8 +18,10 @@ tracks Worker-local behavior.
   when that host is the request origin. The 402 JSON body for that
   per-tool challenge copies the same `resource` object (url and related
   fields) and the same `extensions.bazaar` block as the header.
-  `accepts.resource` is that absolute URL. Other paid routes keep the
-  path-only `accepts.resource` string. The fragment is the tool name from
+  When CDP built the challenge, the JSON `accepts` field is the header's
+  `accepts` array (scheme, network, atomic `amount`, `asset`, `payTo`), not
+  a single object. Other paid routes keep the path-only `accepts` object.
+  The fragment is the tool name from
   the synced artifact. HTTP does not send fragments, so the CDP indexer
   probe is routed by JSON-RPC `params.name` (and `params.arguments` = the
   artifact example). The live transport stays
@@ -79,11 +81,49 @@ by `isAllowedFacilitatorEndpoint`.
 ## GET / HEAD vs POST 402
 
 `POST /v1/paid/mcp/btc-insights` is the paid transport. Unpaid **POST**
-(empty or a valid tools/call) returns **402** with `PAYMENT-REQUIRED` plus
-the per-tool MCP Bazaar extension. Invalid arguments for an allowlisted tool
-return **400** JSON-RPC `-32602` before any 402. Unpaid **GET/HEAD** stay
-**405** (`Allow: POST`). CDP validate takes an explicit `method` (use
-`POST`); a wizard GET probe that sees 405 is not a paid-path failure.
+(empty, a valid tools/call, a tools/call whose `arguments` are null or
+omitted, or a tools/call that omits `params.name`) returns **402** with
+`PAYMENT-REQUIRED` plus the per-tool MCP Bazaar extension. A missing name
+uses the fallback tool `get_network_hashrate`, because HTTP does not send
+the `#tool` fragment. An unpaid tools/call also includes the `@x402/mcp`
+tool result: JSON-RPC `result.isError` with `structuredContent` equal to
+the decoded `PAYMENT-REQUIRED` object. Invalid argument objects for an
+allowlisted tool still return **400** JSON-RPC `-32602` before any 402.
+A presented session token or payment signature still requires `params.name`.
+
+Unpaid **GET** and **HEAD** on that path return the same **402** challenge.
+Other methods stay **405** (`Allow: POST`). `initialize`,
+`notifications/initialized`, and `tools/list` stay free and local, with or
+without a client `Mcp-Session-Id` (that header is not echoed). An Accept
+value that is not JSON still 402s an unpaid tools/call; free methods keep
+**406** when JSON is not acceptable.
+
+Unpaid requests on this path log
+`event=unpaid_probe` with method, path, status, and a short reason token.
+No body, header, or payment material is logged.
+
+`info.output` is present for every tool: `{ "type": "json", "example": ... }`.
+The example fills only the output schema's required fields with placeholders
+(`"example"`, `0`, `false`, `[]`). `info.input` still has
+`additionalProperties: false`. The official output schema does not.
+
+The Worker does not bundle `@x402/mcp`. `createPaymentWrapper` returns an
+in-process tool result (`isError` / `structuredContent`) and settles inside
+the tool callback. This gateway verifies once, then serves a 1-hour session
+of 10 calls, and answers unpaid tools/call with HTTP 402 plus that same tool
+result on the JSON body. The `PAYMENT-REQUIRED` object is
+`x402ResourceServer.createPaymentRequiredResponse` with
+`declareDiscoveryExtension`, which is the call the wrapper makes. The
+resource URL stays the request https URL plus `#toolName`. Verify and settle
+pass that bazaar object as the resource-server hook argument. The facilitator
+HTTP body stays `{ x402Version, paymentPayload, paymentRequirements }`.
+
+## Checking the CDP catalog
+
+After a deploy, the public discovery MCP is
+`GET https://api.cdp.coinbase.com/platform/v2/x402/discovery/mcp`
+(`search_resources`, `proxy_tool_call`). That read is not part of CI and
+is not a paid call to this gateway. Do not run it from tests.
 
 ## Indexing is external
 

@@ -1,8 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { decodePaymentRequiredHeader } from "@x402/core/http";
-import type { x402ResourceServer } from "@x402/core/server";
-import { validateDiscoveryExtension } from "@x402/extensions/bazaar";
 import {
+  decodePaymentRequiredHeader,
+  encodePaymentRequiredHeader,
+} from "@x402/core/http";
+import { x402ResourceServer } from "@x402/core/server";
+import type { PaymentPayload } from "@x402/core/types";
+import { ExactEvmScheme } from "@x402/evm/exact/server";
+import {
+  bazaarResourceServerExtension,
+  declareDiscoveryExtension,
+  validateDiscoveryExtension,
+} from "@x402/extensions/bazaar";
+import {
+  PAID_MCP_PAYMENT_REQUIRED_ERROR,
   createCdpSessionPaymentGate,
   resetSessionCdpServerCacheForTests,
 } from "../src/cdp-session-gate";
@@ -19,6 +29,7 @@ import {
   buildPaidProductRouteConfig,
   PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
   PAID_PING_DESCRIPTION,
+  paidMcpBtcInsightsDescription,
   PAID_PRODUCT_DESCRIPTION,
   paidMcpBtcInsightsBazaarExtensions,
   paidMcpToolResourceUrl,
@@ -321,14 +332,19 @@ describe("bazaar extension settle log", () => {
       const body = (await res.json()) as {
         resource?: unknown;
         extensions?: { bazaar?: { info?: { input?: { toolName?: string } } } };
-        accepts?: { resource?: string };
+        accepts?: unknown;
       };
       expect(body.resource).toEqual(decoded.resource);
       expect(body.extensions?.bazaar).toEqual(
         (decoded.extensions as { bazaar?: unknown } | undefined)?.bazaar,
       );
       expect(body.extensions?.bazaar?.info?.input?.toolName).toBe(toolName);
-      expect(body.accepts?.resource).toBe(expectedUrl);
+      expect(Array.isArray(body.accepts)).toBe(true);
+      expect(body.accepts).toEqual(decoded.accepts);
+      const accepted = (body.accepts as Array<Record<string, unknown>>)[0];
+      expect(accepted?.scheme).toBe("exact");
+      expect(accepted?.amount).toBe("10000");
+      expect(accepted?.payTo).toBe(DISCOVERY_PAY_TO);
     }
 
     const agent = await gate.verifyOpeningPayment({
@@ -350,6 +366,134 @@ describe("bazaar extension settle log", () => {
     };
     expect(agentBody.accepts?.resource).toBe("/v1/paid/agent/demo");
     expect(agentBody.resource).toBeUndefined();
+  });
+
+  it("matches official declareDiscoveryExtension and facilitator bodies for sample tools", async () => {
+    const verifyCalls: unknown[][] = [];
+    const settleCalls: unknown[][] = [];
+    const facilitator = {
+      async getSupported() {
+        return {
+          kinds: [
+            {
+              x402Version: 2,
+              scheme: "exact",
+              network: NETWORK_BASE_SEPOLIA,
+            },
+          ],
+          extensions: [],
+          signers: {},
+        };
+      },
+      async verify(...args: unknown[]) {
+        verifyCalls.push(args);
+        return {
+          isValid: true,
+          payer: "0x0000000000000000000000000000000000000001",
+        };
+      },
+      async settle(...args: unknown[]) {
+        settleCalls.push(args);
+        return {
+          success: true,
+          transaction: `0x${"ab".repeat(32)}`,
+          network: NETWORK_BASE_SEPOLIA,
+          payer: "0x0000000000000000000000000000000000000001",
+        };
+      },
+    };
+    const server = new x402ResourceServer(facilitator)
+      .register(NETWORK_BASE_SEPOLIA, new ExactEvmScheme())
+      .registerExtension(bazaarResourceServerExtension);
+    await server.initialize();
+    const requirements = await server.buildPaymentRequirements({
+      scheme: "exact",
+      payTo: DISCOVERY_PAY_TO,
+      price: "$0.01",
+      network: NETWORK_BASE_SEPOLIA,
+      maxTimeoutSeconds: 300,
+    });
+    const names = [
+      "get_network_overview",
+      "get_network_hashrate",
+      "get_coingecko_ping",
+    ] as const;
+    for (const name of names) {
+      const tool = BTC_INSIGHTS_TOOLS.find((entry) => entry.name === name);
+      expect(tool).toBeTruthy();
+      const ours = paidMcpBtcInsightsBazaarExtensions(name);
+      const outputExample = (
+        ours.bazaar.info as {
+          output?: { example?: Record<string, unknown> };
+        }
+      ).output?.example;
+      expect(outputExample).toBeTruthy();
+      const official = declareDiscoveryExtension({
+        toolName: tool!.name,
+        description: tool!.description,
+        transport: "streamable-http",
+        inputSchema: structuredClone(tool!.inputSchema),
+        example: structuredClone(tool!.example),
+        output: {
+          example: structuredClone(outputExample!),
+          schema: structuredClone(tool!.outputSchema),
+        },
+      });
+      expect(ours).toEqual(official);
+      const resource = {
+        url: `https://x402.rynocrypto.com/v1/paid/mcp/btc-insights#${name}`,
+        description: paidMcpBtcInsightsDescription(),
+        mimeType: "application/json",
+      };
+      const fromHelper = await server.createPaymentRequiredResponse(
+        requirements,
+        resource,
+        PAID_MCP_PAYMENT_REQUIRED_ERROR,
+        ours,
+      );
+      const fromOfficial = await server.createPaymentRequiredResponse(
+        requirements,
+        resource,
+        PAID_MCP_PAYMENT_REQUIRED_ERROR,
+        official,
+      );
+      const helperHeader = encodePaymentRequiredHeader(fromHelper);
+      const officialHeader = encodePaymentRequiredHeader(fromOfficial);
+      expect(helperHeader).toBe(officialHeader);
+      const decoded = decodePaymentRequiredHeader(helperHeader);
+      expect(decoded.x402Version).toBe(2);
+      expect(decoded.error).toBe(PAID_MCP_PAYMENT_REQUIRED_ERROR);
+      expect(decoded.resource).toEqual(resource);
+      expect(decoded.accepts).toEqual(fromOfficial.accepts);
+      expect(decoded.extensions).toEqual(fromOfficial.extensions);
+    }
+
+    const payload = {
+      x402Version: 2,
+      resource: {
+        url: "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights#get_network_overview",
+      },
+      accepted: requirements[0],
+      payload: { signature: "0x", authorization: {} },
+    } as unknown as PaymentPayload;
+    const extensions = paidMcpBtcInsightsBazaarExtensions(
+      "get_network_overview",
+    );
+    await server.verifyPayment(payload, requirements[0]!, extensions, {
+      request: { path: "/v1/paid/mcp/btc-insights", method: "POST" },
+    });
+    await server.settlePayment(payload, requirements[0]!, extensions, {
+      request: { path: "/v1/paid/mcp/btc-insights", method: "POST" },
+    });
+    expect(verifyCalls).toHaveLength(1);
+    expect(settleCalls).toHaveLength(1);
+    expect(verifyCalls[0]).toHaveLength(2);
+    expect(settleCalls[0]).toHaveLength(2);
+    expect(verifyCalls[0]?.[0]).toBe(payload);
+    expect(verifyCalls[0]?.[1]).toEqual(requirements[0]);
+    expect(settleCalls[0]?.[1]).toEqual(requirements[0]);
+    expect(JSON.stringify(verifyCalls[0])).not.toContain('"bazaar"');
+    expect(JSON.stringify(settleCalls[0])).not.toContain('"bazaar"');
   });
 
   it("treats a discovery declaration without status as absent", () => {

@@ -383,32 +383,105 @@ describe("btc-insights synced catalog", () => {
   it("declares a valid per-tool bazaar block for every tools/list entry", () => {
     expect(CHARGE_ANY_DISPATCHED_CALL).toBe(false);
     expect(UNCHARGED_FAILURE_CAP).toBe(10);
+    const allowedInputKeys = [
+      "description",
+      "example",
+      "inputSchema",
+      "toolName",
+      "transport",
+      "type",
+    ];
+    expect(NO_ARG_TOOLS).toHaveLength(11);
     for (const tool of BTC_INSIGHTS_TOOLS) {
       const extension = paidMcpBtcInsightsBazaarExtensions(tool.name);
-      expect(validateDiscoveryExtension(extension.bazaar).valid).toBe(true);
-      const input = extension.bazaar.info.input as {
-        type?: string;
-        toolName?: string;
-        description?: string;
-        transport?: string;
-        inputSchema?: {
+      const validated = validateDiscoveryExtension(extension.bazaar);
+      expect(validated.valid, `${tool.name} ${JSON.stringify(validated)}`).toBe(
+        true,
+      );
+      const info = extension.bazaar.info as {
+        input?: Record<string, unknown>;
+        output?: {
           type?: string;
-          properties?: Record<string, unknown>;
+          example?: unknown;
+          format?: unknown;
         };
-        example?: Record<string, unknown>;
       };
+      expect(Object.keys(info).sort()).toEqual(["input", "output"]);
+      const output = info.output as {
+        type?: string;
+        example?: unknown;
+        format?: unknown;
+      };
+      expect(Object.keys(output).sort()).toEqual(["example", "type"]);
+      expect(output.type).toBe("json");
+      expect(output.format).toBeUndefined();
+      expect(output.example).not.toBeNull();
+      expect(typeof output.example).toBe("object");
+      expect(Array.isArray(output.example)).toBe(false);
+      const input = info.input ?? {};
+      expect(Object.keys(input).sort()).toEqual(allowedInputKeys);
       expect(input.type).toBe("mcp");
       expect(input.toolName).toBe(tool.name);
       expect(input.description).toBe(tool.description);
       expect(input.transport).toBe("streamable-http");
       expect(input.inputSchema).toEqual(tool.inputSchema);
       expect(input.example).toEqual(tool.example);
-      expect(input.inputSchema?.type).toBe("object");
-      const propertyCount = Object.keys(
-        input.inputSchema?.properties ?? {},
-      ).length;
+      const inputSchema = input.inputSchema as {
+        type?: string;
+        properties?: Record<string, unknown>;
+        required?: unknown;
+        additionalProperties?: unknown;
+      };
+      expect(inputSchema.type).toBe("object");
+      const schema = extension.bazaar.schema as {
+        required?: string[];
+        additionalProperties?: unknown;
+        properties?: {
+          input?: {
+            additionalProperties?: boolean;
+            required?: string[];
+            properties?: Record<string, unknown>;
+          };
+        };
+      };
+      expect(schema.additionalProperties).toBeUndefined();
+      expect(schema.required).toEqual(["input"]);
+      const inputSchemaDecl = schema.properties?.input;
+      expect(inputSchemaDecl?.additionalProperties).toBe(false);
+      expect(inputSchemaDecl?.required).toEqual([
+        "type",
+        "toolName",
+        "inputSchema",
+      ]);
+      expect(Object.keys(inputSchemaDecl?.properties ?? {}).sort()).toEqual(
+        allowedInputKeys,
+      );
+      expect(inputSchemaDecl?.properties?.inputSchema).toEqual({
+        type: "object",
+      });
+      const transportDecl = inputSchemaDecl?.properties?.transport as
+        { enum?: string[] } | undefined;
+      expect(transportDecl?.enum).toEqual(["streamable-http"]);
+      const outputDecl = (
+        schema.properties as {
+          output?: {
+            additionalProperties?: boolean;
+            required?: string[];
+            properties?: { example?: { type?: string } };
+          };
+        }
+      ).output;
+      expect(outputDecl?.additionalProperties).toBeUndefined();
+      expect(outputDecl?.required).toEqual(["type"]);
+      expect(outputDecl?.properties?.example?.type).toBe("object");
+      const propertyCount = Object.keys(inputSchema.properties ?? {}).length;
       if (toolTakesNoArguments(tool)) {
         expect(propertyCount).toBe(0);
+        expect(inputSchema.additionalProperties).toBe(false);
+        expect(inputSchema.required).toEqual([]);
+        expect((NO_ARG_TOOLS as readonly string[]).includes(tool.name)).toBe(
+          true,
+        );
       } else {
         expect(propertyCount).toBeGreaterThan(0);
       }
@@ -590,7 +663,7 @@ describe("btc-insights synced catalog", () => {
     ).toBe(true);
   });
 
-  it("rejects explicit null arguments and still accepts an omitted object", async () => {
+  it("challenges unpaid null arguments and still rejects a paid null", async () => {
     expect(
       validateBtcInsightsArguments("get_network_overview", undefined),
     ).toBe(null);
@@ -599,7 +672,7 @@ describe("btc-insights synced catalog", () => {
     ).toEqual(["arguments"]);
     const h = harness();
     const unpaid = await h.call("get_network_overview", null);
-    expect(unpaid.status).toBe(400);
+    expect(unpaid.status).toBe(402);
     const paid = await h.call(
       "get_network_overview",
       null,
