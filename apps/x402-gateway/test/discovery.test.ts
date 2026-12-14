@@ -164,11 +164,18 @@ describe("bazaar extension settle log", () => {
       outcome: "rejected",
       status: "rejected",
       source: "extension-responses",
-      reason: "info failed schema validation redacted.payload.signaturevalue",
+      reason: "info failed schema validation redacted",
     });
-    expect(fields.reason).not.toContain("eyJ");
+    expect(fields.reason).not.toContain(secret);
+    expect(fields.reason).not.toContain("payload");
+    expect(fields.reason).not.toContain("signaturevalue");
     expect(JSON.stringify(fields)).not.toContain("super-secret-value");
     expect(sanitizeBazaarReason("line\nbreak")).toBe("line_break");
+    const jwt =
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+    expect(sanitizeBazaarReason(`schema ${jwt} end`)).toBe(
+      "schema redacted end",
+    );
 
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     logBazaarExtension({

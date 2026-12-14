@@ -67,7 +67,7 @@ export function sanitizeBazaarReason(value: unknown): string {
     return "-";
   }
   const cleaned = value
-    .replace(/eyJ[A-Za-z0-9_-]{8,}/g, "redacted")
+    .replace(/eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*/g, "redacted")
     .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, "redacted")
     .replace(/[^A-Za-z0-9 ._:/+-]/g, "_")
     .replace(/\s+/g, " ")
