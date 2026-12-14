@@ -33,6 +33,19 @@ describe("buildSnapshot read-only gate", () => {
     assert.equal(snapshot[0].name, "get_network_overview");
   });
 
+  it("accepts a generated catalog that declares read-only once", () => {
+    const generated = { ...tool() };
+    delete generated.readOnly;
+    delete generated.example;
+    generated.exampleArguments = {};
+    const snapshot = buildSnapshot(
+      { filter: "read-only", tools: [generated] },
+      routes,
+    );
+    assert.equal(snapshot.length, 1);
+    assert.deepEqual(snapshot[0].example, {});
+  });
+
   it("rejects a missing or non-boolean readOnly flag", () => {
     const missing = { ...tool() };
     delete missing.readOnly;

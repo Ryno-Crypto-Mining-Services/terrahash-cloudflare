@@ -1,16 +1,13 @@
 {
-  "excluded": [],
-  "source": {
-    "commit": "f391ebb997d0a4e9a5cc24f335ae1fb86c6f75cd",
-    "generatedBy": "create_app(Settings(adapter='demo')) list_tools(); read tools only",
-    "note": "Vendored from btc-insights-mcp-server main because the upstream tools-list export (PR 1) is not merged. Read-only generation; get_asset_status and set_asset_maintenance are excluded.",
-    "ref": "main",
-    "repository": "Ryno-Crypto-Mining-Services/btc-insights-mcp-server"
-  },
+  "$comment": "GENERATED wire-level tools/list from create_app with the demo adapter, paid tools disabled, and the default enabled capabilities. Read-only catalog tools only. get_asset_status and set_asset_maintenance are excluded by name. Regenerate: python scripts/export_tools_list.py",
+  "excludedToolNames": ["get_asset_status", "set_asset_maintenance"],
+  "filter": "read-only",
+  "omittedToolNames": [],
+  "serverName": "BTC Insights MCP Server",
   "tools": [
     {
-      "description": "Estimates daily revenue, electricity cost, overhead, and gross profit for a\nspecific ASIC model at a given electricity price. This is a bounded composite\nthat reads the ASIC catalog and current hashprice; it returns assumptions and\na disclaimer, not a guarantee.\n",
-      "example": {
+      "description": "Use when you want a bounded daily revenue, electricity-cost, and gross-profit\nestimate for one ASIC model at a caller-supplied power price. This reads the\nASIC catalog and current hashprice and returns assumptions and a disclaimer,\nnot a guarantee.\n",
+      "exampleArguments": {
         "electricity_price_usd_per_kwh": 0.06,
         "model_slug": "bitmain-antminer-s19-xp",
         "overhead_usd_per_month": 100.0,
@@ -22,25 +19,31 @@
         "properties": {
           "currency": {
             "default": "USD",
+            "description": "Currency for revenue and profit.",
             "enum": ["USD", "BTC"],
             "type": "string"
           },
           "electricity_price_usd_per_kwh": {
+            "description": "Electricity price in USD per kWh.",
             "type": "number"
           },
           "model_slug": {
+            "description": "ASIC model slug from get_asic_models.",
             "type": "string"
           },
           "overhead_usd_per_month": {
             "default": 0.0,
+            "description": "Monthly overhead in USD (space, cooling, personnel, etc.).",
             "type": "number"
           },
           "pool_fee_percent": {
             "default": 0.0,
+            "description": "Pool fee percentage (0-100).",
             "type": "number"
           },
           "uptake_percent": {
             "default": 100.0,
+            "description": "Uptime percentage (0-100).",
             "type": "number"
           }
         },
@@ -188,12 +191,11 @@
           "daily_gross_profit"
         ],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns ASIC break-even cost over the requested span.",
-      "example": {
+      "description": "Use when you need ASIC break-even power cost over a lookback span.\n",
+      "exampleArguments": {
         "span": "1M"
       },
       "inputSchema": {
@@ -201,10 +203,12 @@
         "properties": {
           "span": {
             "default": "1M",
+            "description": "Lookback span of the series. Optional; defaults to 1M. Allowed: 1D, 7D, 1M, 3M, 1Y, 5Y, ALL.",
             "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_asic_break_even_cost",
@@ -304,15 +308,15 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns per-model ASIC energy economics.",
-      "example": {},
+      "description": "Use when you need per-model ASIC energy economics (power and efficiency)\nand have no parameters to set.\n",
+      "exampleArguments": {},
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
+        "required": [],
         "type": "object"
       },
       "name": "get_asic_energy_calc",
@@ -412,15 +416,15 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns hashrate cost breakdown by energy sector.",
-      "example": {},
+      "description": "Use when you need hashrate cost broken down by energy sector. This tool\ntakes no arguments.\n",
+      "exampleArguments": {},
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
+        "required": [],
         "type": "object"
       },
       "name": "get_asic_hashrate_costs",
@@ -520,15 +524,15 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the list of ASIC manufacturers.",
-      "example": {},
+      "description": "Use when you need the list of ASIC manufacturers and no model filter.\nThis tool takes no arguments.\n",
+      "exampleArguments": {},
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
+        "required": [],
         "type": "object"
       },
       "name": "get_asic_manufacturers",
@@ -628,12 +632,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the catalog of ASIC miner models.",
-      "example": {
+      "description": "Use when you need the ASIC miner catalog, including specs, before a price\nor economics call. Set include_inactive when retired models must be included.\n",
+      "exampleArguments": {
         "include_inactive": false
       },
       "inputSchema": {
@@ -641,9 +644,11 @@
         "properties": {
           "include_inactive": {
             "default": false,
+            "description": "Include inactive ASIC models.",
             "type": "boolean"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_asic_models",
@@ -743,12 +748,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the ASIC price index by efficiency bucket for the requested span and currency.",
-      "example": {
+      "description": "Use when you need ASIC prices grouped by efficiency bucket for a currency\nand lookback span, rather than a quote for one model.\n",
+      "exampleArguments": {
         "currency": "USD",
         "span": "3M"
       },
@@ -756,11 +760,13 @@
         "additionalProperties": false,
         "properties": {
           "currency": {
+            "description": "Currency for ASIC prices.",
             "enum": ["USD", "BTC"],
             "type": "string"
           },
           "span": {
             "default": "3M",
+            "description": "Lookback span of the price index. Optional; defaults to 3M. Allowed: 3M, 6M, 1Y, ALL.",
             "enum": ["3M", "6M", "1Y", "ALL"],
             "type": "string"
           }
@@ -865,12 +871,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns ASIC prices per model, optionally filtered by manufacturer slug.",
-      "example": {
+      "description": "Use when you need ASIC price quotes per model. Pass a manufacturer slug\nto filter, or \"all\" for every manufacturer.\n",
+      "exampleArguments": {
         "manufacturer_slug": "all"
       },
       "inputSchema": {
@@ -878,9 +883,11 @@
         "properties": {
           "manufacturer_slug": {
             "default": "all",
+            "description": "Manufacturer slug filter.",
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_asic_price_per_model",
@@ -980,18 +987,18 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns ASIC return-on-investment estimates in the requested currency.",
-      "example": {
+      "description": "Use when you need published ASIC return-on-investment estimates in one\ncurrency, not a custom electricity-price model. For a caller-supplied\npower price, use calculate_mining_economics.\n",
+      "exampleArguments": {
         "currency": "USD"
       },
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "currency": {
+            "description": "Currency for ROI values.",
             "enum": ["USD", "BTC"],
             "type": "string"
           }
@@ -1096,12 +1103,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns Bitcoin OHLCV price data for the requested span.",
-      "example": {
+      "description": "Use when you need Bitcoin OHLCV history from the mining dataset for a\nlookback span. For a CoinGecko spot quote, use get_coingecko_btc_price.\n",
+      "exampleArguments": {
         "span": "1M"
       },
       "inputSchema": {
@@ -1109,10 +1115,12 @@
         "properties": {
           "span": {
             "default": "1M",
+            "description": "Lookback span of the series. Optional; defaults to 1M. Allowed: 1D, 7D, 1M, 3M, 1Y, 5Y, ALL.",
             "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_bitcoin_price",
@@ -1212,12 +1220,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns public Braiins Hashpower spot OHLC price summaries (bars).\nThe tool name uses ``bars``; the upstream path is ``GET /v2/spot/ohlc``.\n``interval`` is required (5m / 15m / 1h / 4h / 1d enum values).\n",
-      "example": {
+      "description": "Use when you need public Braiins Hashpower spot OHLC bars. interval is\nrequired. The tool name uses bars; the upstream path is GET /v2/spot/ohlc.\n",
+      "exampleArguments": {
         "interval": "OHLC_INTERVAL_1H",
         "limit": 24
       },
@@ -1225,6 +1232,7 @@
         "additionalProperties": false,
         "properties": {
           "interval": {
+            "description": "Length of each OHLC interval.",
             "enum": [
               "OHLC_INTERVAL_5M",
               "OHLC_INTERVAL_15M",
@@ -1243,7 +1251,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "description": "Maximum number of bars. Upstream defaults to 100; values above 1000 are capped at 1000."
           }
         },
         "required": ["interval"],
@@ -1389,15 +1398,15 @@
         },
         "required": ["provenance", "interval", "bars"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the public Braiins Hashpower spot order book, aggregated by\nprice level (bids highest-first, asks lowest-first). Prices are\nsatoshis per EH/day. No authentication is used; account and trading\nendpoints are not exposed.\n",
-      "example": {},
+      "description": "Use when you need the public Braiins Hashpower spot order book, aggregated\nby price level (bids highest-first, asks lowest-first). Prices are\nsatoshis per EH/day. This tool takes no arguments. No authentication is\nused; account and trading endpoints are not exposed.\n",
+      "exampleArguments": {},
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
+        "required": [],
         "type": "object"
       },
       "name": "get_braiins_spot_orderbook",
@@ -1555,15 +1564,15 @@
         },
         "required": ["provenance", "bids", "asks", "as_of"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the public Braiins Hashpower spot market settings: tick size,\nprice/amount/speed-limit bounds, and related duration limits a bid\nmust respect. Read-only market metadata; this server never places,\nupdates, or cancels bids.\n",
-      "example": {},
+      "description": "Use when you need the public Braiins Hashpower spot market limits a bid\nmust respect: tick size, price, amount, and speed-limit bounds, and the\nrelated duration limits. This tool takes no arguments. Read-only market\nmetadata; this server never places, updates, or cancels bids.\n",
+      "exampleArguments": {},
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
+        "required": [],
         "type": "object"
       },
       "name": "get_braiins_spot_settings",
@@ -1719,15 +1728,15 @@
           "speed_limit_decrease_interval"
         ],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns current public Braiins Hashpower spot market statistics:\ntrading status, best bid/ask, last price, 24h volume, and matched /\navailable hashrate.\n",
-      "example": {},
+      "description": "Use when you need the current public Braiins Hashpower spot snapshot:\ntrading status, best bid/ask, last price, 24h volume, and matched or\navailable hashrate. This tool takes no arguments.\n",
+      "exampleArguments": {},
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
+        "required": [],
         "type": "object"
       },
       "name": "get_braiins_spot_stats",
@@ -1887,12 +1896,11 @@
           "as_of"
         ],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the most recent public Braiins Hashpower spot trades, newest\nfirst. Optional ``limit`` (default 100 upstream; capped at 1000).\n",
-      "example": {
+      "description": "Use when you need the most recent public Braiins Hashpower spot trades,\nnewest first. Optional limit (upstream default 100; capped at 1000).\n",
+      "exampleArguments": {
         "limit": 50
       },
       "inputSchema": {
@@ -1907,9 +1915,11 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "description": "Number of trades to return. Upstream defaults to 100; values above 1000 are capped at 1000."
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_braiins_spot_trades",
@@ -2017,12 +2027,11 @@
         },
         "required": ["provenance", "trades"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns Bitcoin coin detail from CoinGecko `/coins/bitcoin`, including\nmarket data when requested. Coin id is fixed to bitcoin.\n",
-      "example": {
+      "description": "Use when you need the Bitcoin coin-detail payload from CoinGecko\n`/coins/bitcoin`, including market data when requested. The coin id is\nfixed to bitcoin.\n",
+      "exampleArguments": {
         "market_data": true,
         "tickers": false
       },
@@ -2031,29 +2040,36 @@
         "properties": {
           "community_data": {
             "default": false,
+            "description": "Include community metrics.",
             "type": "boolean"
           },
           "developer_data": {
             "default": false,
+            "description": "Include developer metrics.",
             "type": "boolean"
           },
           "localization": {
             "default": false,
+            "description": "Include localized descriptions.",
             "type": "boolean"
           },
           "market_data": {
             "default": true,
+            "description": "Include market data block.",
             "type": "boolean"
           },
           "sparkline": {
             "default": false,
+            "description": "Include 7-day sparkline.",
             "type": "boolean"
           },
           "tickers": {
             "default": false,
+            "description": "Include exchange tickers in the detail payload.",
             "type": "boolean"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_coingecko_btc_coin",
@@ -2153,22 +2169,23 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns a Bitcoin historical market snapshot from\n`/coins/bitcoin/history` for a `dd-mm-yyyy` date.\n",
-      "example": {
+      "description": "Use when you need CoinGecko's Bitcoin market snapshot for one calendar\ndate in dd-mm-yyyy form.\n",
+      "exampleArguments": {
         "date": "01-01-2024"
       },
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "date": {
+            "description": "Snapshot date as dd-mm-yyyy (CoinGecko history format).",
             "type": "string"
           },
           "localization": {
             "default": false,
+            "description": "Include localized descriptions.",
             "type": "boolean"
           }
         },
@@ -2272,12 +2289,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns Bitcoin price / market-cap / volume series from\n`/coins/bitcoin/market_chart` for the requested lookback window.\n",
-      "example": {
+      "description": "Use when you need a Bitcoin price, market-cap, and volume series from\nCoinGecko for a lookback window such as 30 days. For an explicit Unix\nrange, use get_coingecko_btc_market_chart_range.\n",
+      "exampleArguments": {
         "days": "30",
         "vs_currency": "usd"
       },
@@ -2286,6 +2302,7 @@
         "properties": {
           "days": {
             "default": "30",
+            "description": "Lookback window in days, or 'max' for the full history CoinGecko allows.",
             "type": "string"
           },
           "interval": {
@@ -2298,14 +2315,17 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "description": "Optional candle interval override (hourly or daily)."
           },
           "vs_currency": {
             "default": "usd",
+            "description": "Quote currency.",
             "enum": ["usd", "eur", "btc", "eth"],
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_coingecko_btc_market_chart",
@@ -2405,12 +2425,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns Bitcoin price / market-cap / volume series from\n`/coins/bitcoin/market_chart/range` between two Unix timestamps.\n",
-      "example": {
+      "description": "Use when the Bitcoin price, market-cap, and volume series must cover an\nexplicit Unix time range rather than a relative lookback window.\n",
+      "exampleArguments": {
         "from_unix": 1700000000,
         "to_unix": 1700604800,
         "vs_currency": "usd"
@@ -2419,6 +2438,7 @@
         "additionalProperties": false,
         "properties": {
           "from_unix": {
+            "description": "Range start as a Unix timestamp (seconds).",
             "type": "integer"
           },
           "interval": {
@@ -2431,13 +2451,16 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "description": "Optional candle interval override (hourly or daily)."
           },
           "to_unix": {
+            "description": "Range end as a Unix timestamp (seconds).",
             "type": "integer"
           },
           "vs_currency": {
             "default": "usd",
+            "description": "Quote currency.",
             "enum": ["usd", "eur", "btc", "eth"],
             "type": "string"
           }
@@ -2542,12 +2565,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the Bitcoin row from CoinGecko `/coins/markets` (market cap,\nvolume, price-change percentages). Coin id is fixed to bitcoin.\n",
-      "example": {
+      "description": "Use when you need Bitcoin's CoinGecko markets row: market cap, volume, and\nprice-change percentages. The coin id is fixed to bitcoin.\n",
+      "exampleArguments": {
         "vs_currency": "usd"
       },
       "inputSchema": {
@@ -2562,18 +2584,22 @@
                 "type": "null"
               }
             ],
-            "default": "24h,7d,30d"
+            "default": "24h,7d,30d",
+            "description": "Comma-separated change windows (e.g. '24h,7d,30d'), or null to omit."
           },
           "sparkline": {
             "default": false,
+            "description": "Include 7-day sparkline.",
             "type": "boolean"
           },
           "vs_currency": {
             "default": "usd",
+            "description": "Quote currency.",
             "enum": ["usd", "eur", "btc", "eth"],
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_coingecko_btc_markets",
@@ -2673,12 +2699,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns Bitcoin OHLC candles from `/coins/bitcoin/ohlc`, normalized\ninto objects with timestamp_ms / open / high / low / close.\n",
-      "example": {
+      "description": "Use when you need Bitcoin OHLC candles from CoinGecko, normalized to\ntimestamp_ms, open, high, low, and close.\n",
+      "exampleArguments": {
         "days": "30",
         "vs_currency": "usd"
       },
@@ -2687,15 +2712,18 @@
         "properties": {
           "days": {
             "default": "30",
+            "description": "OHLC lookback window in days.",
             "enum": ["1", "7", "14", "30", "90", "180", "365"],
             "type": "string"
           },
           "vs_currency": {
             "default": "usd",
+            "description": "Quote currency.",
             "enum": ["usd", "eur", "btc", "eth"],
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_coingecko_btc_ohlc",
@@ -2795,12 +2823,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns Bitcoin spot price (and optional market-cap / 24h volume /\nchange) from CoinGecko `/simple/price` with `ids=bitcoin` fixed.\n",
-      "example": {
+      "description": "Use when you need the current Bitcoin spot price from CoinGecko, including\noptional market-cap, 24h volume, and 24h change. The coin id is fixed to\nbitcoin on `/simple/price`.\n",
+      "exampleArguments": {
         "vs_currencies": "usd"
       },
       "inputSchema": {
@@ -2808,25 +2835,31 @@
         "properties": {
           "include_24hr_change": {
             "default": true,
+            "description": "Include 24h change fields.",
             "type": "boolean"
           },
           "include_24hr_vol": {
             "default": true,
+            "description": "Include 24h volume fields.",
             "type": "boolean"
           },
           "include_last_updated_at": {
             "default": true,
+            "description": "Include last-updated epoch.",
             "type": "boolean"
           },
           "include_market_cap": {
             "default": true,
+            "description": "Include market-cap fields.",
             "type": "boolean"
           },
           "vs_currencies": {
             "default": "usd",
+            "description": "Comma-separated quote currencies (e.g. 'usd' or 'usd,eur').",
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_coingecko_btc_price",
@@ -2926,12 +2959,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns Bitcoin exchange tickers from `/coins/bitcoin/tickers` for BTC\nmarket-context (not a full exchange catalog dump).\n",
-      "example": {
+      "description": "Use when you need Bitcoin exchange tickers for market context, not a full\nexchange-catalog dump. The coin id is fixed to bitcoin.\n",
+      "exampleArguments": {
         "order": "volume_desc",
         "page": 1
       },
@@ -2940,6 +2972,7 @@
         "properties": {
           "depth": {
             "default": false,
+            "description": "Include 2% order-book depth when available.",
             "type": "boolean"
           },
           "exchange_ids": {
@@ -2951,14 +2984,17 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "description": "Optional comma-separated exchange ids filter."
           },
           "include_exchange_logo": {
             "default": false,
+            "description": "Include exchange logo URLs.",
             "type": "boolean"
           },
           "order": {
             "default": "volume_desc",
+            "description": "Sort order for tickers.",
             "enum": [
               "last_traded_at_desc",
               "last_traded_at_asc",
@@ -2969,9 +3005,11 @@
           },
           "page": {
             "default": 1,
+            "description": "Ticker page (1-based).",
             "type": "integer"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_coingecko_btc_tickers",
@@ -3071,15 +3109,15 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns CoinGecko `/global` market totals, including Bitcoin market-cap\ndominance and related caps useful as BTC market context.\n",
-      "example": {},
+      "description": "Use when you need CoinGecko global market totals, including Bitcoin\nmarket-cap dominance. This tool takes no arguments.\n",
+      "exampleArguments": {},
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
+        "required": [],
         "type": "object"
       },
       "name": "get_coingecko_global",
@@ -3179,15 +3217,15 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns CoinGecko Demo API health status from `/ping`.",
-      "example": {},
+      "description": "Use when you need to check that the CoinGecko Demo API answers /ping\nbefore trusting other CoinGecko tools. This tool takes no arguments.\n",
+      "exampleArguments": {},
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
+        "required": [],
         "type": "object"
       },
       "name": "get_coingecko_ping",
@@ -3287,12 +3325,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the current Bitcoin mining hashprice for the requested hash unit.",
-      "example": {
+      "description": "Use when you need the latest Bitcoin mining hashprice for one currency and\nhash unit, and not a historical series.\n",
+      "exampleArguments": {
         "currency": "USD",
         "hashunit": "PHS"
       },
@@ -3300,10 +3337,12 @@
         "additionalProperties": false,
         "properties": {
           "currency": {
+            "description": "Currency for the hashprice value.",
             "enum": ["USD", "BTC"],
             "type": "string"
           },
           "hashunit": {
+            "description": "Hashrate unit the price is denominated in.",
             "enum": ["PHS", "THS"],
             "type": "string"
           }
@@ -3408,12 +3447,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the live Luxor derivatives order book for hashrate forwards: the\ncurrent spot hashprice, the spot hashprice 24 hours earlier, and the\nquoted contracts with their mid-market prices and price ladders.\n\nThis is Luxor's derivatives market data, not a Hashrate Index dataset.\nThe spot hashprice is denominated per PH per day.\n",
-      "example": {
+      "description": "Use when you need the live Luxor hashrate-forward order book, not Hashrate\nIndex spot history. Returns the current spot hashprice, the spot hashprice\n24 hours earlier, and the quoted contracts with mid-market prices and price\nladders. The spot hashprice is denominated per PH per day.\n",
+      "exampleArguments": {
         "currency_type": "USD",
         "duration": "MONTHLY",
         "type": "STANDARD"
@@ -3423,20 +3461,24 @@
         "properties": {
           "currency_type": {
             "default": "USD",
+            "description": "Denomination of the book and of the spot hashprice.",
             "enum": ["BTC", "USD"],
             "type": "string"
           },
           "duration": {
             "default": "MONTHLY",
+            "description": "Duration book: MONTHLY quotes MMYY contracts, DAYS quotes D-prefixed tenors.",
             "enum": ["MONTHLY", "DAYS"],
             "type": "string"
           },
           "type": {
             "default": "STANDARD",
+            "description": "Payment book: STANDARD settles at expiry, UPFRONT pays notional at trade.",
             "enum": ["STANDARD", "UPFRONT"],
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_derivatives_orderbook",
@@ -3594,12 +3636,11 @@
           "contracts"
         ],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns an overview of electricity market metrics.",
-      "example": {
+      "description": "Use when you need a short electricity-market overview for a span such as\n7D, 1M, 1Y, or 5Y.\n",
+      "exampleArguments": {
         "span": "7D"
       },
       "inputSchema": {
@@ -3607,10 +3648,12 @@
         "properties": {
           "span": {
             "default": "7D",
+            "description": "Lookback span. Optional; defaults to 7D. Allowed values are 7D, 1M, 1Y, and 5Y.",
             "enum": ["7D", "1M", "1Y", "5Y"],
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_electricity_overview",
@@ -3710,12 +3753,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns electricity price per sector over the requested span.",
-      "example": {
+      "description": "Use when you need electricity prices split by sector over a long lookback\nspan (5Y or ALL).\n",
+      "exampleArguments": {
         "span": "5Y"
       },
       "inputSchema": {
@@ -3723,10 +3765,12 @@
         "properties": {
           "span": {
             "default": "5Y",
+            "description": "Lookback span. Optional; defaults to 5Y. Allowed values are 5Y and ALL.",
             "enum": ["5Y", "ALL"],
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_electricity_price_per_sector",
@@ -3826,15 +3870,15 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the Bitcoin network energy consumption estimate.",
-      "example": {},
+      "description": "Use when you need the Bitcoin network energy-consumption estimate. This\ntool takes no arguments.\n",
+      "exampleArguments": {},
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
+        "required": [],
         "type": "object"
       },
       "name": "get_energy_consumption_index",
@@ -3934,12 +3978,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns a time-series of Bitcoin mining hashprice for the requested currency,\nhash unit, span, and aggregation bucket. Hashprice is the revenue per unit of\nhashrate per day and is a core signal for mining economics.\n",
-      "example": {
+      "description": "Use when you need historical Bitcoin mining hashprice, the revenue per unit of\nhashrate per day, rather than only the latest quote. Returns the series for\nthe requested currency, hash unit, span, and aggregation bucket.\n",
+      "exampleArguments": {
         "currency": "USD",
         "hashunit": "PHS"
       },
@@ -3956,18 +3999,22 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "description": "Aggregation bucket. Defaults to the upstream default for the span."
           },
           "currency": {
+            "description": "Currency for the hashprice value.",
             "enum": ["USD", "BTC"],
             "type": "string"
           },
           "hashunit": {
+            "description": "Hashrate unit the price is denominated in.",
             "enum": ["PHS", "THS"],
             "type": "string"
           },
           "span": {
             "default": "1M",
+            "description": "Lookback span of the series. Optional; defaults to 1M. Allowed: 1D, 7D, 1M, 3M, 1Y, 5Y, ALL.",
             "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
             "type": "string"
           }
@@ -4110,15 +4157,15 @@
           "data"
         ],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the 30-day rolling hashprice volatility.",
-      "example": {},
+      "description": "Use when you need the 30-day rolling hashprice volatility. This tool takes\nno arguments.\n",
+      "exampleArguments": {},
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
+        "required": [],
         "type": "object"
       },
       "name": "get_hashprice_volatility",
@@ -4218,12 +4265,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the Bitcoin network average block time over the requested span.",
-      "example": {
+      "description": "Use when you need the Bitcoin network's average block time over a lookback\nspan.\n",
+      "exampleArguments": {
         "span": "1M"
       },
       "inputSchema": {
@@ -4231,10 +4277,12 @@
         "properties": {
           "span": {
             "default": "1M",
+            "description": "Lookback span of the series. Optional; defaults to 1M. Allowed: 1D, 7D, 1M, 3M, 1Y, 5Y, ALL.",
             "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_network_blocktime",
@@ -4334,12 +4382,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the Bitcoin network difficulty time-series for the requested span.",
-      "example": {
+      "description": "Use when you need the historical Bitcoin network difficulty series for a\nlookback span. For the historical difficulty-adjustment series, use\nget_network_difficulty_adjustment.\n",
+      "exampleArguments": {
         "span": "1M"
       },
       "inputSchema": {
@@ -4347,10 +4394,12 @@
         "properties": {
           "span": {
             "default": "1M",
+            "description": "Lookback span of the series. Optional; defaults to 1M. Allowed: 1D, 7D, 1M, 3M, 1Y, 5Y, ALL.",
             "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_network_difficulty",
@@ -4450,12 +4499,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns estimated Bitcoin network difficulty adjustment over the requested span.",
-      "example": {
+      "description": "Use when you need the historical series of Bitcoin difficulty adjustments\nover a lookback span, rather than the difficulty level series from\nget_network_difficulty.\n",
+      "exampleArguments": {
         "span": "1M"
       },
       "inputSchema": {
@@ -4463,10 +4511,12 @@
         "properties": {
           "span": {
             "default": "1M",
+            "description": "Lookback span of the series. Optional; defaults to 1M. Allowed: 1D, 7D, 1M, 3M, 1Y, 5Y, ALL.",
             "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_network_difficulty_adjustment",
@@ -4566,12 +4616,11 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns the Bitcoin network hashrate time-series for the requested SMA window and span.",
-      "example": {
+      "description": "Use when you need Bitcoin network hashrate, not a single pool's hashrate.\nReturns the SMA series for the requested window. span is optional and\ndefaults to 1M.\n",
+      "exampleArguments": {
         "sma": "30D",
         "span": "1M"
       },
@@ -4579,11 +4628,13 @@
         "additionalProperties": false,
         "properties": {
           "sma": {
+            "description": "Simple moving average window. Required. Allowed: 3D, 7D, 14D, 30D.",
             "enum": ["3D", "7D", "14D", "30D"],
             "type": "string"
           },
           "span": {
             "default": "1M",
+            "description": "Lookback span of the series. Optional; defaults to 1M. Allowed: 1D, 7D, 1M, 3M, 1Y, 5Y, ALL.",
             "enum": ["1D", "7D", "1M", "3M", "1Y", "5Y", "ALL"],
             "type": "string"
           }
@@ -4688,15 +4739,15 @@
         },
         "required": ["provenance", "data"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns a rights-cleared Option B Bitcoin network snapshot (height, difficulty) with units, source timestamps, and freshness limits. Shared by paid HTTP delivery and this MCP tool. Hashrate Index-derived fields are excluded until written redistribution rights exist.",
-      "example": {},
+      "description": "Use when you need the current rights-cleared Bitcoin network snapshot\n(height and difficulty) with units, source timestamps, and freshness\nlimits, not a Hashrate Index time series. Shared by paid HTTP delivery\nand this MCP tool. Hashrate Index-derived fields are excluded until\nwritten redistribution rights exist. This tool takes no arguments.\n",
+      "exampleArguments": {},
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
+        "required": [],
         "type": "object"
       },
       "name": "get_network_overview",
@@ -4772,6 +4823,11 @@
                 "format": "date-time",
                 "type": "string"
               },
+              "self_timestamped": {
+                "default": false,
+                "description": "True when source_timestamp is this server's own fetch time rather than a producer-reported observation time; the skew and stale checks still run, but against that fetch time, so they say nothing about producer freshness.",
+                "type": "boolean"
+              },
               "source": {
                 "description": "Rights-cleared source id (e.g. public-chain).",
                 "type": "string"
@@ -4804,12 +4860,11 @@
         },
         "required": ["resource", "status", "data", "provenance", "assumptions"],
         "type": "object"
-      },
-      "readOnly": true
+      }
     },
     {
-      "description": "Returns Luxor Pool's own hashrate and worker telemetry over 5-minute,\n1-hour and 24-hour windows, plus the pool-reported hashprice.\n\nThis is a single pool's share of the network, not global network\nhashrate. Do not use it as a substitute for a network-wide hashrate\nestimate.\n",
-      "example": {
+      "description": "Use when you need Luxor Pool's own hashrate and worker telemetry over\n5-minute, 1-hour, and 24-hour windows, plus the pool-reported hashprice.\nThis is one pool's share of the network, not global network hashrate.\nFor network hashrate, use get_network_hashrate.\n",
+      "exampleArguments": {
         "currency_type": "BTC"
       },
       "inputSchema": {
@@ -4817,10 +4872,12 @@
         "properties": {
           "currency_type": {
             "default": "BTC",
+            "description": "Pool currency to report on.",
             "enum": ["BTC", "LTC", "DOGE", "SC", "ZEC"],
             "type": "string"
           }
         },
+        "required": [],
         "type": "object"
       },
       "name": "get_pool_hashrate",
@@ -4956,8 +5013,16 @@
           "minimum_payment_threshold"
         ],
         "type": "object"
-      },
-      "readOnly": true
+      }
     }
-  ]
+  ],
+  "version": "0.1.0",
+  "source": {
+    "commit": "340641ee04bf339305c48592abc973763d7396fe",
+    "generatedBy": "python scripts/export_tools_list.py",
+    "note": "Copied from schemas/generated/tools-list.json on btc-insights-mcp-server main (340641e). PR #28 publishes this export. PR #29 adds provenance.self_timestamped on get_network_overview. get_asset_status and set_asset_maintenance stay excluded.",
+    "path": "schemas/generated/tools-list.json",
+    "ref": "main",
+    "repository": "Ryno-Crypto-Mining-Services/btc-insights-mcp-server"
+  }
 }

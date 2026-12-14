@@ -1,7 +1,7 @@
 /**
  * Regenerate the x402 btc-insights tools snapshot from the vendored
- * tools/list artifact. The artifact is generated read-only from
- * btc-insights-mcp-server main (PR 1's exporter is not merged yet).
+ * tools/list artifact. The artifact is schemas/generated/tools-list.json
+ * from btc-insights-mcp-server main.
  *
  *   node scripts/sync-btc-insights-tools.mjs
  *   node scripts/sync-btc-insights-tools.mjs --check
@@ -60,7 +60,10 @@ export function buildSnapshot(artifact, routes) {
         `vendored tools-list includes excluded tool ${tool.name}`,
       );
     }
-    if (tool.readOnly !== true) {
+    const catalogReadOnly =
+      tool.readOnly === true ||
+      (tool.readOnly === undefined && artifact.filter === "read-only");
+    if (!catalogReadOnly) {
       throw new Error(
         `vendored tools-list tool ${tool.name} must set readOnly true`,
       );
@@ -81,11 +84,8 @@ export function buildSnapshot(artifact, routes) {
     if (!tool.inputSchema || typeof tool.inputSchema !== "object") {
       throw new Error(`${name} is missing inputSchema`);
     }
-    if (
-      !tool.example ||
-      typeof tool.example !== "object" ||
-      Array.isArray(tool.example)
-    ) {
+    const example = toolExample(tool);
+    if (!example) {
       throw new Error(`${name} is missing an object example`);
     }
     if (typeof tool.description !== "string" || tool.description.length === 0) {
@@ -95,7 +95,7 @@ export function buildSnapshot(artifact, routes) {
       name: tool.name,
       description: tool.description,
       inputSchema: tool.inputSchema,
-      example: tool.example,
+      example,
     };
     if (tool.outputSchema && typeof tool.outputSchema === "object") {
       entry.outputSchema = tool.outputSchema;
@@ -103,6 +103,19 @@ export function buildSnapshot(artifact, routes) {
     snapshot.push(entry);
   }
   return snapshot;
+}
+
+function toolExample(tool) {
+  for (const candidate of [tool.example, tool.exampleArguments]) {
+    if (
+      candidate &&
+      typeof candidate === "object" &&
+      !Array.isArray(candidate)
+    ) {
+      return candidate;
+    }
+  }
+  return undefined;
 }
 
 function invokedDirectly() {
