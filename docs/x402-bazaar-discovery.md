@@ -93,13 +93,36 @@ A presented session token or payment signature still requires `params.name`.
 
 Unpaid **GET** and **HEAD** on that path return the same **402** challenge.
 Other methods stay **405** (`Allow: POST`). `initialize`,
-`notifications/initialized`, and `tools/list` stay free and local, with or
-without a client `Mcp-Session-Id` (that header is not echoed). An Accept
-value that is not JSON still 402s an unpaid tools/call; free methods keep
-**406** when JSON is not acceptable.
+`notifications/initialized`, `tools/list`, and `server/discover` stay free
+and local, with or without a client `Mcp-Session-Id` (that header is not
+echoed). An Accept value that is not JSON still 402s an unpaid tools/call;
+free methods keep **406** when JSON is not acceptable.
+
+`server/discover` is the MCP 2026-07-28 discovery RPC (servers must
+implement it). On `btc-insights` the unpaid response is a JSON-RPC result
+with `resultType: "complete"`, `supportedVersions` (`2026-07-28` and
+`2025-06-18`), `capabilities.tools` set to `{}`, server identity under
+`_meta["io.modelcontextprotocol/serverInfo"]`, Bitcoin mining instructions,
+`ttlMs`, and `cacheScope: "public"`. That capability object is not the tool
+catalog. `2026-07-28` is listed because the Bazaar indexer opens with that
+version and this route answers the unpaid handshake locally. The registry
+session pin stays `2025-06-18`. The local `tools/list` for this route also
+includes `resultType`, `ttlMs`, and `cacheScope` beside `tools`.
+`@x402/mcp` and the bazaar spec do not put payment or bazaar metadata on
+`tools/list`; an unpaid `tools/call` is still the payment challenge.
+
+Other MCP rows do not get that Bitcoin document. With free forward on,
+`server/discover` is forwarded upstream. Under the btc-insights overlay,
+another MCP row's local discover result lists only `2025-06-18` and does
+not describe Bitcoin. An unknown RPC such as `prompts/list` stays **402**
+and does not open a session. `server/discover` is free only on MCP rows.
+An A2A route classifies it as session-continuing: unpaid requests stay
+**402**, with no MCP discovery payload and no service-credential forward.
 
 Unpaid requests on this path log
-`event=unpaid_probe` with method, path, status, and a short reason token.
+`event=unpaid_probe` with HTTP method, path, status, and a short reason
+token. `server/discover` and any other non-opening RPC also include
+`rpc=<json-rpc method>`.
 No body, header, or payment material is logged. Each isolate writes at most
 4 expected 402 lines and 8 other statuses per minute, then drops further
 lines. A 402 flood does not consume the budget for a 400.
@@ -116,7 +139,15 @@ of 10 calls, and answers unpaid tools/call with HTTP 402 plus that same tool
 result on the JSON body. The `PAYMENT-REQUIRED` object is
 `x402ResourceServer.createPaymentRequiredResponse` with
 `declareDiscoveryExtension`, which is the call the wrapper makes. The
-resource URL stays the request https URL plus `#toolName`. Verify and settle
+resource URL stays the request https URL plus `#toolName`. The bazaar spec
+keys a catalog row by (`resource.url`, `toolName`). Official x402 MCP
+examples use `mcp://tool/<name>` as `resource.url`; that string is not the
+HTTP URL the indexer POSTs. This gateway keeps the https URL plus
+`#toolName` because that string is distinct from the bare https URL already
+listed as type `http`, and an earlier `mcp://` advertisement was not
+indexed. HTTP does not send the fragment, so the probe is still routed by
+JSON-RPC `params.name`. The facilitator spec does not say CDP drops the
+fragment and merges the row into the bare URL. Verify and settle
 pass that bazaar object as the resource-server hook argument. The facilitator
 HTTP body stays `{ x402Version, paymentPayload, paymentRequirements }`.
 

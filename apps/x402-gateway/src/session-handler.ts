@@ -1406,13 +1406,18 @@ function logUnpaidBtcInsightsProbe(
   request: Request,
   status: number,
   reason: string,
+  rpcMethod?: string,
 ): void {
   if (!allowUnpaidProbeLog(status, Date.now())) {
     return;
   }
   const path = new URL(request.url).pathname;
+  const rpc =
+    rpcMethod && rpcMethod.length > 0
+      ? ` rpc=${unpaidProbeLogToken(rpcMethod, 64)}`
+      : "";
   console.info(
-    `[x402-session] event=unpaid_probe method=${unpaidProbeLogToken(request.method, 16)} path=${unpaidProbeLogToken(path, 80)} status=${status} reason=${unpaidProbeLogToken(reason, 80)}`,
+    `[x402-session] event=unpaid_probe method=${unpaidProbeLogToken(request.method, 16)} path=${unpaidProbeLogToken(path, 80)} status=${status} reason=${unpaidProbeLogToken(reason, 80)}${rpc}`,
   );
 }
 
@@ -1500,9 +1505,13 @@ export async function handlePaidSessionRequest(
   }
 
   const unpaidBtcInsights = isUnpaidBtcInsightsProbe(row, request);
-  const traceUnpaid = (response: Response, reason: string): Response => {
+  const traceUnpaid = (
+    response: Response,
+    reason: string,
+    rpcMethod?: string,
+  ): Response => {
     if (unpaidBtcInsights) {
-      logUnpaidBtcInsightsProbe(request, response.status, reason);
+      logUnpaidBtcInsightsProbe(request, response.status, reason, rpcMethod);
     }
     return response;
   };
@@ -1734,18 +1743,40 @@ export async function handlePaidSessionRequest(
     if (!allowFreeRate(freeMethodCallerKey(request), freeLimit, nowMs)) {
       return jsonResponse({ error: "rate_limited" }, 429, requestId);
     }
+    // server/discover is MCP-only. An A2A row must not get DiscoverResult
+    // or an unpaid service-credential forward if classification regresses.
+    if (classification.method === "server/discover" && row.kind !== "mcp") {
+      return traceUnpaid(
+        challenge402(row, requestId),
+        "session_continuing",
+        classification.method,
+      );
+    }
     // Overlay / mint-smoke: never mint Keycloak or proxy unpaid discovery
-    // (TA-303). Answer initialize / tools/list / ping locally instead of 404.
-    if (deps.allowFreeForward === false) {
+    // (TA-303). Answer initialize / tools/list / ping locally instead of
+    // 404. btc-insights also answers server/discover locally when free
+    // forward is on: the upstream pin is 2025-06-18 and does not implement
+    // that RPC. Other MCP rows forward it in that case, so they do not
+    // advertise the Bitcoin catalog or protocol 2026-07-28.
+    const localDiscover =
+      classification.method === "server/discover" &&
+      row.kind === "mcp" &&
+      (row.slug === "btc-insights" || deps.allowFreeForward === false);
+    if (localDiscover || deps.allowFreeForward === false) {
       if (!isFreeMcpMethod(classification.method)) {
         return jsonResponse({ error: "method_not_supported" }, 400, requestId);
       }
-      return localFreeMcpResponse({
+      const local = localFreeMcpResponse({
         method: classification.method,
         body: parsed.body,
         allowedTools: row.allowedTools,
         requestId,
+        slug: row.slug,
       });
+      if (unpaidBtcInsights && classification.method === "server/discover") {
+        return traceUnpaid(local, "free_method", classification.method);
+      }
+      return local;
     }
     const upstream = await forwardWithKeycloak();
     if (upstream.status >= 400) {
@@ -1960,7 +1991,11 @@ export async function handlePaidSessionRequest(
   // paying on a continuing method (would let any payer poll/cancel shared
   // Keycloak work).
   if (classification.kind !== "session_opening") {
-    return challenge402(row, requestId);
+    return traceUnpaid(
+      challenge402(row, requestId),
+      "session_continuing",
+      parsed.method.trim(),
+    );
   }
 
   // Mint Keycloak BEFORE payment/settle so IdP failure can cancel settle

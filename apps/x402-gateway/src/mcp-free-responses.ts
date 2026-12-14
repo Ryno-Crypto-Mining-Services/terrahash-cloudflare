@@ -3,8 +3,15 @@
  *
  * Overlay (`allowFreeForward=false`) must never mint Keycloak or proxy to the
  * registry on shared service credentials. Stock MCP clients still need
- * initialize / tools/list / ping / notifications/initialized before they can
- * issue a paid tools/call. Answer those methods from a checked-in snapshot.
+ * initialize / tools/list / ping / notifications/initialized / server/discover
+ * before they can issue a paid tools/call. Answer those methods from a
+ * checked-in snapshot.
+ *
+ * `server/discover` (MCP 2026-07-28) returns DiscoverResult: supported
+ * versions, the tools capability, and server identity. It does not list
+ * tools. Tool definitions stay on `tools/list`. @x402/mcp does not attach
+ * payment or bazaar metadata to that list; payment is the unpaid
+ * `tools/call` result.
  */
 
 import {
@@ -20,7 +27,14 @@ import {
 import { jsonResponse } from "./response";
 
 export type FreeMcpMethod =
-  "initialize" | "ping" | "tools/list" | "notifications/initialized";
+  | "initialize"
+  | "ping"
+  | "tools/list"
+  | "notifications/initialized"
+  | "server/discover";
+
+/** Modern MCP revision that requires `server/discover`. */
+export const MCP_DISCOVER_PROTOCOL_VERSION = "2026-07-28";
 
 /** Synced catalog row, including the example used by Bazaar. */
 export type McpToolDefinition = BtcInsightsTool;
@@ -71,6 +85,34 @@ export function initializeResult(
   };
 }
 
+/**
+ * MCP 2026-07-28 DiscoverResult.
+ * `capabilities.tools` is the tools capability (`{}`), not the tool catalog.
+ *
+ * Only `btc-insights` lists `2026-07-28`. That route's unpaid handshake is
+ * answered here, and the Bazaar indexer opens with that version. Other rows
+ * list the legacy pin only, so a client is not told to continue in a version
+ * this route does not implement.
+ */
+export function discoverResult(slug?: string): Record<string, unknown> {
+  const btcInsights = slug === "btc-insights";
+  return {
+    resultType: "complete",
+    supportedVersions: btcInsights
+      ? [MCP_DISCOVER_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION]
+      : [MCP_PROTOCOL_VERSION],
+    capabilities: { tools: {} },
+    _meta: {
+      "io.modelcontextprotocol/serverInfo": { ...FREE_MCP_SERVER_INFO },
+    },
+    instructions: btcInsights
+      ? "Read-only Bitcoin mining metrics. server/discover, initialize, ping, and tools/list are unpaid. tools/call is paid."
+      : "initialize, ping, and tools/list are unpaid. tools/call is paid.",
+    ttlMs: 3_600_000,
+    cacheScope: "public",
+  };
+}
+
 export function filterToolsSnapshot(
   allowedTools: readonly string[] | undefined,
 ): PublishedMcpTool[] {
@@ -112,6 +154,7 @@ export function localFreeMcpResponse(input: {
   body: Record<string, unknown>;
   allowedTools: readonly string[] | undefined;
   requestId: string;
+  slug?: string;
 }): Response {
   switch (input.method) {
     case "initialize":
@@ -122,16 +165,33 @@ export function localFreeMcpResponse(input: {
       );
     case "ping":
       return jsonResponse(jsonRpcResult(input.body, {}), 200, input.requestId);
-    case "tools/list":
+    case "tools/list": {
+      const tools = filterToolsSnapshot(input.allowedTools);
+      // btc-insights advertises 2026-07-28, so its list result includes the
+      // modern cache fields. Other rows stay the legacy `{ tools }` object.
+      const result =
+        input.slug === "btc-insights"
+          ? {
+              resultType: "complete",
+              tools,
+              ttlMs: 3_600_000,
+              cacheScope: "public",
+            }
+          : { tools };
       return jsonResponse(
-        jsonRpcResult(input.body, {
-          tools: filterToolsSnapshot(input.allowedTools),
-        }),
+        jsonRpcResult(input.body, result),
         200,
         input.requestId,
       );
+    }
     case "notifications/initialized":
       return emptyAcceptedResponse(input.requestId);
+    case "server/discover":
+      return jsonResponse(
+        jsonRpcResult(input.body, discoverResult(input.slug)),
+        200,
+        input.requestId,
+      );
     default: {
       const exhaustive: never = input.method;
       return jsonResponse(
@@ -148,6 +208,7 @@ export function isFreeMcpMethod(method: string): method is FreeMcpMethod {
     method === "initialize" ||
     method === "ping" ||
     method === "tools/list" ||
-    method === "notifications/initialized"
+    method === "notifications/initialized" ||
+    method === "server/discover"
   );
 }

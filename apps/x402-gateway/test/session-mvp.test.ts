@@ -256,6 +256,10 @@ describe("paid-routes schema", () => {
 describe("mcp method classification", () => {
   it("classifies free and session-opening methods", () => {
     expect(classifyMethod("initialize", "mcp").kind).toBe("free");
+    expect(classifyMethod("server/discover", "mcp").kind).toBe("free");
+    expect(classifyMethod("server/discover", "agent").kind).toBe(
+      "session_continuing",
+    );
     expect(classifyMethod("tools/list", "mcp").kind).toBe("free");
     expect(classifyMethod("notifications/initialized", "mcp").kind).toBe(
       "free",
@@ -1237,6 +1241,286 @@ describe("session handler acceptance", () => {
       expect(line).not.toContain("not_a_real_tool");
     } finally {
       info.mockRestore();
+    }
+  });
+
+  it("answers unpaid server/discover and logs the RPC method", async () => {
+    resetUnpaidProbeLogBudgetForTests();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const rows = withPaidRouteEnvOverrides(
+        [
+          enabledRow({
+            slug: "btc-insights",
+            enabled: false,
+            gatewayPath: "/registry/btc-insights/",
+            requiredScope: "mcp-servers-restricted/btc-insights",
+          }),
+        ],
+        { enableBtcInsights: true },
+      );
+      const response = await handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "server/discover",
+            "MCP-Protocol-Version": "2026-07-28",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: "discover-1",
+            method: "server/discover",
+            params: {
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              },
+            },
+          }),
+        }),
+        "rid-discover",
+        {
+          rows,
+          store: new InMemorySessionStore(),
+          forwarder: mockForwarder(() => new Response("forwarded")),
+          idpFor: () => mockIdp(),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+        },
+      );
+      expect(response?.status).toBe(200);
+      expect(response?.headers.get("PAYMENT-REQUIRED")).toBeNull();
+      const body = (await response?.json()) as {
+        id?: string;
+        result?: {
+          resultType?: string;
+          supportedVersions?: string[];
+          capabilities?: { tools?: unknown; resources?: unknown };
+          tools?: unknown;
+          ttlMs?: number;
+          cacheScope?: string;
+          _meta?: Record<string, { name?: string }>;
+        };
+      };
+      expect(body.id).toBe("discover-1");
+      expect(body.result?.resultType).toBe("complete");
+      expect(body.result?.supportedVersions).toContain("2026-07-28");
+      expect(body.result?.supportedVersions).toContain("2025-06-18");
+      expect(body.result?.capabilities?.tools).toEqual({});
+      expect(body.result?.capabilities?.resources).toBeUndefined();
+      expect(body.result?.tools).toBeUndefined();
+      expect(body.result?.ttlMs).toBe(3_600_000);
+      expect(body.result?.cacheScope).toBe("public");
+      expect(
+        body.result?._meta?.["io.modelcontextprotocol/serverInfo"]?.name,
+      ).toBe("terrahash-x402-gateway");
+      const line = info.mock.calls
+        .map((call) => String(call[0]))
+        .find((entry) => entry.includes("event=unpaid_probe"));
+      expect(line).toContain("method=POST");
+      expect(line).toContain("status=200");
+      expect(line).toContain("reason=free_method");
+      expect(line).toContain("rpc=server/discover");
+      expect(line).not.toContain("protocolVersion");
+    } finally {
+      info.mockRestore();
+      resetUnpaidProbeLogBudgetForTests();
+    }
+  });
+
+  it("does not answer unpaid server/discover on an agent route", async () => {
+    let forwarded = 0;
+    let idpCalls = 0;
+    const rows = [
+      enabledRow({
+        kind: "agent",
+        requiredScope: "agents-restricted/dummy-fixture",
+        gatewayPath: "/agents/dummy-fixture",
+      }),
+    ];
+    const discover = () =>
+      new Request("https://worker.test/v1/paid/agent/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "server/discover",
+          "MCP-Protocol-Version": "2026-07-28",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: "discover-agent",
+          method: "server/discover",
+        }),
+      });
+    const idp = new KeycloakClientCredentials({
+      tokenUrl: "http://127.0.0.1:9/token",
+      kind: "agent",
+      scope: "agents-restricted/dummy-fixture",
+      clientSecret: "dummy",
+      fetchImpl: async () => {
+        idpCalls += 1;
+        return new Response(
+          JSON.stringify({ access_token: "kc-token", expires_in: 300 }),
+          { status: 200 },
+        );
+      },
+    });
+    for (const allowFreeForward of [false, undefined] as const) {
+      const response = await handlePaidSessionRequest(
+        discover(),
+        "rid-discover-agent",
+        {
+          rows,
+          store: new InMemorySessionStore(),
+          forwarder: mockForwarder(() => {
+            forwarded += 1;
+            return new Response("forwarded");
+          }),
+          idpFor: () => idp,
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+          ...(allowFreeForward === undefined ? {} : { allowFreeForward }),
+        },
+      );
+      expect(response?.status).toBe(402);
+      const body = (await response?.json()) as {
+        error?: string;
+        result?: { resultType?: string };
+      };
+      expect(body.error).toBe("payment_required");
+      expect(body.result?.resultType).toBeUndefined();
+    }
+    expect(forwarded).toBe(0);
+    expect(idpCalls).toBe(0);
+  });
+
+  it("does not advertise Bitcoin discovery on other MCP routes", async () => {
+    let forwarded = 0;
+    const discover = (path: string) =>
+      new Request(`https://worker.test${path}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "server/discover",
+          "MCP-Protocol-Version": "2026-07-28",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: "discover-other",
+          method: "server/discover",
+        }),
+      });
+    const row = enabledRow({
+      slug: "dummy-fixture",
+      kind: "mcp",
+      gatewayPath: "/dummy-fixture",
+      requiredScope: "mcp-servers-restricted/dummy-fixture",
+      allowedTools: ["fixture_tool"],
+    });
+    const forwardedResponse = await handlePaidSessionRequest(
+      discover("/v1/paid/mcp/dummy-fixture"),
+      "rid-discover-forward",
+      {
+        rows: [row],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => {
+          forwarded += 1;
+          return new Response('{"ok":true}', {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(forwarded).toBe(1);
+    expect(forwardedResponse?.status).toBe(200);
+    const forwardedBody = (await forwardedResponse?.json()) as {
+      result?: { instructions?: string; supportedVersions?: string[] };
+    };
+    expect(forwardedBody.result?.supportedVersions).toBeUndefined();
+    expect(JSON.stringify(forwardedBody)).not.toContain("Bitcoin");
+
+    const local = await handlePaidSessionRequest(
+      discover("/v1/paid/mcp/dummy-fixture"),
+      "rid-discover-overlay",
+      {
+        rows: [row],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(() => {
+          forwarded += 1;
+          return new Response("forwarded");
+        }),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+        allowFreeForward: false,
+      },
+    );
+    expect(forwarded).toBe(1);
+    expect(local?.status).toBe(200);
+    const localBody = (await local?.json()) as {
+      result?: {
+        instructions?: string;
+        supportedVersions?: string[];
+      };
+    };
+    expect(localBody.result?.supportedVersions).toEqual(["2025-06-18"]);
+    expect(localBody.result?.instructions ?? "").not.toContain("Bitcoin");
+  });
+
+  it("logs an unpaid unknown MCP method on the 402", async () => {
+    resetUnpaidProbeLogBudgetForTests();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const rows = withPaidRouteEnvOverrides(
+        [
+          enabledRow({
+            slug: "btc-insights",
+            enabled: false,
+            gatewayPath: "/registry/btc-insights/",
+            requiredScope: "mcp-servers-restricted/btc-insights",
+          }),
+        ],
+        { enableBtcInsights: true },
+      );
+      const response = await handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "prompts/list",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 4,
+            method: "prompts/list",
+          }),
+        }),
+        "rid-unknown-rpc",
+        {
+          rows,
+          store: new InMemorySessionStore(),
+          forwarder: mockForwarder(() => new Response("forwarded")),
+          idpFor: () => mockIdp(),
+          paymentGate: createHeaderMockPaymentGate(),
+          sessionSigningKey: SIGNING_KEY,
+        },
+      );
+      expect(response?.status).toBe(402);
+      const body = (await response?.json()) as { error?: string };
+      expect(body.error).toBe("payment_required");
+      const line = info.mock.calls
+        .map((call) => String(call[0]))
+        .find((entry) => entry.includes("event=unpaid_probe"));
+      expect(line).toContain("status=402");
+      expect(line).toContain("reason=session_continuing");
+      expect(line).toContain("rpc=prompts/list");
+    } finally {
+      info.mockRestore();
+      resetUnpaidProbeLogBudgetForTests();
     }
   });
 

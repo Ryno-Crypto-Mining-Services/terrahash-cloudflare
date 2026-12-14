@@ -339,9 +339,13 @@ describe("btc-insights synced catalog", () => {
       body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
       allowedTools: row.allowedTools,
       requestId: "rid-list",
+      slug: "btc-insights",
     });
     const payload = (await response.json()) as {
       result?: {
+        resultType?: string;
+        ttlMs?: number;
+        cacheScope?: string;
         tools?: Array<{
           name: string;
           description: string;
@@ -355,6 +359,9 @@ describe("btc-insights synced catalog", () => {
         }>;
       };
     };
+    expect(payload.result?.resultType).toBe("complete");
+    expect(payload.result?.ttlMs).toBe(3_600_000);
+    expect(payload.result?.cacheScope).toBe("public");
     const tools = payload.result?.tools ?? [];
     expect(tools.map((tool) => tool.name)).toEqual(row.allowedTools);
     expect(filterToolsSnapshot(row.allowedTools)).toEqual(tools);

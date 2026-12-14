@@ -28,6 +28,12 @@ const FREE_MCP = new Set([
 ]);
 
 /**
+ * MCP 2026-07-28 discovery. Free on `kind=mcp` only. A2A rows must not
+ * receive the MCP DiscoverResult or skip the session path for this method.
+ */
+const MCP_ONLY_FREE = new Set(["server/discover"]);
+
+/**
  * A2A task get/poll/cancel and other non-opening methods require a valid
  * Layer B JWT (session_continuing). Payment alone must not open a grant
  * on these methods — see session-handler.
@@ -62,15 +68,18 @@ export function classifyMethod(
   kind: "mcp" | "agent",
 ): MethodClass {
   const normalized = method.trim();
-  if (FREE_MCP.has(normalized)) {
+  if (
+    FREE_MCP.has(normalized) ||
+    (kind === "mcp" && MCP_ONLY_FREE.has(normalized))
+  ) {
     return { kind: "free", method: normalized };
   }
   if (SESSION_OPENING.has(normalized)) {
     return { kind: "session_opening", method: normalized };
   }
   // tasks/get|cancel|status|resubscribe, notifications/cancelled|progress,
-  // and other methods require an existing Layer B session.
-  void kind;
+  // server/discover on A2A, and other methods require an existing Layer B
+  // session. Payment alone must not open a grant.
   return { kind: "session_continuing", method: normalized };
 }
 
