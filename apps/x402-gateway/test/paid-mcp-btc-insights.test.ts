@@ -210,6 +210,51 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
     }
   });
 
+  it("answers unpaid server/discover without an IdP mint", async () => {
+    const response = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "Mcp-Method": "server/discover",
+          "MCP-Protocol-Version": "2026-07-28",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: "discover-1",
+          method: "server/discover",
+          params: {
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientInfo": {
+                name: "CoinbaseBazaarDiscovery",
+                version: "1.0",
+              },
+            },
+          },
+        }),
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("PAYMENT-REQUIRED")).toBeNull();
+    expect(response.headers.get("mcp-session-id")).toBeNull();
+    const body = (await response.json()) as {
+      result?: {
+        resultType?: string;
+        supportedVersions?: string[];
+        capabilities?: { tools?: unknown };
+        tools?: unknown;
+      };
+    };
+    expect(body.result?.resultType).toBe("complete");
+    expect(body.result?.supportedVersions).toContain("2026-07-28");
+    expect(body.result?.capabilities?.tools).toEqual({});
+    expect(body.result?.tools).toBeUndefined();
+    expect(tokenProbes).toHaveLength(0);
+  });
+
   it("answers the indexer handshake with or without Mcp-Session-Id", async () => {
     for (const sessionId of [undefined, "indexer-session"] as const) {
       const headers: Record<string, string> = {

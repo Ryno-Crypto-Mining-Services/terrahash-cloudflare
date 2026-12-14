@@ -25,6 +25,9 @@ const FREE_MCP = new Set([
   "ping",
   "tools/list",
   "notifications/initialized",
+  // MCP 2026-07-28: servers MUST implement this before any other RPC.
+  // It advertises versions and capabilities. It is not a paid tool call.
+  "server/discover",
 ]);
 
 /**

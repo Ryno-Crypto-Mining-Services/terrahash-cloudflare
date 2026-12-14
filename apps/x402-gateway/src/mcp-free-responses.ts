@@ -3,8 +3,15 @@
  *
  * Overlay (`allowFreeForward=false`) must never mint Keycloak or proxy to the
  * registry on shared service credentials. Stock MCP clients still need
- * initialize / tools/list / ping / notifications/initialized before they can
- * issue a paid tools/call. Answer those methods from a checked-in snapshot.
+ * initialize / tools/list / ping / notifications/initialized / server/discover
+ * before they can issue a paid tools/call. Answer those methods from a
+ * checked-in snapshot.
+ *
+ * `server/discover` (MCP 2026-07-28) returns DiscoverResult: supported
+ * versions, the tools capability, and server identity. It does not list
+ * tools. Tool definitions stay on `tools/list`. @x402/mcp does not attach
+ * payment or bazaar metadata to that list; payment is the unpaid
+ * `tools/call` result.
  */
 
 import {
@@ -20,7 +27,14 @@ import {
 import { jsonResponse } from "./response";
 
 export type FreeMcpMethod =
-  "initialize" | "ping" | "tools/list" | "notifications/initialized";
+  | "initialize"
+  | "ping"
+  | "tools/list"
+  | "notifications/initialized"
+  | "server/discover";
+
+/** Modern MCP revision that requires `server/discover`. */
+export const MCP_DISCOVER_PROTOCOL_VERSION = "2026-07-28";
 
 /** Synced catalog row, including the example used by Bazaar. */
 export type McpToolDefinition = BtcInsightsTool;
@@ -68,6 +82,25 @@ export function initializeResult(
     protocolVersion: negotiatedProtocolVersion(body),
     capabilities: { tools: {} },
     serverInfo: { ...FREE_MCP_SERVER_INFO },
+  };
+}
+
+/**
+ * MCP 2026-07-28 DiscoverResult.
+ * `capabilities.tools` is the tools capability (`{}`), not the tool catalog.
+ */
+export function discoverResult(): Record<string, unknown> {
+  return {
+    resultType: "complete",
+    supportedVersions: [MCP_DISCOVER_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION],
+    capabilities: { tools: {} },
+    _meta: {
+      "io.modelcontextprotocol/serverInfo": { ...FREE_MCP_SERVER_INFO },
+    },
+    instructions:
+      "Read-only Bitcoin mining metrics. server/discover, initialize, ping, and tools/list are unpaid. tools/call is paid.",
+    ttlMs: 3_600_000,
+    cacheScope: "public",
   };
 }
 
@@ -132,6 +165,12 @@ export function localFreeMcpResponse(input: {
       );
     case "notifications/initialized":
       return emptyAcceptedResponse(input.requestId);
+    case "server/discover":
+      return jsonResponse(
+        jsonRpcResult(input.body, discoverResult()),
+        200,
+        input.requestId,
+      );
     default: {
       const exhaustive: never = input.method;
       return jsonResponse(
@@ -148,6 +187,7 @@ export function isFreeMcpMethod(method: string): method is FreeMcpMethod {
     method === "initialize" ||
     method === "ping" ||
     method === "tools/list" ||
-    method === "notifications/initialized"
+    method === "notifications/initialized" ||
+    method === "server/discover"
   );
 }
