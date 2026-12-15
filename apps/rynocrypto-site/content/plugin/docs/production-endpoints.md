@@ -29,12 +29,17 @@ admin diagnostics. They are not the customer front door.
 | Paid MCP path | `POST https://x402.rynocrypto.com/v1/paid/mcp/btc-insights` |
 | Unpaid challenge | HTTP **402** + Exact payment required |
 | Network | `eip155:8453` (Base mainnet) |
-| Amount | `10000` atomic USDC (**$0.01**) |
+| Amount | `10000` atomic USDC (**$0.01**) for a 1-hour session of 10 `tools/call` (**$0.001** per call) |
+| Session token | Worker response header `X-TerraHash-Session-Token` (signed); send on later calls |
+| Free methods | `initialize`, `tools/list`, `ping` (answered by the gateway) |
+| Paid methods | `tools/call` only |
+| Clients | Stock streamable-HTTP MCP (`Accept: application/json, text/event-stream`) |
 | payTo | seller address ending in `CaC4` (last-4 only in docs) |
 
-Product HTTP routes (for example `GET /v1/paid/insights/network-overview`) use a
-**different** Exact amount (`10000` / **$0.01**) when challenged. That path is
-**not** the open-for-business definition for this connector.
+Product HTTP routes (for example `GET /v1/paid/insights/network-overview`) also
+challenge Exact `10000` / **$0.01**. That is a **different path** (product HTTP
+settle, not a paid MCP session) and is **not** the open-for-business definition
+for this connector.
 
 ## Paid `tools/call` shape
 

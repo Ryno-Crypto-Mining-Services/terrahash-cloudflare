@@ -10,6 +10,9 @@ speaks MCP `2025-06-18` only and stops if a server answers with another
 revision. It is read-only. HTTP 402 is detect-and-stop: the client does not
 pay, move funds, or log keys or credential values.
 
+Agent docs: <https://discovery.rynocrypto.com/>. The BTC Insights skill on
+that site is `/skills/terrahash-btc-insights/SKILL.md`.
+
 ## Services and skills
 
 | Service | What the skills call | Skill |
@@ -21,8 +24,17 @@ pay, move funds, or log keys or credential values.
 | BTC Insights MCP | `get_current_hashprice`, `get_hashprice` | `btc-hashprice-read` |
 | BTC Insights MCP | `get_network_overview` | `btc-network-overview` |
 | Autopilot A2A 0.3.0 | `message/send`, `tasks/get` | `connect-autopilot-a2a` |
+| Agentic Market listing | Find the listing, then use the skills above | `discover-terrahash-listing` |
 
 Skill files live in `plugins/terrahash-autopilot/skills/<name>/SKILL.md`.
+
+Listing: <https://agentic.market/services/x402-rynocrypto-com>
+
+That page is the Agentic Market record for `x402.rynocrypto.com`. The listed
+endpoint is the production paid MCP path
+`POST https://x402.rynocrypto.com/v1/paid/mcp/btc-insights`. The listing
+publishes an average of **$0.01** per request. `discover-terrahash-listing`
+sends an installing agent to that page and then to the skills in the table.
 
 The client also allowlists these BTC Insights read-only tools. This
 repository has no dedicated skill for them: `get_hashprice_volatility`,
@@ -85,7 +97,14 @@ from that page (or loopback for local demos).
 | Autopilot MCP `network_market_brief` | Not published |
 | Autopilot A2A `message/send` and `tasks/get` | Not published |
 | Free registry BTC Insights MCP | No x402 charge on the registry path |
-| Paid MCP `POST /v1/paid/mcp/btc-insights` (production) | Exact **10000** atomic USDC (**$0.01**) on `eip155:8453`, payTo ending `CaC4` |
+| Paid MCP `POST /v1/paid/mcp/btc-insights` (production) | Exact **10000** atomic USDC (**$0.01**) on `eip155:8453` buys a 1-hour session of 10 `tools/call` (**$0.001** per call); payTo ending `CaC4` |
+| Same path on the Agentic Market listing | Average **$0.01** per request, as published at <https://agentic.market/services/x402-rynocrypto-com> |
+
+`initialize`, `tools/list`, and `ping` are free (gateway). Only `tools/call`
+is paid. After payment, the Worker returns a signed session token in
+`X-TerraHash-Session-Token`; send that header on later calls. Stock
+streamable-HTTP MCP clients (`Accept: application/json, text/event-stream`)
+are supported.
 
 Product HTTP unpaid challenges use **10000** atomic (**$0.01**). That is a
 separate path and is not the open-for-business definition for this plugin.

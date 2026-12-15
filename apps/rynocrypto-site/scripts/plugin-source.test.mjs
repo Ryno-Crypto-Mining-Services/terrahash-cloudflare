@@ -106,7 +106,7 @@ test("portable source snapshot pins README, all ten docs and Python metadata", (
     "verifiedDate",
   ]);
   assert.equal(source.sha, SOURCE_SHA);
-  assert.equal(source.shortSha, "6adff2e");
+  assert.equal(source.shortSha, "2be9c02");
   assert.equal(source.verifiedDate, VERIFIED_DATE);
 });
 
@@ -293,7 +293,7 @@ test("content carries complete service and host evidence, prices and safety boun
     "10000",
     "$0.01",
     "2026-12-09",
-    "2026-12-13",
+    "2026-12-15",
     "Not published",
     "publishable: false",
     "2025-06-18",

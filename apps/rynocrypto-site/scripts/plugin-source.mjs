@@ -3,14 +3,14 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const SOURCE_SHA = "6adff2eb09bef6488f9024385382970a664aab35";
-export const VERIFIED_DATE = "2026-12-13";
+export const SOURCE_SHA = "2be9c02a1b14d21983f297b6f4c6599cf5bd9773";
+export const VERIFIED_DATE = "2026-12-15";
 export const PROMPT_HASH =
   "e75513a9d0dc385711d43f258cf8ca2eee801ca35b352d4a7eeb58ef8ddb0c06";
 export const PROMPT_BYTES = 643;
 export const SOURCE_HASHES = Object.freeze({
   "README.md":
-    "cf56bcb1be138d621aef122b7fcf0c4cf7ba1b785e31db0a3756e309b8be57d1",
+    "ae920bfe7b36ae5744c66fb21d53f9603df0a13338dba6ad7915c1cc3d3a2c44",
   "docs/chatgpt.md":
     "46ca8d059f6f7cb8f8603f70144f7ae777e7532479f09d1db1383c182e9e872b",
   "docs/endpoints.md":
@@ -24,13 +24,13 @@ export const SOURCE_HASHES = Object.freeze({
   "docs/openclaw.md":
     "fd6ed485b0e42c3a94dfaaabefb385f083d08a97fe857a1a9da9efda4f34645c",
   "docs/production-endpoints.md":
-    "2a3f175247d4f426f8608da6a2e916d94d530ced7425a877dbf54fc4eced959d",
+    "229fa568fc6e60040022e45100df745b28eb10fd69fcd0e2e762e269a2b296cf",
   "docs/protocol-pins.md":
     "ea35128105139d7cc796ac1b84d17d28a977e49b264bd31b269214cb10773a52",
   "docs/security-and-provenance.md":
     "6fdd3a5a60280287a4a8dfb87047f3a4811f47b45743a65de858a801cbcc8103",
   "docs/x402-wallet.md":
-    "bfe5fcb25214012b486850b853229db8134e816752ff1f137a151f483690f866",
+    "2ca93dbb8f85f31086bbade32e0dae31aafe01967b3e683db497536a2959cb5b",
   "plugins/terrahash-autopilot/pyproject.toml":
     "2aec746232a22f0309be838da0dbde431e351ce0d137a1f4dc8ce27886e24ea9",
 });
@@ -265,7 +265,7 @@ ${section(
 ${code("install-pip", block(readme.slice(readme.indexOf("## Install")), "sh"))}
 <p>The command above is copied verbatim from the pinned README. Its Git install URL follows the repository default branch; the documentation snapshot on this page is pinned, not the package fetched by that command.</p>
 <h3 id="agent-prompt">Agent prompt</h3>
-<p>Copy the complete source prompt into the host agent. Text stays selectable if copying is unavailable. SHA-256: <code>${source.promptHash}</code>. This prompt is the discovery quickstart. It is not the prompt text from commit <code>${source.sha}</code>.</p>
+<p>Copy the complete source prompt into the host agent. Text stays selectable if copying is unavailable. SHA-256: <code>${source.promptHash}</code>.</p>
 ${code("install-agent-prompt", source.prompt, "Copy prompt")}`,
 )}
 ${section(
