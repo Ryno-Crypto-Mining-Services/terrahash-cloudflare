@@ -14,24 +14,24 @@ retail Coinbase MCP curated-catalog acceptance.
 
 ## What this Worker is
 
-| Concern                                                                                       | Owner                                                                            |
-| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Interim 402 / verify / settle on `x402.rynocrypto.com` (canonical; legacy `terrahash-x402.*`) | **CDP Path B** — this Worker as resource server; Coinbase CDP hosted facilitator |
-| Bazaar discovery metadata                                                                     | Declared on diagnostic ping via `@x402/extensions/bazaar` (indexing external)    |
-| Future zone 402 / settle / `PAYMENT-CONTEXT` mint                                             | Cloudflare **Monetization Gateway** (Path A) — not this Worker                   |
-| Autopilot paid invoke + origin auth                                                           | `apps/edge-gateway` → nexus origin                                               |
-| Entitlement ledger                                                                            | Autopilot `packages/entitlement`                                                 |
-| Free health                                                                                   | `GET /healthz`                                                                   |
+| Concern                                                                                       | Owner                                                                              |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Interim 402 / verify / settle on `x402.rynocrypto.com` (canonical; legacy `terrahash-x402.*`) | **CDP Path B** — this Worker as resource server; Coinbase CDP hosted facilitator   |
+| Bazaar discovery metadata                                                                     | Paid MCP btc-insights (and the product route when armed). Diagnostic ping omits it |
+| Future zone 402 / settle / `PAYMENT-CONTEXT` mint                                             | Cloudflare **Monetization Gateway** (Path A) — not this Worker                     |
+| Autopilot paid invoke + origin auth                                                           | `apps/edge-gateway` → nexus origin                                                 |
+| Entitlement ledger                                                                            | Autopilot `packages/entitlement`                                                   |
+| Free health                                                                                   | `GET /healthz`                                                                     |
 
 ## Modes
 
-| `X402_SETTLE_MODE`        | Secrets / flags                      | Behavior                                                                           |
-| ------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------- |
-| `stub` (Wrangler default) | any                                  | Health only; paid paths `404`; **no settle**                                       |
-| `cdp`                     | incomplete / mainnet without opt-in  | `/v1/paid/ping` → `503`                                                            |
-| `cdp`                     | complete (testnet or mainnet+opt-in) | `GET /v1/paid/ping` gated by x402 exact USDC via CDP + Bazaar metadata             |
-| any                       | product dual flags off (default)     | `GET /v1/paid/insights/network-overview` → `≥400` / `503` (no settle registration) |
-| `cdp`                     | product dual flags on + secrets      | Product route settle-registered at `X402_PRODUCT_PRICE`; live Option B delivery    |
+| `X402_SETTLE_MODE`        | Secrets / flags                      | Behavior                                                                                                        |
+| ------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `stub` (Wrangler default) | any                                  | Health only; paid paths `404`; **no settle**                                                                    |
+| `cdp`                     | incomplete / mainnet without opt-in  | `/v1/paid/ping` → `503`                                                                                         |
+| `cdp`                     | complete (testnet or mainnet+opt-in) | `GET /v1/paid/ping` gated by x402 exact USDC via CDP, no Bazaar extension. `*.workers.dev` `/v1/paid/*` → `404` |
+| any                       | product dual flags off (default)     | `GET /v1/paid/insights/network-overview` → `≥400` / `503` (no settle registration)                              |
+| `cdp`                     | product dual flags on + secrets      | Product route settle-registered at `X402_PRODUCT_PRICE`; live Option B delivery                                 |
 
 Product price is **`X402_PRODUCT_PRICE`** (default `$0.01`, founder-approved
 Sepolia intro) and is **distinct** from diagnostic ping **`X402_PRICE`**.
@@ -495,7 +495,8 @@ reporting is enabled and intake fails, grant create still fail-closes.
 | production      | `terrahash-x402-gateway-production` | `e6537b26b3f9444de8e670aa4442fd6e` |
 
 Staging/production set `workers_dev: true` so operators keep
-`*.elvis-nuno.workers.dev`. Production also declares a Workers custom-domain
+`*.elvis-nuno.workers.dev` for `/healthz`. `/v1/paid/*` returns 404 on that
+host. Production also declares a Workers custom-domain
 route for canonical `x402.rynocrypto.com` (apply gated — see
 [`docs/runbooks/x402-public-hostname.md`](./runbooks/x402-public-hostname.md)).
 

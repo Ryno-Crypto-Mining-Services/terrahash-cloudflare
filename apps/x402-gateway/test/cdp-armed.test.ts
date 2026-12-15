@@ -52,13 +52,15 @@ describe("x402 gateway Worker (cdp armed, mocked facilitator supported)", () => 
     resetPaidAppCacheForTests();
   });
 
-  it("returns 402 (not 500) for unpaid paid-ping with bazaar metadata", async () => {
+  it("returns 402 for unpaid paid-ping without bazaar metadata", async () => {
     const response = await SELF.fetch("https://worker.test/v1/paid/ping");
     expect(response.status).toBe(402);
     expect(response.headers.get("X-Request-ID")).toBeTruthy();
     expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
     const bodyText = await response.text();
     expect(bodyText).not.toMatch(/Payment verified and settled/i);
+    expect(bodyText).not.toContain('"bazaar"');
+    expect(bodyText).not.toContain("discoverable");
 
     const paymentRequired =
       response.headers.get("PAYMENT-REQUIRED") ||
@@ -67,10 +69,10 @@ describe("x402 gateway Worker (cdp armed, mocked facilitator supported)", () => 
     expect(
       decoded.x402Version === 2 || decoded.x402Version === "2",
     ).toBeTruthy();
-    const extensions = decoded.extensions as
-      { bazaar?: { info?: unknown; schema?: unknown } } | undefined;
-    expect(extensions?.bazaar?.info).toBeTruthy();
-    expect(extensions?.bazaar?.schema).toBeTruthy();
+    const extensions = decoded.extensions as { bazaar?: unknown } | undefined;
+    expect(extensions?.bazaar).toBeUndefined();
+    expect(JSON.stringify(decoded)).not.toContain('"bazaar"');
+    expect(JSON.stringify(decoded)).not.toContain("discoverable");
     const accepts = decoded.accepts as
       Array<{ description?: string }> | undefined;
     if (Array.isArray(accepts) && accepts[0]?.description) {
@@ -81,6 +83,44 @@ describe("x402 gateway Worker (cdp armed, mocked facilitator supported)", () => 
         PAID_PING_DESCRIPTION.slice(0, 24),
       );
     }
+  });
+
+  it("keeps the canonical host payable and hides paid paths on workers.dev", async () => {
+    const canonical = await SELF.fetch(
+      "https://x402.rynocrypto.com/v1/paid/ping",
+    );
+    expect(canonical.status).toBe(402);
+    const canonicalHeader =
+      canonical.headers.get("PAYMENT-REQUIRED") ||
+      canonical.headers.get("payment-required");
+    expect(
+      JSON.stringify(decodePaymentRequired(canonicalHeader)),
+    ).not.toContain('"bazaar"');
+
+    const workersDev = await SELF.fetch(
+      "https://terrahash-x402-gateway-production.elvis-nuno.workers.dev/v1/paid/ping",
+    );
+    expect(workersDev.status).toBe(404);
+    expect(workersDev.headers.get("PAYMENT-REQUIRED")).toBeNull();
+    expect(workersDev.headers.get("payment-required")).toBeNull();
+    expect(await workersDev.text()).toBe("Not Found");
+
+    const encoded = await SELF.fetch("https://foo.workers.dev/v1/paid%2Fping");
+    expect(encoded.status).toBe(404);
+
+    const lookalike = await SELF.fetch("https://notworkers.dev/v1/paid/ping");
+    expect(lookalike.status).toBe(402);
+
+    const health = await SELF.fetch(
+      "https://terrahash-x402-gateway-production.elvis-nuno.workers.dev/healthz",
+    );
+    expect(health.status).toBe(200);
+
+    const productOnDev = await SELF.fetch(
+      "https://staging.example.workers.dev/v1/paid/insights/network-overview",
+    );
+    expect(productOnDev.status).toBe(404);
+    expect(productOnDev.headers.get("PAYMENT-REQUIRED")).toBeNull();
   });
 
   it("keeps proposed product fail-closed without settle registration", async () => {

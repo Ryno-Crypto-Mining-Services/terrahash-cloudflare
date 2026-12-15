@@ -17,7 +17,7 @@ cluster infrastructure remains outside this repository.
 example, plus an optional allowlisted Autopilot origin proxy when configured.
 `apps/x402-gateway` replaces the legacy `terrahash-x402-worker-production`
 Worker. Default mode is a health stub (`X402_SETTLE_MODE=stub`). Interim
-**Coinbase CDP Path B** can arm `GET /v1/paid/ping` (Bazaar metadata included)
+**Coinbase CDP Path B** can arm `GET /v1/paid/ping` (no Bazaar listing metadata)
 when secrets are set; settle stays default-off. Proposed product
 `GET /v1/paid/insights/network-overview` is fail-closed. Billable MG Path A
 settle stays founder-gated. See [`docs/x402-gateway.md`](docs/x402-gateway.md),

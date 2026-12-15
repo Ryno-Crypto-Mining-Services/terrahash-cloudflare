@@ -99,12 +99,13 @@ curl -sS -D /tmp/brand-mcp.hdr -o /tmp/brand-mcp.body \
 curl -sS -D - -o /tmp/dev-healthz.body -A "$UA" "$DEV/healthz"
 ```
 
-| Probe                  | Pass                                                                                               |
-| ---------------------- | -------------------------------------------------------------------------------------------------- |
-| Brand `/healthz`       | **200**; `service=x402-gateway`; `x402_settle_mode=cdp`                                            |
-| Brand unpaid product   | **402** + `PAYMENT-REQUIRED`; network `eip155:8453`; amount `10000`; payTo last-4 `CaC4`           |
-| Brand unpaid MCP       | **402** + `PAYMENT-REQUIRED`; network `eip155:8453`; amount `10000` (`$0.01`); payTo last-4 `CaC4` |
-| workers.dev `/healthz` | Still **200** (workers.dev not disabled)                                                           |
+| Probe                    | Pass                                                                                               |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| Brand `/healthz`         | **200**; `service=x402-gateway`; `x402_settle_mode=cdp`                                            |
+| Brand unpaid product     | **402** + `PAYMENT-REQUIRED`; network `eip155:8453`; amount `10000`; payTo last-4 `CaC4`           |
+| Brand unpaid MCP         | **402** + `PAYMENT-REQUIRED`; network `eip155:8453`; amount `10000` (`$0.01`); payTo last-4 `CaC4` |
+| workers.dev `/healthz`   | Still **200** (workers.dev not disabled)                                                           |
+| workers.dev `/v1/paid/*` | **404**. Paid routes are not answered on workers.dev.                                              |
 
 **Hard HOLDs:** no settle / `INITIATE` / payment signature; no paid MCP spend;
 no apex/`www` / Tunnel hostname edits; no Worker settings PATCH unless a

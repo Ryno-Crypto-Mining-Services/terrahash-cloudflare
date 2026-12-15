@@ -27,14 +27,14 @@ no network calls. CORS is not enabled. Static assets do not bypass the Worker:
 
 ### x402-gateway
 
-| Request                                                 | Behavior                                                                                                                  |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `GET /healthz`                                          | `200` with `status`, `service`, MG mode, settle mode (no credential/arming booleans).                                     |
-| Other methods on `/healthz`                             | `405`, `Allow: GET`.                                                                                                      |
-| `GET /v1/paid/ping`                                     | Stub: `404`. CDP mode without secrets: `503`. CDP armed: x402 exact paywall + Bazaar metadata.                            |
-| `GET /v1/paid/insights/network-overview`                | Stub: `404`. CDP + flags off: `503` fail-closed. Dual product flags on: settle-registered Option B.                       |
-| `POST /v1/paid/{mcp\|agent}/:slug`                      | Stub/default: `404`. Enabled price-table rows + armed deps: per-session sale (ADR); unknown/disabled stay `404` (no 402). |
-| Every other path (incl. `/payments`, `/v1/invocations`) | Consistent `404`.                                                                                                         |
+| Request                                                 | Behavior                                                                                                                                               |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /healthz`                                          | `200` with `status`, `service`, MG mode, settle mode (no credential/arming booleans).                                                                  |
+| Other methods on `/healthz`                             | `405`, `Allow: GET`.                                                                                                                                   |
+| `GET /v1/paid/ping`                                     | Stub or `*.workers.dev` host: `404`. CDP without secrets: `503`. CDP armed on another host: x402 exact paywall, no Bazaar extension.                   |
+| `GET /v1/paid/insights/network-overview`                | Stub: `404`. CDP + flags off: `503` fail-closed. Dual product flags on: settle-registered Option B.                                                    |
+| `POST /v1/paid/{mcp\|agent}/:slug`                      | `*.workers.dev` host: `404`. Stub/default: `404`. Enabled price-table rows + armed deps: per-session sale (ADR); unknown/disabled stay `404` (no 402). |
+| Every other path (incl. `/payments`, `/v1/invocations`) | Consistent `404`.                                                                                                                                      |
 
 No static assets, no open/caller-directed origin proxy (`ORIGIN_BASE_URL`
 forbidden), no CORS, no homemade facilitator. Allowlisted registry forward for

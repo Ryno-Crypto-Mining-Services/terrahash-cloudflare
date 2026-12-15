@@ -5,8 +5,12 @@ tracks Worker-local behavior.
 
 ## Local behavior
 
-- `apps/x402-gateway/src/discovery.ts` declares `extensions.bazaar` for
-  `GET /v1/paid/ping` via `@x402/extensions/bazaar`.
+- Diagnostic `GET /v1/paid/ping` does **not** declare `extensions.bazaar`.
+  `@x402/extensions` v2 has no spec `discoverable: false` field (that key
+  fails validation), so the route omits the extension. A settle of the ping
+  therefore has no discovery metadata for CDP to catalog. Paid paths on a
+  `*.workers.dev` host return **404** before any 402, so that host cannot
+  be settled or indexed. `/healthz` on workers.dev stays **200**.
 - Paid MCP session `POST /v1/paid/mcp/btc-insights` unpaid 402 challenges
   include a **per-tool MCP** Bazaar extension on the `PAYMENT-REQUIRED`
   payload via `createPaymentRequiredResponse(..., paidMcpBtcInsightsBazaarExtensions(toolName))`
@@ -177,6 +181,8 @@ is not a paid call to this gateway. Do not run it from tests.
 Declaring metadata does **not** index the resource. The CDP Bazaar indexer
 keys entries by (`resource.url`, `toolName`), builds them from the 402
 extension, and indexes only after a successful facilitator **settle**.
+The diagnostic ping omits that extension, so settling it does not catalog
+the ping URL. Paid MCP btc-insights metadata, price, and payTo are unchanged.
 Do not run live settle or `/validate` without separate authorization.
 
 After settle, the Worker logs `event=bazaar_extension` with the facilitator

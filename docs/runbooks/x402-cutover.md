@@ -133,8 +133,10 @@ npx wrangler secret put CDP_FACILITATOR_ENDPOINT --name terrahash-x402-gateway-p
    explicit founder OK. For Base mainnet (`eip155:8453`) also set
    `X402_MAINNET_OPT_IN=true`. Prefer Sepolia (`eip155:84532`) for first live
    tests. **Do not enable live settle casually.**
-7. Bazaar: metadata is already declared on `/v1/paid/ping`; indexing still
-   needs one successful CDP settle against the public URL (authorized separately).
+7. Bazaar: diagnostic `/v1/paid/ping` does not declare discovery metadata, so
+   settling it does not catalog that URL. Paid MCP btc-insights still declares
+   per-tool metadata on `x402.rynocrypto.com`. Indexing remains external and
+   needs a successful CDP settle (authorized separately). Do not settle here.
 8. Production product HTTP: Gate B1 removes the Base-mainnet code hard-close so
    dual `X402_PRODUCT_*` flags + `X402_MAINNET_OPT_IN` can unpaid-**402** on
    `eip155:8453`. Checked-in Wrangler production vars may still pin product

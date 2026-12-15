@@ -78,5 +78,26 @@ describe("x402 gateway Worker (mainnet product armed, unpaid 402)", () => {
       response.headers.get("PAYMENT-REQUIRED") ||
       response.headers.get("payment-required");
     expect(paymentRequired).toBeTruthy();
+    const decoded = decodePaymentRequired(paymentRequired);
+    expect(JSON.stringify(decoded)).not.toContain('"bazaar"');
+  });
+
+  it("404s paid paths on workers.dev while the product route stays discoverable elsewhere", async () => {
+    const hidden = await SELF.fetch(
+      "https://terrahash-x402-gateway-production.elvis-nuno.workers.dev/v1/paid/insights/network-overview",
+    );
+    expect(hidden.status).toBe(404);
+    expect(hidden.headers.get("PAYMENT-REQUIRED")).toBeNull();
+
+    const product = await SELF.fetch(
+      `https://x402.rynocrypto.com${PAID_PRODUCT_PATH}`,
+    );
+    expect(product.status).toBe(402);
+    const paymentRequired =
+      product.headers.get("PAYMENT-REQUIRED") ||
+      product.headers.get("payment-required");
+    expect(JSON.stringify(decodePaymentRequired(paymentRequired))).toContain(
+      '"bazaar"',
+    );
   });
 });

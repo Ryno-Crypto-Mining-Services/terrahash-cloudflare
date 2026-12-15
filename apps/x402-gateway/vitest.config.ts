@@ -30,6 +30,7 @@ export default defineConfig({
           include: [
             "test/env.test.ts",
             "test/discovery.test.ts",
+            "test/paid-host.test.ts",
             "test/option-b-contract.test.ts",
             "test/product-delivery.test.ts",
             "test/public-chain.test.ts",

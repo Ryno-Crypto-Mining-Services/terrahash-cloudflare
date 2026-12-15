@@ -53,6 +53,7 @@ import {
   type WorkerEnv,
 } from "./env";
 import { healthPayload } from "./health";
+import { paidRouteBlockedOnWorkersDev } from "./paid-host";
 import {
   defaultKeycloakClientId,
   KeycloakClientCredentials,
@@ -170,6 +171,12 @@ async function handleFetch(
       200,
       requestId,
     );
+  }
+
+  // workers.dev stays up for /healthz. Paid paths 404 there so a settle
+  // cannot catalog that host. x402.rynocrypto.com is unchanged.
+  if (paidRouteBlockedOnWorkersDev(request)) {
+    return textResponse("Not Found", 404, requestId);
   }
 
   if (settleMode(env) === "cdp") {

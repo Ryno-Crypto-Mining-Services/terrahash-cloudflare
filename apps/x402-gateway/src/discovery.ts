@@ -2,6 +2,11 @@
  * Bazaar discovery metadata — single source of truth for route descriptions
  * and `extensions.bazaar` declarations used by CDP Path B.
  *
+ * Diagnostic `GET /v1/paid/ping` stays payable and omits `extensions`.
+ * CDP catalogs a resource when a settled payload echoes `extensions.bazaar`.
+ * The v2 bazaar object has no spec `discoverable` flag (that field fails
+ * validation), so omission is how this Worker marks the ping non-discoverable.
+ *
  * Indexing still requires a real settled payment through the CDP facilitator
  * after public deploy; declaring metadata alone does not establish Milestone B.
  */
@@ -418,15 +423,6 @@ export const PAID_PRODUCT_OUTPUT_EXAMPLE = {
   ],
 } as const;
 
-export function paidPingBazaarExtensions() {
-  return declareHttpGetDiscovery({
-    method: "GET",
-    output: {
-      example: { ...PAID_PING_OUTPUT_EXAMPLE },
-    },
-  });
-}
-
 export function paidProductBazaarExtensions() {
   return declareHttpGetDiscovery({
     method: "GET",
@@ -478,7 +474,6 @@ export function buildPaidPingRouteConfig(accepts: PaidRouteAccepts) {
       accepts,
       description: PAID_PING_DESCRIPTION,
       mimeType: "application/json",
-      extensions: paidPingBazaarExtensions(),
     },
   };
 }
