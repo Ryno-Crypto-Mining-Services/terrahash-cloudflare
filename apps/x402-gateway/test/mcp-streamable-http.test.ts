@@ -412,8 +412,52 @@ describe("overlay handshake via session handler", () => {
       overlayDeps(),
     );
     expect(res?.status).toBe(400);
-    const body = (await res?.json()) as { error?: string };
-    expect(body.error).toBe("tools_call_name_not_allowed");
+    const body = (await res?.json()) as {
+      jsonrpc?: string;
+      id?: number;
+      error?: { code?: number; message?: string; data?: { fields?: string[] } };
+    };
+    expect(body.jsonrpc).toBe("2.0");
+    expect(body.id).toBe(1);
+    expect(body.error?.code).toBe(-32602);
+    expect(body.error?.message).toBe("Unknown tool execute_payment");
+    expect(body.error?.data?.fields).toContain("name");
+    expect(res?.headers.get("PAYMENT-REQUIRED")).toBeNull();
+  });
+
+  it("initialize on the bare path and on ?tool= stays free", async () => {
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "initialize",
+      params: {
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: "c", version: "1" },
+      },
+    });
+    for (const url of [
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_overview",
+    ]) {
+      const res = await handlePaidSessionRequest(
+        new Request(url, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            Accept: COMBINED_ACCEPT,
+          },
+          body,
+        }),
+        "rid-init-free",
+        overlayDeps(),
+      );
+      expect(res?.status, url).toBe(200);
+      const payload = (await res?.json()) as {
+        result?: { serverInfo?: { name?: string } };
+      };
+      expect(payload.result?.serverInfo?.name).toBe("terrahash-x402-gateway");
+    }
   });
 });
 

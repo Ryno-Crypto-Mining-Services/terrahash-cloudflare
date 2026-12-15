@@ -48,10 +48,10 @@ export const PAID_PRODUCT_DESCRIPTION =
 /**
  * Paid MCP session sale (`POST /v1/paid/mcp/btc-insights`).
  * Bazaar uses the MCP discovery extension from the synced tool artifact.
- * Catalog key is (`<session-url>#<toolName>`, toolName). The fragment is
- * the tool name from that artifact. HTTP does not transmit fragments, so
- * unpaid probes are routed by JSON-RPC `params.name`. The live transport
- * stays POST on the session path.
+ * Catalog key is (`<session-url>?tool=<toolName>`, toolName). The query
+ * is on the request line, so the Worker and the CDP indexer both see it.
+ * The live transport stays POST on the session path; `initialize` and
+ * `tools/list` still answer on the bare path.
  */
 export function paidMcpBtcInsightsDescription(): string {
   return (
@@ -92,10 +92,14 @@ export const PAID_MCP_TOOL_RESOURCE_PREFIX = "mcp://tool/";
 
 const MCP_TOOL_NAME_RE = /^[a-z][a-z0-9_]{2,63}$/;
 
+/** Query key that makes each tool a distinct resource the server can see. */
+export const PAID_MCP_TOOL_QUERY_PARAM = "tool";
+
 /**
  * Public HTTPS catalog URL for one tool. `sessionResourceUrl` is the
- * request-derived session transport (origin + route, no query or fragment).
- * The fragment is the tool name from the synced artifact.
+ * request-derived session transport (origin + route). Any incoming query
+ * or fragment is dropped. The tool is `?tool=<name>` so URL normalizers
+ * that strip fragments still keep a distinct resource.
  */
 export function paidMcpToolResourceUrl(
   sessionResourceUrl: string,
@@ -103,7 +107,8 @@ export function paidMcpToolResourceUrl(
 ): string {
   const parsed = new URL(sessionResourceUrl);
   parsed.search = "";
-  parsed.hash = toolName;
+  parsed.hash = "";
+  parsed.searchParams.set(PAID_MCP_TOOL_QUERY_PARAM, toolName);
   return parsed.toString();
 }
 
@@ -129,10 +134,33 @@ export function paidMcpToolNameFromResourceUrl(url: string): string | null {
 }
 
 /**
+ * `?tool=<name>` when that is the only query parameter and the name matches
+ * the catalog pattern. A fragment beside the query is ambiguous and rejected.
+ * Callers still accept a legacy fragment-only URL separately.
+ */
+function toolNameFromExactQuery(parsed: URL): string | null {
+  if (parsed.hash !== "" || parsed.username || parsed.password) {
+    return null;
+  }
+  const params = [...parsed.searchParams.keys()];
+  if (params.length !== 1 || params[0] !== PAID_MCP_TOOL_QUERY_PARAM) {
+    return null;
+  }
+  const name = parsed.searchParams.get(PAID_MCP_TOOL_QUERY_PARAM);
+  if (!name || !MCP_TOOL_NAME_RE.test(name)) {
+    return null;
+  }
+  if (parsed.search !== `?${PAID_MCP_TOOL_QUERY_PARAM}=${name}`) {
+    return null;
+  }
+  return name;
+}
+
+/**
  * Tool name from a catalog resource URL.
- * Accepts the legacy `mcp://tool/<name>` form and the https URL whose
- * fragment is the tool name. The fragment is not on the HTTP request line;
- * callers use this for payment payloads that copied `resource.url`.
+ * Accepts `?tool=<name>`, the legacy https fragment, and `mcp://tool/<name>`.
+ * A query is preferred when present. Callers use this for payment payloads
+ * that copied `resource.url` and for the request URL the indexer POSTs.
  */
 export function paidMcpToolNameFromCatalogUrl(url: string): string | null {
   const fromScheme = paidMcpToolNameFromResourceUrl(url);
@@ -140,7 +168,11 @@ export function paidMcpToolNameFromCatalogUrl(url: string): string | null {
     return fromScheme;
   }
   try {
-    const hash = new URL(url).hash;
+    const parsed = new URL(url);
+    if (parsed.search !== "") {
+      return toolNameFromExactQuery(parsed);
+    }
+    const hash = parsed.hash;
     if (!hash.startsWith("#") || hash.length < 2) {
       return null;
     }
@@ -152,6 +184,37 @@ export function paidMcpToolNameFromCatalogUrl(url: string): string | null {
   } catch {
     return null;
   }
+}
+
+export type PaidMcpToolQuery = {
+  present: boolean;
+  /** Allowlist-shaped name when the query is exactly `?tool=<name>`. */
+  name: string | null;
+  /** Safe label for an error message. `invalid` when the raw value is not. */
+  label: string;
+};
+
+/** Read `?tool=` from a request or payment URL. Absent when the key is missing. */
+export function paidMcpToolQuery(url: string): PaidMcpToolQuery {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { present: false, name: null, label: "invalid" };
+  }
+  if (!parsed.searchParams.has(PAID_MCP_TOOL_QUERY_PARAM)) {
+    return { present: false, name: null, label: "invalid" };
+  }
+  const raw = parsed.searchParams.get(PAID_MCP_TOOL_QUERY_PARAM) ?? "";
+  const label =
+    raw.length > 0 && raw.length <= 64 && /^[A-Za-z0-9_-]+$/.test(raw)
+      ? raw
+      : "invalid";
+  return {
+    present: true,
+    name: paidMcpToolNameFromCatalogUrl(url),
+    label,
+  };
 }
 
 function cloneJson<T>(value: T): T {
@@ -446,8 +509,8 @@ export function paidProductBazaarExtensions() {
  * The helper's schema keeps `additionalProperties: false` on `info.input`
  * and does not set it on `info.output`.
  * The distinct catalog URL is `paidMcpToolResourceUrl` (https URL plus
- * `#toolName`), not a field inside this extension. No public PNG/JPG icon
- * is checked in, so `resource.iconUrl` is omitted.
+ * `?tool=<name>`), not a field inside this extension. No public PNG/JPG
+ * icon is checked in, so `resource.iconUrl` is omitted.
  */
 export function paidMcpBtcInsightsBazaarExtensions(toolName?: string | null) {
   const tool = resolveBazaarTool(toolName);

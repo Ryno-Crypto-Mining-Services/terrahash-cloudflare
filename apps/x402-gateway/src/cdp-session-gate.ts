@@ -302,8 +302,8 @@ function toolNameFromPaymentPayload(payload: PaymentPayload): string | null {
 
 /**
  * Tool name for the settle bazaar hook. Prefer the name verify already
- * accepted. A hashless session URL has no fragment, and re-reading it would
- * fall back to the example tool.
+ * accepted. A bare session URL names no tool, and re-reading it would fall
+ * back to the example tool.
  */
 function settleBazaarToolName(
   verified: VerifiedSessionPayment,
@@ -455,10 +455,10 @@ export function paymentResourceBoundToSession(
   }
   try {
     const parsed = new URL(trimmed);
-    // A fragment is the per-tool catalog URL, not the any-tool session URL.
-    // HTTP clients never send that fragment; payment binding still sees it
-    // because the buyer echoes resource.url from the 402.
-    if (parsed.hash !== "") {
+    // Query and fragment are per-tool catalog URLs, not the any-tool
+    // session URL. Buyers echo resource.url from the 402, so a `?tool=`
+    // payment must not authorize a different tools/call.
+    if (parsed.hash !== "" || parsed.search !== "") {
       return false;
     }
     if (parsed.pathname !== resourcePath) {
@@ -473,9 +473,11 @@ export function paymentResourceBoundToSession(
 }
 
 /**
- * Accept `https://<session-origin><session-path>#<tool>` when the fragment
- * is the tool in this tools/call and that tool is allowlisted. The fragment
- * is not taken from the inbound request URL.
+ * Accept the per-tool https URL when it names the tool in this tools/call
+ * and that tool is allowlisted. Current challenges use `?tool=<name>`.
+ * In-flight payments that still echo `#<name>` are accepted on the same
+ * condition. The tool is read from the payment payload, not from a
+ * fragment the HTTP client would have dropped.
  */
 export function paymentResourceIsSessionToolUrl(
   paymentPayload: PaymentPayload,
@@ -500,34 +502,30 @@ export function paymentResourceIsSessionToolUrl(
   } catch {
     return false;
   }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return false;
+  }
   if (parsed.origin !== authored.origin || parsed.pathname !== resourcePath) {
     return false;
   }
   if (parsed.username || parsed.password) {
     return false;
   }
-  const rawHash = parsed.hash.startsWith("#")
-    ? parsed.hash.slice(1)
-    : parsed.hash;
-  if (!rawHash) {
+  if (parsed.search !== "" && parsed.hash !== "") {
     return false;
   }
-  let name: string;
-  try {
-    name = decodeURIComponent(rawHash);
-  } catch {
-    return false;
-  }
-  if (name !== toolName || !allowedTools.includes(name)) {
+  const name = paidMcpToolNameFromCatalogUrl(url.trim());
+  if (!name || name !== toolName || !allowedTools.includes(name)) {
     return false;
   }
   return true;
 }
 
 /**
- * Opening-payment resource check. Hashless HTTP session URL authorizes any
- * allowlisted tool. The advertised `#toolName` URL and legacy `mcp://tool/`
- * URL authorize only the tool named in this tools/call.
+ * Opening-payment resource check. The bare HTTP session URL (no query, no
+ * fragment) authorizes any allowlisted tool. The advertised `?tool=<name>`
+ * URL, a legacy `#<name>` URL, and legacy `mcp://tool/` authorize only the
+ * tool named in this tools/call.
  */
 export function paymentResourceAuthorizesOpening(input: {
   paymentPayload: PaymentPayload;

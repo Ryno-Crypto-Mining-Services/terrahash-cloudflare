@@ -6,10 +6,11 @@
  * 402 before JSON-RPC body/method validation so marketplace probes that
  * only POST empty bodies still observe PAYMENT-REQUIRED / accepts. Paid or
  * session-authenticated requests keep full body validation (400). Allowlisted
- * `tools/call` name checks still run before 402 when a body parses, except
- * an unpaid btc-insights probe that omits `params.name` (the catalog
- * fragment is not on the wire) or sends null/omitted arguments. Those
- * challenge 402. Truly invalid argument objects stay JSON-RPC -32602.
+ * `tools/call` name checks still run before 402 when a body parses.
+ * An unpaid btc-insights probe that omits `params.name` still challenges
+ * 402 (fallback catalog tool, or `?tool=` when that query is allowlisted).
+ * Absent and null `arguments` are validated as `{}` before any 402.
+ * Non-object arguments and unknown tool names return JSON-RPC -32602.
  * Keycloak mint failure / upstream ≥400 / timeout → cancel settle (5xx).
  * Dispatched tools/call results that are JSON-RPC validation or
  * upstream-unavailable errors are not charged, up to
@@ -40,7 +41,7 @@ import {
   signLayerBJwt,
   verifyLayerBJwt,
 } from "./layer-b-jwt";
-import { paidRouteSessionDescription } from "./discovery";
+import { paidMcpToolQuery, paidRouteSessionDescription } from "./discovery";
 import { isFreeMcpMethod, localFreeMcpResponse } from "./mcp-free-responses";
 import {
   acceptsJson,
@@ -48,7 +49,7 @@ import {
   classifyMethod,
   parseJsonRpcBody,
 } from "./mcp-method";
-import { assertAllowedToolsCall } from "./tool-allowlist";
+import { assertAllowedToolsCall, extractToolsCallName } from "./tool-allowlist";
 import {
   invalidParamsBody,
   validateBtcInsightsArguments,
@@ -135,8 +136,8 @@ export type VerifiedSessionPayment = {
   cacheKey: string;
   /**
    * Allowlisted tools/call name from the request that verified.
-   * A hashless session resource does not name a tool, so settle uses this
-   * instead of re-reading the payment resource fragment.
+   * A bare session resource does not name a tool, so settle uses this
+   * instead of re-reading the payment resource query or fragment.
    */
   toolName?: string | null;
 };
@@ -1043,6 +1044,23 @@ async function withSessionOnWorkerAuthoredError(
 
 const MAX_TOOL_ERROR_PREVIEW_BYTES = 262_144;
 
+function unknownToolJsonRpc(
+  id: unknown,
+  label: string,
+): Record<string, unknown> {
+  return invalidParamsBody(id, {
+    fields: ["name"],
+    message: label === "invalid" ? "Unknown tool" : `Unknown tool ${label}`,
+  });
+}
+
+function toolNameLabel(name: string): string {
+  if (name.length === 0 || name.length > 64 || !/^[A-Za-z0-9_-]+$/.test(name)) {
+    return "invalid";
+  }
+  return name;
+}
+
 function toolArgumentsFromBody(body: Record<string, unknown>): unknown {
   const params = body.params;
   if (!params || typeof params !== "object" || Array.isArray(params)) {
@@ -1505,6 +1523,16 @@ export async function handlePaidSessionRequest(
   }
 
   const unpaidBtcInsights = isUnpaidBtcInsightsProbe(row, request);
+  const btcInsightsRow = row.kind === "mcp" && row.slug === "btc-insights";
+  const toolQuery = btcInsightsRow
+    ? paidMcpToolQuery(request.url)
+    : { present: false, name: null, label: "invalid" };
+  const allowlistedQueryTool = (): string | null => {
+    if (!toolQuery.name || !row.allowedTools?.includes(toolQuery.name)) {
+      return null;
+    }
+    return toolQuery.name;
+  };
   const traceUnpaid = (
     response: Response,
     reason: string,
@@ -1521,10 +1549,21 @@ export async function handlePaidSessionRequest(
       unpaidBtcInsights &&
       (request.method === "GET" || request.method === "HEAD")
     ) {
+      if (toolQuery.present && !allowlistedQueryTool()) {
+        return traceUnpaid(
+          jsonResponse(
+            unknownToolJsonRpc(null, toolQuery.label),
+            400,
+            requestId,
+          ),
+          "unknown_tool",
+        );
+      }
       const challenge = await deps.paymentGate.verifyOpeningPayment({
         request,
         row,
         requestId,
+        toolName: allowlistedQueryTool(),
       });
       if (challenge instanceof Response) {
         return traceUnpaid(challenge, "payment_required");
@@ -1566,10 +1605,17 @@ export async function handlePaidSessionRequest(
    * here — discovery must not depend on Keycloak.
    */
   const unpaidInvalidBodyChallenge = async (): Promise<Response> => {
+    if (toolQuery.present && !allowlistedQueryTool()) {
+      return traceUnpaid(
+        jsonResponse(unknownToolJsonRpc(null, toolQuery.label), 400, requestId),
+        "unknown_tool",
+      );
+    }
     const challenge = await deps.paymentGate.verifyOpeningPayment({
       request,
       row,
       requestId,
+      toolName: allowlistedQueryTool(),
     });
     if (challenge instanceof Response) {
       return traceUnpaid(challenge, "payment_required");
@@ -1634,6 +1680,14 @@ export async function handlePaidSessionRequest(
     (toolsCallGate.reason === "tools_call_missing_params" ||
       toolsCallGate.reason === "tools_call_missing_name");
   if (!toolsCallGate.ok && !unpaidMissingToolName) {
+    if (toolsCallGate.reason === "tools_call_name_not_allowed") {
+      const extracted = extractToolsCallName(parsed.body);
+      const label = extracted.ok ? toolNameLabel(extracted.name) : "invalid";
+      return traceUnpaid(
+        jsonResponse(unknownToolJsonRpc(parsed.body.id, label), 400, requestId),
+        toolsCallGate.reason,
+      );
+    }
     return traceUnpaid(
       jsonResponse({ error: toolsCallGate.reason }, 400, requestId),
       toolsCallGate.reason,
@@ -1643,22 +1697,54 @@ export async function handlePaidSessionRequest(
     toolsCallGate.ok && toolsCallGate.name && toolsCallGate.name.length > 0
       ? toolsCallGate.name
       : null;
-  if (toolsCallName && row.kind === "mcp" && row.slug === "btc-insights") {
+  if (
+    btcInsightsRow &&
+    toolQuery.present &&
+    toolsCallName &&
+    toolQuery.name !== toolsCallName
+  ) {
+    const queryLabel =
+      toolQuery.label === "invalid" ? "invalid" : toolQuery.label;
+    return traceUnpaid(
+      jsonResponse(
+        invalidParamsBody(parsed.body.id, {
+          fields: ["name", "tool"],
+          message: `tool query ${queryLabel} does not match ${toolNameLabel(toolsCallName)}`,
+        }),
+        400,
+        requestId,
+      ),
+      "tool_query_mismatch",
+    );
+  }
+  if (
+    btcInsightsRow &&
+    toolQuery.present &&
+    !toolsCallName &&
+    !allowlistedQueryTool()
+  ) {
+    return traceUnpaid(
+      jsonResponse(
+        unknownToolJsonRpc(parsed.body.id, toolQuery.label),
+        400,
+        requestId,
+      ),
+      "unknown_tool",
+    );
+  }
+  const openingToolName = toolsCallName ?? allowlistedQueryTool();
+  if (toolsCallName && btcInsightsRow) {
     const args = toolArgumentsFromBody(parsed.body);
-    const unpaidProbeWithoutArgs =
-      unpaidBtcInsights && (args === undefined || args === null);
-    if (!unpaidProbeWithoutArgs) {
-      const failure = validateBtcInsightsArguments(toolsCallName, args);
-      if (failure) {
-        return traceUnpaid(
-          jsonResponse(
-            invalidParamsBody(parsed.body.id, failure),
-            400,
-            requestId,
-          ),
-          "invalid_params",
-        );
-      }
+    const failure = validateBtcInsightsArguments(toolsCallName, args);
+    if (failure) {
+      return traceUnpaid(
+        jsonResponse(
+          invalidParamsBody(parsed.body.id, failure),
+          400,
+          requestId,
+        ),
+        "invalid_params",
+      );
     }
   }
   const nowMs = (deps.nowMs ?? Date.now)();
@@ -2050,7 +2136,7 @@ export async function handlePaidSessionRequest(
           paymentPayload: replayKeys.paymentPayload,
           resourceUrl,
           resourcePath,
-          toolName: toolsCallName,
+          toolName: openingToolName,
           allowedTools: row.allowedTools,
           perToolResource: row.kind === "mcp" && row.slug === "btc-insights",
         }) && paymentAcceptedMatchesRow(replayKeys.paymentPayload, row);
@@ -2118,7 +2204,7 @@ export async function handlePaidSessionRequest(
       request,
       row,
       requestId,
-      toolName: toolsCallName,
+      toolName: openingToolName,
     });
     if (verifiedOrChallenge instanceof Response) {
       const challenged =

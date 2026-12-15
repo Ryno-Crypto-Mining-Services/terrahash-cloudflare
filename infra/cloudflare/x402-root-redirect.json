@@ -20,7 +20,7 @@
       "/openapi.json": 404,
       "/.well-known/mcp/server-card.json": 404
     },
-    "bazaar_indexer_note": "CDP Bazaar indexes paid resource URLs under /v1/paid/* (e.g. /v1/paid/mcp/btc-insights#toolName), not GET /. Exact-/ redirect does not change those paths."
+    "bazaar_indexer_note": "CDP Bazaar indexes paid resource URLs under /v1/paid/* (e.g. /v1/paid/mcp/btc-insights?tool=toolName), not GET /. Exact-/ redirect does not change those paths."
   },
   "rule": {
     "ref": "x402_root_to_discovery",

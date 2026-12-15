@@ -150,7 +150,7 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
     expect(body.result?.content?.[0]?.text).toBe(JSON.stringify(decoded));
     const resource = decoded.resource as { description?: string; url?: string };
     expect(resource.url).toBe(
-      "https://worker.test/v1/paid/mcp/btc-insights#get_network_overview",
+      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_overview",
     );
     expect(String(resource.description)).toBe(
       paidMcpChallengeResourceDescription("get_network_overview"),
