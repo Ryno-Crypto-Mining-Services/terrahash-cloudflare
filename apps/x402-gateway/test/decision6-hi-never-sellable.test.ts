@@ -8,10 +8,11 @@ import { BTC_INSIGHTS_TOOLS } from "../src/btc-insights-tools";
 import {
   DECISION_6_PAID_ALLOWED_TOOLS,
   HI_NEVER_SELLABLE_TOOLS,
+  decision6PaidAllowlistError,
   isHiNeverSellableTool,
 } from "../src/decision6-paid-tools";
 import { PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL } from "../src/discovery";
-import { validatePaidRoutes } from "../src/paid-routes";
+import { validatePaidRoutes, type PaidRouteRow } from "../src/paid-routes";
 
 describe("Decision 6: HI tools never sellable on x402", () => {
   it("keeps btc-insights paid route disabled with the exact non-HI allowlist", () => {
@@ -69,5 +70,48 @@ describe("Decision 6: HI tools never sellable on x402", () => {
     expect(isHiNeverSellableTool(PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL)).toBe(
       false,
     );
+  });
+
+  it("fails closed in validatePaidRoutes when HI or non-Decision-6 tools are listed", () => {
+    const table = validatePaidRoutes(paidRoutesJson);
+    expect(table.ok).toBe(true);
+    if (!table.ok) {
+      throw new Error(table.errors.join("; "));
+    }
+    const base = table.rows.find(
+      (candidate) =>
+        candidate.kind === "mcp" && candidate.slug === "btc-insights",
+    );
+    expect(base).toBeTruthy();
+    const asJson = (allowedTools: string[]) => [
+      {
+        ...(base as PaidRouteRow),
+        allowedTools,
+      },
+      ...table.rows.filter((row) => row.slug !== "btc-insights"),
+    ];
+
+    const withHi = validatePaidRoutes(
+      asJson([...DECISION_6_PAID_ALLOWED_TOOLS, "get_network_hashrate"]),
+    );
+    expect(withHi.ok).toBe(false);
+    if (!withHi.ok) {
+      expect(withHi.errors.join(" ")).toMatch(/Hashrate Index tool/);
+    }
+
+    const withExtra = validatePaidRoutes(
+      asJson([...DECISION_6_PAID_ALLOWED_TOOLS, "get_coingecko_btc_price"]),
+    );
+    expect(withExtra.ok).toBe(false);
+    if (!withExtra.ok) {
+      expect(withExtra.errors.join(" ")).toMatch(/Decision 6 paid allowlist/);
+    }
+
+    expect(decision6PaidAllowlistError(["get_pool_hashrate"])).toMatch(
+      /Decision 6 paid allowlist/,
+    );
+    expect(
+      decision6PaidAllowlistError([...DECISION_6_PAID_ALLOWED_TOOLS]),
+    ).toBeNull();
   });
 });

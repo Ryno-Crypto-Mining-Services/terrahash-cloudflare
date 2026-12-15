@@ -62,7 +62,7 @@ curl -sI https://x402.rynocrypto.com/ | head -n 10
 # Paid path unchanged (expect 402 + payment-required; unpaid only)
 curl -sD - -o /dev/null -X POST https://x402.rynocrypto.com/v1/paid/mcp/btc-insights \
   -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
-  --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_network_hashrate","arguments":{"sma":"7D"}}}' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_pool_hashrate","arguments":{"currency_type":"BTC"}}}' \
   | grep -iE 'HTTP/|payment-required|location'
 
 # Other gateway paths

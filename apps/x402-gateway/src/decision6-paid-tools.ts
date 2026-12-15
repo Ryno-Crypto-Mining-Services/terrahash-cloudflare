@@ -58,3 +58,29 @@ export function isDecision6PaidAllowedTool(name: string): boolean {
 export function isHiNeverSellableTool(name: string): boolean {
   return hiNeverSet.has(name);
 }
+
+/**
+ * Fail-closed Decision 6 check for mcp/btc-insights allowedTools.
+ * Returns an error message, or null when the list is exact.
+ */
+export function decision6PaidAllowlistError(
+  allowedTools: readonly string[] | undefined,
+): string | null {
+  if (!allowedTools || allowedTools.length === 0) {
+    return "btc-insights allowedTools must be the Decision 6 paid allowlist";
+  }
+  for (const name of allowedTools) {
+    if (isHiNeverSellableTool(name)) {
+      return `btc-insights allowedTools includes Hashrate Index tool ${name}`;
+    }
+  }
+  if (
+    allowedTools.length !== DECISION_6_PAID_ALLOWED_TOOLS.length ||
+    allowedTools.some(
+      (name, index) => name !== DECISION_6_PAID_ALLOWED_TOOLS[index],
+    )
+  ) {
+    return `btc-insights allowedTools must equal Decision 6 paid allowlist (${DECISION_6_PAID_ALLOWED_TOOLS.join(", ")})`;
+  }
+  return null;
+}

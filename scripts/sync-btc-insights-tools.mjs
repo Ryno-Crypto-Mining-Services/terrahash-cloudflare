@@ -45,6 +45,18 @@ const HI_NEVER_SELLABLE = new Set([
   "get_network_difficulty_adjustment",
 ]);
 
+/** Exact Decision 6 paid allowlist (order matches paid-routes.json). */
+const DECISION_6_PAID_ALLOWED = [
+  "get_braiins_spot_orderbook",
+  "get_braiins_spot_trades",
+  "get_braiins_spot_bars",
+  "get_braiins_spot_stats",
+  "get_braiins_spot_settings",
+  "get_derivatives_orderbook",
+  "get_pool_hashrate",
+  "get_network_overview",
+];
+
 function canonical(value) {
   return JSON.stringify(sortKeys(value));
 }
@@ -94,7 +106,6 @@ export function buildSnapshot(artifact, routes) {
     }
     byName.set(tool.name, tool);
   }
-  const snapshot = [];
   for (const name of row.allowedTools) {
     if (EXCLUDED.has(name)) {
       throw new Error(`allowedTools includes excluded tool ${name}`);
@@ -104,6 +115,17 @@ export function buildSnapshot(artifact, routes) {
         `allowedTools includes Hashrate Index tool ${name} (Decision 6: never sellable on x402)`,
       );
     }
+  }
+  if (
+    row.allowedTools.length !== DECISION_6_PAID_ALLOWED.length ||
+    row.allowedTools.some((name, i) => name !== DECISION_6_PAID_ALLOWED[i])
+  ) {
+    throw new Error(
+      `btc-insights allowedTools must equal Decision 6 paid allowlist (${DECISION_6_PAID_ALLOWED.join(", ")})`,
+    );
+  }
+  const snapshot = [];
+  for (const name of row.allowedTools) {
     const tool = byName.get(name);
     if (!tool) {
       throw new Error(
