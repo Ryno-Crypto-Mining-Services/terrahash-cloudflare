@@ -21,6 +21,7 @@ import {
   sessionPriceCollidesWithProduct,
   sessionProofFromSettle,
 } from "../src/cdp-session-gate";
+import { paidMcpChallengeResourceDescription } from "../src/discovery";
 import { NETWORK_BASE_SEPOLIA, type CdpRuntimeConfig } from "../src/env";
 import type { PaidRouteRow } from "../src/paid-routes";
 
@@ -383,7 +384,9 @@ describe("createCdpSessionPaymentGate", () => {
     const decoded = JSON.parse(atob(paymentRequired as string)) as {
       description?: string;
     };
-    expect(decoded.description).toContain("10 tool calls");
+    // Mock mirrors resource.description onto top-level description.
+    expect(decoded.description).toBe(paidMcpChallengeResourceDescription(null));
+    expect(decoded.description?.startsWith("Use when")).toBe(false);
   });
 
   it("verifies + settles payment and returns SessionPaymentProof", async () => {

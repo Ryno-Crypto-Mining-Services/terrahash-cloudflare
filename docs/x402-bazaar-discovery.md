@@ -15,7 +15,13 @@ tracks Worker-local behavior.
 - Catalog key is the tuple (`resource.url`, `toolName`). `resource.url` is
   the request-derived session URL plus `#<toolName>`, for example
   `https://x402.rynocrypto.com/v1/paid/mcp/btc-insights#get_network_overview`
-  when that host is the request origin. The 402 JSON body for that
+  when that host is the request origin. `resource.description` on that
+  challenge is the same catalog prose as `info.input.description`
+  (`paidMcpChallengeResourceDescription`) — not the session metering
+  sentence — because buyers echo `resource` into `paymentPayload` and CDP
+  screens it with bazaar metadata. Session metering remains in
+  `paidMcpBtcInsightsDescription` for path-level session UX (for example
+  non-CDP challenge bodies). The 402 JSON body for that
   per-tool challenge copies the same `resource` object (url and related
   fields) and the same `extensions.bazaar` block as the header.
   When CDP built the challenge, the JSON `accepts` field is the header's

@@ -337,6 +337,19 @@ export function paidMcpBazaarCatalogDescription(tool: {
   return tool.description.trim();
 }
 
+/**
+ * `resource.description` on a per-tool MCP 402. Buyers echo this into
+ * `paymentPayload.resource`; CDP content-policy screens it with bazaar
+ * metadata. Use the same non-imperative catalog prose as
+ * `info.input.description` — not the session metering paragraph in
+ * {@link paidMcpBtcInsightsDescription}.
+ */
+export function paidMcpChallengeResourceDescription(
+  toolName?: string | null,
+): string {
+  return paidMcpBazaarCatalogDescription(resolveBazaarTool(toolName));
+}
+
 function resolveBazaarTool(toolName?: string | null) {
   if (toolName) {
     const named = btcInsightsToolByName(toolName);

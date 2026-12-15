@@ -26,6 +26,7 @@ import { bazaarResourceServerExtension } from "@x402/extensions/bazaar";
 import { logBazaarExtension } from "./bazaar-extension-log";
 import {
   paidMcpBtcInsightsBazaarExtensions,
+  paidMcpChallengeResourceDescription,
   paidMcpToolNameFromCatalogUrl,
   paidMcpToolNameFromResourceUrl,
   paidMcpToolResourceUrlForChallenge,
@@ -849,7 +850,9 @@ export function createCdpSessionPaymentGate(
         requirements,
         {
           url: challengeResourceUrl,
-          description: paidRouteSessionDescription(row),
+          description: isBtcInsights
+            ? paidMcpChallengeResourceDescription(toolName)
+            : paidRouteSessionDescription(row),
           mimeType: "application/json",
         },
         isBtcInsights ? PAID_MCP_PAYMENT_REQUIRED_ERROR : "Payment required",

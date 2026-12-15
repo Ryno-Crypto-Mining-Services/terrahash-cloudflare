@@ -8,6 +8,7 @@
 import { SELF } from "cloudflare:test";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { resetSessionCdpServerCacheForTests } from "../src/cdp-session-gate";
+import { paidMcpChallengeResourceDescription } from "../src/discovery";
 import { MAINNET_PAID_MCP_SESSION_PRICE } from "../src/env";
 import { resetKeycloakClientCacheForTests } from "../src/index";
 
@@ -151,6 +152,9 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
     expect(resource.url).toBe(
       "https://worker.test/v1/paid/mcp/btc-insights#get_network_overview",
     );
-    expect(String(resource.description)).toContain("10 tool calls");
+    expect(String(resource.description)).toBe(
+      paidMcpChallengeResourceDescription("get_network_overview"),
+    );
+    expect(String(resource.description).startsWith("Use when")).toBe(false);
   });
 });

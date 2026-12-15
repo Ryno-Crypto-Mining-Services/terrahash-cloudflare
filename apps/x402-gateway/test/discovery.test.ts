@@ -32,6 +32,7 @@ import {
   PAID_PING_DESCRIPTION,
   paidMcpBazaarCatalogDescription,
   paidMcpBtcInsightsDescription,
+  paidMcpChallengeResourceDescription,
   PAID_PRODUCT_DESCRIPTION,
   paidMcpBtcInsightsBazaarExtensions,
   paidMcpToolResourceUrl,
@@ -503,12 +504,20 @@ describe("bazaar extension settle log", () => {
     expect(Object.keys(PAID_MCP_BAZAAR_CATALOG_DESCRIPTIONS).sort()).toEqual(
       [...toolNames].sort(),
     );
+    expect(paidMcpChallengeResourceDescription(null)).toBe(
+      paidMcpBazaarCatalogDescription(
+        BTC_INSIGHTS_TOOLS.find(
+          (tool) => tool.name === PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
+        )!,
+      ),
+    );
     for (const tool of BTC_INSIGHTS_TOOLS) {
       const extension = paidMcpBtcInsightsBazaarExtensions(tool.name);
       const description = (
         extension.bazaar.info.input as { description?: string }
       ).description;
       expect(description).toBe(paidMcpBazaarCatalogDescription(tool));
+      expect(paidMcpChallengeResourceDescription(tool.name)).toBe(description);
       expect(description?.startsWith("Use when")).toBe(false);
       expect(description?.toLowerCase().startsWith("use when")).toBe(false);
       for (const other of toolNames) {
