@@ -1,80 +1,14 @@
 {
-  "source": "vendored from apps/x402-gateway/vendor/btc-insights-mcp-server/tools-list.json (synced from btc-insights-mcp-server schemas/generated/tools-list.json)",
+  "source": "Derived from apps/x402-gateway/config/paid-routes.json btc-insights.allowedTools (Decision 6) with descriptions from apps/x402-gateway/config/btc-insights-tools.json",
   "verifiedAgainst": {
-    "productionToolsListCount": 38,
-    "upstreamRepoPath": "schemas/generated/tools-list.json",
-    "upstreamOrgRepo": "Ryno-Crypto-Mining-Services/btc-insights-mcp-server",
-    "matchDate": "2026-12-14"
+    "productionToolsListCount": 8,
+    "paidRoutesAllowlist": "apps/x402-gateway/config/paid-routes.json",
+    "gatewayPricingSnapshot": "apps/x402-gateway/config/btc-insights-tools.json"
   },
   "tools": [
     {
-      "name": "calculate_mining_economics",
-      "description": "Use when you want a bounded daily revenue, electricity-cost, and gross-profit\nestimate for one ASIC model at a caller-supplied power price. This reads the\nASIC catalog and current hashprice and returns assumptions and a disclaimer,\nnot a guarantee.",
-      "required": ["model_slug", "electricity_price_usd_per_kwh"]
-    },
-    {
-      "name": "get_asic_break_even_cost",
-      "description": "Use when you need ASIC break-even power cost over a lookback span.",
-      "required": []
-    },
-    {
-      "name": "get_asic_energy_calc",
-      "description": "Use when you need per-model ASIC energy economics (power and efficiency)\nand have no parameters to set.",
-      "required": []
-    },
-    {
-      "name": "get_asic_hashrate_costs",
-      "description": "Use when you need hashrate cost broken down by energy sector. This tool\ntakes no arguments.",
-      "required": []
-    },
-    {
-      "name": "get_asic_manufacturers",
-      "description": "Use when you need the list of ASIC manufacturers and no model filter.\nThis tool takes no arguments.",
-      "required": []
-    },
-    {
-      "name": "get_asic_models",
-      "description": "Use when you need the ASIC miner catalog, including specs, before a price\nor economics call. Set include_inactive when retired models must be included.",
-      "required": []
-    },
-    {
-      "name": "get_asic_price_index",
-      "description": "Use when you need ASIC prices grouped by efficiency bucket for a currency\nand lookback span, rather than a quote for one model.",
-      "required": ["currency"]
-    },
-    {
-      "name": "get_asic_price_per_model",
-      "description": "Use when you need ASIC price quotes per model. Pass a manufacturer slug\nto filter, or \"all\" for every manufacturer.",
-      "required": []
-    },
-    {
-      "name": "get_asic_roi",
-      "description": "Use when you need published ASIC return-on-investment estimates in one\ncurrency, not a custom electricity-price model. For a caller-supplied\npower price, use calculate_mining_economics.",
-      "required": ["currency"]
-    },
-    {
-      "name": "get_bitcoin_price",
-      "description": "Use when you need Bitcoin OHLCV history from the mining dataset for a\nlookback span. For a CoinGecko spot quote, use get_coingecko_btc_price.",
-      "required": []
-    },
-    {
-      "name": "get_braiins_spot_bars",
-      "description": "Use when you need public Braiins Hashpower spot OHLC bars. interval is\nrequired. The tool name uses bars; the upstream path is GET /v2/spot/ohlc.",
-      "required": ["interval"]
-    },
-    {
       "name": "get_braiins_spot_orderbook",
       "description": "Use when you need the public Braiins Hashpower spot order book, aggregated\nby price level (bids highest-first, asks lowest-first). Prices are\nsatoshis per EH/day. This tool takes no arguments. No authentication is\nused; account and trading endpoints are not exposed.",
-      "required": []
-    },
-    {
-      "name": "get_braiins_spot_settings",
-      "description": "Use when you need the public Braiins Hashpower spot market limits a bid\nmust respect: tick size, price, amount, and speed-limit bounds, and the\nrelated duration limits. This tool takes no arguments. Read-only market\nmetadata; this server never places, updates, or cancels bids.",
-      "required": []
-    },
-    {
-      "name": "get_braiins_spot_stats",
-      "description": "Use when you need the current public Braiins Hashpower spot snapshot:\ntrading status, best bid/ask, last price, 24h volume, and matched or\navailable hashrate. This tool takes no arguments.",
       "required": []
     },
     {
@@ -83,59 +17,19 @@
       "required": []
     },
     {
-      "name": "get_coingecko_btc_coin",
-      "description": "Use when you need the Bitcoin coin-detail payload from CoinGecko\n`/coins/bitcoin`, including market data when requested. The coin id is\nfixed to bitcoin.",
+      "name": "get_braiins_spot_bars",
+      "description": "Use when you need public Braiins Hashpower spot OHLC bars. interval is\nrequired. The tool name uses bars; the upstream path is GET /v2/spot/ohlc.",
+      "required": ["interval"]
+    },
+    {
+      "name": "get_braiins_spot_stats",
+      "description": "Use when you need the current public Braiins Hashpower spot snapshot:\ntrading status, best bid/ask, last price, 24h volume, and matched or\navailable hashrate. This tool takes no arguments.",
       "required": []
     },
     {
-      "name": "get_coingecko_btc_history",
-      "description": "Use when you need CoinGecko's Bitcoin market snapshot for one calendar\ndate in dd-mm-yyyy form.",
-      "required": ["date"]
-    },
-    {
-      "name": "get_coingecko_btc_market_chart",
-      "description": "Use when you need a Bitcoin price, market-cap, and volume series from\nCoinGecko for a lookback window such as 30 days. For an explicit Unix\nrange, use get_coingecko_btc_market_chart_range.",
+      "name": "get_braiins_spot_settings",
+      "description": "Use when you need the public Braiins Hashpower spot market limits a bid\nmust respect: tick size, price, amount, and speed-limit bounds, and the\nrelated duration limits. This tool takes no arguments. Read-only market\nmetadata; this server never places, updates, or cancels bids.",
       "required": []
-    },
-    {
-      "name": "get_coingecko_btc_market_chart_range",
-      "description": "Use when the Bitcoin price, market-cap, and volume series must cover an\nexplicit Unix time range rather than a relative lookback window.",
-      "required": ["from_unix", "to_unix"]
-    },
-    {
-      "name": "get_coingecko_btc_markets",
-      "description": "Use when you need Bitcoin's CoinGecko markets row: market cap, volume, and\nprice-change percentages. The coin id is fixed to bitcoin.",
-      "required": []
-    },
-    {
-      "name": "get_coingecko_btc_ohlc",
-      "description": "Use when you need Bitcoin OHLC candles from CoinGecko, normalized to\ntimestamp_ms, open, high, low, and close.",
-      "required": []
-    },
-    {
-      "name": "get_coingecko_btc_price",
-      "description": "Use when you need the current Bitcoin spot price from CoinGecko, including\noptional market-cap, 24h volume, and 24h change. The coin id is fixed to\nbitcoin on `/simple/price`.",
-      "required": []
-    },
-    {
-      "name": "get_coingecko_btc_tickers",
-      "description": "Use when you need Bitcoin exchange tickers for market context, not a full\nexchange-catalog dump. The coin id is fixed to bitcoin.",
-      "required": []
-    },
-    {
-      "name": "get_coingecko_global",
-      "description": "Use when you need CoinGecko global market totals, including Bitcoin\nmarket-cap dominance. This tool takes no arguments.",
-      "required": []
-    },
-    {
-      "name": "get_coingecko_ping",
-      "description": "Use when you need to check that the CoinGecko Demo API answers /ping\nbefore trusting other CoinGecko tools. This tool takes no arguments.",
-      "required": []
-    },
-    {
-      "name": "get_current_hashprice",
-      "description": "Use when you need the latest Bitcoin mining hashprice for one currency and\nhash unit, and not a historical series.",
-      "required": ["currency", "hashunit"]
     },
     {
       "name": "get_derivatives_orderbook",
@@ -143,58 +37,13 @@
       "required": []
     },
     {
-      "name": "get_electricity_overview",
-      "description": "Use when you need a short electricity-market overview for a span such as\n7D, 1M, 1Y, or 5Y.",
+      "name": "get_pool_hashrate",
+      "description": "Use when you need Luxor Pool's own hashrate and worker telemetry over\n5-minute, 1-hour, and 24-hour windows, plus the pool-reported hashprice.\nThis is one pool's share of the network, not global network hashrate.\nFor network hashrate, use get_network_hashrate.",
       "required": []
-    },
-    {
-      "name": "get_electricity_price_per_sector",
-      "description": "Use when you need electricity prices split by sector over a long lookback\nspan (5Y or ALL).",
-      "required": []
-    },
-    {
-      "name": "get_energy_consumption_index",
-      "description": "Use when you need the Bitcoin network energy-consumption estimate. This\ntool takes no arguments.",
-      "required": []
-    },
-    {
-      "name": "get_hashprice",
-      "description": "Use when you need historical Bitcoin mining hashprice, the revenue per unit of\nhashrate per day, rather than only the latest quote. Returns the series for\nthe requested currency, hash unit, span, and aggregation bucket.",
-      "required": ["currency", "hashunit"]
-    },
-    {
-      "name": "get_hashprice_volatility",
-      "description": "Use when you need the 30-day rolling hashprice volatility. This tool takes\nno arguments.",
-      "required": []
-    },
-    {
-      "name": "get_network_blocktime",
-      "description": "Use when you need the Bitcoin network's average block time over a lookback\nspan.",
-      "required": []
-    },
-    {
-      "name": "get_network_difficulty",
-      "description": "Use when you need the historical Bitcoin network difficulty series for a\nlookback span. For the historical difficulty-adjustment series, use\nget_network_difficulty_adjustment.",
-      "required": []
-    },
-    {
-      "name": "get_network_difficulty_adjustment",
-      "description": "Use when you need the historical series of Bitcoin difficulty adjustments\nover a lookback span, rather than the difficulty level series from\nget_network_difficulty.",
-      "required": []
-    },
-    {
-      "name": "get_network_hashrate",
-      "description": "Use when you need Bitcoin network hashrate, not a single pool's hashrate.\nReturns the SMA series for the requested window. span is optional and\ndefaults to 1M.",
-      "required": ["sma"]
     },
     {
       "name": "get_network_overview",
       "description": "Use when you need the current rights-cleared Bitcoin network snapshot\n(height and difficulty) with units, source timestamps, and freshness\nlimits, not a Hashrate Index time series. Shared by paid HTTP delivery\nand this MCP tool. Hashrate Index-derived fields are excluded until\nwritten redistribution rights exist. This tool takes no arguments.",
-      "required": []
-    },
-    {
-      "name": "get_pool_hashrate",
-      "description": "Use when you need Luxor Pool's own hashrate and worker telemetry over\n5-minute, 1-hour, and 24-hour windows, plus the pool-reported hashprice.\nThis is one pool's share of the network, not global network hashrate.\nFor network hashrate, use get_network_hashrate.",
       "required": []
     }
   ]

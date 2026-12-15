@@ -4,6 +4,11 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import worker from "../src/worker.js";
+import {
+  DECISION_6_PAID_ALLOWED,
+  HI_NEVER_SELLABLE_TOOLS,
+  decision6PaidAllowlistError,
+} from "../../../scripts/lib/decision6-paid-tools.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(root, "../..");
@@ -19,27 +24,90 @@ async function text(path) {
   return res.text();
 }
 
-test("site tool names match gateway vendor + upstream snapshot names", async () => {
-  const vendor = JSON.parse(
+test("discovery advertises Decision 6 paid allowlist only (count 8, no HI)", async () => {
+  assert.equal(manifest.toolNames.length, 8);
+  assert.equal(
+    decision6PaidAllowlistError(manifest.toolNames),
+    null,
+    "manifest.toolNames must equal Decision 6 allowlist",
+  );
+  assert.deepEqual(manifest.toolNames, [...DECISION_6_PAID_ALLOWED]);
+
+  const { BUILD_META } = await import("../src/generated/routes.mjs");
+  assert.equal(BUILD_META.toolCount, 8);
+
+  for (const name of HI_NEVER_SELLABLE_TOOLS) {
+    assert.equal(
+      manifest.toolNames.includes(name),
+      false,
+      `discovery must not advertise HI tool ${name}`,
+    );
+  }
+
+  const card = JSON.parse(await text("/.well-known/mcp/server-card.json"));
+  const cardNames = card.tools.map((t) => t.name);
+  assert.equal(cardNames.length, 8);
+  assert.deepEqual(cardNames, [...DECISION_6_PAID_ALLOWED]);
+  for (const name of HI_NEVER_SELLABLE_TOOLS) {
+    assert.equal(
+      cardNames.includes(name),
+      false,
+      `server-card must not advertise HI tool ${name}`,
+    );
+  }
+
+  const skill = await text("/skill.md");
+  assert.match(skill, /## Tools \(8\)/);
+  for (const name of HI_NEVER_SELLABLE_TOOLS) {
+    assert.doesNotMatch(
+      skill,
+      new RegExp(`\\b${name}\\b`),
+      `skill.md must not list HI tool ${name}`,
+    );
+  }
+});
+
+test("discovery tool names sync to paid-routes btc-insights allowedTools", async () => {
+  const paidRoutes = JSON.parse(
     await readFile(
-      resolve(
-        repoRoot,
-        "apps/x402-gateway/vendor/btc-insights-mcp-server/tools-list.json",
-      ),
+      resolve(repoRoot, "apps/x402-gateway/config/paid-routes.json"),
       "utf8",
     ),
   );
+  const route = paidRoutes.find(
+    (entry) => entry.kind === "mcp" && entry.slug === "btc-insights",
+  );
+  assert.ok(route, "btc-insights paid route required");
+  assert.deepEqual(
+    route.allowedTools,
+    [...DECISION_6_PAID_ALLOWED],
+    "paid-routes allowlist must be Decision 6",
+  );
+  assert.deepEqual(
+    manifest.toolNames,
+    route.allowedTools,
+    "discovery generated toolNames must equal paid-routes allowedTools (ordered)",
+  );
+
   const local = JSON.parse(
     await readFile(
       resolve(root, "vendor/btc-insights-tool-names.json"),
       "utf8",
     ),
   );
-  const vendorNames = vendor.tools.map((t) => t.name).sort();
-  const siteNames = [...manifest.toolNames].sort();
-  assert.deepEqual(siteNames, vendorNames);
-  assert.deepEqual([...local.tools].sort(), vendorNames);
-  assert.equal(siteNames.length, 38);
+  assert.deepEqual(local.tools, route.allowedTools);
+
+  const content = JSON.parse(
+    await readFile(
+      resolve(root, "content/tools/btc-insights-tools.json"),
+      "utf8",
+    ),
+  );
+  assert.equal(content.verifiedAgainst.productionToolsListCount, 8);
+  assert.deepEqual(
+    content.tools.map((t) => t.name),
+    route.allowedTools,
+  );
 });
 
 test("existing-service paid URL appears only as data (services.json / generated content)", async () => {

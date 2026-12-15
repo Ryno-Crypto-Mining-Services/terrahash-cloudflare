@@ -10,6 +10,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  DECISION_6_PAID_ALLOWED,
+  HI_NEVER_SELLABLE,
+} from "./lib/decision6-paid-tools.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const vendorPath = join(
@@ -20,42 +24,6 @@ const routesPath = join(root, "apps/x402-gateway/config/paid-routes.json");
 const outPath = join(root, "apps/x402-gateway/config/btc-insights-tools.json");
 
 const EXCLUDED = new Set(["get_asset_status", "set_asset_maintenance"]);
-
-/** Decision 6: Hashrate Index tools must never be sellable on x402. */
-const HI_NEVER_SELLABLE = new Set([
-  "get_hashprice",
-  "get_current_hashprice",
-  "get_hashprice_volatility",
-  "get_network_hashrate",
-  "calculate_mining_economics",
-  "get_asic_break_even_cost",
-  "get_asic_energy_calc",
-  "get_asic_hashrate_costs",
-  "get_asic_manufacturers",
-  "get_asic_models",
-  "get_asic_price_index",
-  "get_asic_price_per_model",
-  "get_asic_roi",
-  "get_bitcoin_price",
-  "get_electricity_overview",
-  "get_electricity_price_per_sector",
-  "get_energy_consumption_index",
-  "get_network_blocktime",
-  "get_network_difficulty",
-  "get_network_difficulty_adjustment",
-]);
-
-/** Exact Decision 6 paid allowlist (order matches paid-routes.json). */
-const DECISION_6_PAID_ALLOWED = [
-  "get_braiins_spot_orderbook",
-  "get_braiins_spot_trades",
-  "get_braiins_spot_bars",
-  "get_braiins_spot_stats",
-  "get_braiins_spot_settings",
-  "get_derivatives_orderbook",
-  "get_pool_hashrate",
-  "get_network_overview",
-];
 
 function canonical(value) {
   return JSON.stringify(sortKeys(value));
