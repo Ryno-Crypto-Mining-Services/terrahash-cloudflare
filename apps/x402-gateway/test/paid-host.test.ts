@@ -32,6 +32,7 @@ describe("workers.dev paid-route gate", () => {
     expect(isPaidGatewayPath("/v1/paid/mcp/btc-insights")).toBe(true);
     expect(isPaidGatewayPath("/v1/paid/insights/network-overview")).toBe(true);
     expect(isPaidGatewayPath("/v1/paid%2Fping")).toBe(true);
+    expect(isPaidGatewayPath("/V1/PAID/mcp/btc-insights")).toBe(true);
     expect(isPaidGatewayPath("/healthz")).toBe(false);
     expect(isPaidGatewayPath("/v1/paid-other")).toBe(false);
     expect(isPaidGatewayPath("/v1/payments")).toBe(false);
@@ -41,6 +42,9 @@ describe("workers.dev paid-route gate", () => {
     expect(paidRouteBlockedFor(`${PRODUCTION_DEV}/v1/paid/ping`, null)).toBe(
       true,
     );
+    expect(
+      paidRouteBlockedFor(`${PRODUCTION_DEV}/V1/PAID/mcp/btc-insights`, null),
+    ).toBe(true);
     expect(
       paidRouteBlockedFor(`${PRODUCTION_DEV}/v1/paid/mcp/btc-insights`, null),
     ).toBe(true);

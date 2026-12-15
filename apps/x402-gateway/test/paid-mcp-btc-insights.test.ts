@@ -152,6 +152,26 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
     expect(await response.text()).not.toContain("bazaar");
     expect(tokenProbes).toHaveLength(0);
 
+    const mixedCase = await SELF.fetch(
+      "https://terrahash-x402-gateway-production.elvis-nuno.workers.dev/V1/PAID/mcp/btc-insights",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      },
+    );
+    expect(mixedCase.status).toBe(404);
+    expect(mixedCase.headers.get("PAYMENT-REQUIRED")).toBeNull();
+    expect(tokenProbes).toHaveLength(0);
+
     const brand = await SELF.fetch(
       "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
       { method: "GET" },

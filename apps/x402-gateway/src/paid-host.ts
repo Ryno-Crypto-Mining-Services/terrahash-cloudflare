@@ -21,7 +21,9 @@ export function isWorkersDevHostname(hostname: string): boolean {
 
 /**
  * True for `/v1/paid` and `/v1/paid/*`, including a single percent-decoding
- * of the pathname and a trailing slash. Does not match `/v1/paid-other`.
+ * of the pathname, a trailing slash, and any letter case. The session
+ * matcher is case-insensitive, so `/V1/PAID/mcp/...` is the same paid route.
+ * Does not match `/v1/paid-other`.
  */
 export function isPaidGatewayPath(pathname: string): boolean {
   let path = pathname;
@@ -33,6 +35,7 @@ export function isPaidGatewayPath(pathname: string): boolean {
   if (path.length > 1 && path.endsWith("/")) {
     path = path.slice(0, -1);
   }
+  path = path.toLowerCase();
   return path === PAID_PATH || path.startsWith(`${PAID_PATH}/`);
 }
 
