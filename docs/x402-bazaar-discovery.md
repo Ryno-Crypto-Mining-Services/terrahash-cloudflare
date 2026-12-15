@@ -35,7 +35,10 @@ tracks Worker-local behavior.
 - Shape (`@x402/extensions@2.33.0` MCP `declareDiscoveryExtension`):
   - `info.input.type`: `"mcp"`
   - `info.input.toolName`: the called tool
-  - `info.input.description`: the synced artifact description
+  - `info.input.description`: CDP catalog prose from
+    `paidMcpBazaarCatalogDescription` (non-imperative “returns …” copy;
+    no `Use when…` openings or cross-tool routing). `tools/list` still
+    publishes the synced instructional artifact description unchanged.
   - `info.input.transport`: `"streamable-http"`
   - `info.input.inputSchema` and `info.input.example`: the same artifact
     `tools/list` reads. Examples are valid for that schema and unpaid
@@ -129,10 +132,13 @@ No body, header, or payment material is logged. Each isolate writes at most
 4 expected 402 lines and 8 other statuses per minute, then drops further
 lines. A 402 flood does not consume the budget for a 400.
 
-`info.output` is present for every tool: `{ "type": "json", "example": ... }`.
-The example fills only the output schema's required fields with placeholders
-(`"example"`, `0`, `false`, `[]`). `info.input` still has
-`additionalProperties: false`. The official output schema does not.
+`info.output` is present for every tool as lean
+`{ "type": "json", "example": ... }` (no full MCP `outputSchema` spread into
+the bazaar declaration). `get_network_overview` uses the Option B
+`PAID_PRODUCT_OUTPUT_EXAMPLE`. Other tools fill only the output schema's
+required fields with minimal placeholders (`"example"`, `0`, `false`, `[]`).
+`info.input` still has `additionalProperties: false`. The official output
+schema does not.
 
 The Worker does not bundle `@x402/mcp`. `createPaymentWrapper` returns an
 in-process tool result (`isError` / `structuredContent`) and settles inside

@@ -22,6 +22,7 @@ import {
   paymentResourceIsSessionToolUrl,
 } from "../src/cdp-session-gate";
 import {
+  paidMcpBazaarCatalogDescription,
   paidMcpBtcInsightsBazaarExtensions,
   paidMcpToolResourceUrl,
 } from "../src/discovery";
@@ -429,7 +430,17 @@ describe("btc-insights synced catalog", () => {
       expect(Object.keys(input).sort()).toEqual(allowedInputKeys);
       expect(input.type).toBe("mcp");
       expect(input.toolName).toBe(tool.name);
-      expect(input.description).toBe(tool.description);
+      expect(input.description).toBe(paidMcpBazaarCatalogDescription(tool));
+      expect(String(input.description).startsWith("Use when")).toBe(false);
+      for (const other of BTC_INSIGHTS_TOOLS) {
+        if (other.name === tool.name) {
+          continue;
+        }
+        expect(
+          String(input.description).includes(other.name),
+          `${tool.name} bazaar description must not name ${other.name}`,
+        ).toBe(false);
+      }
       expect(input.transport).toBe("streamable-http");
       expect(input.inputSchema).toEqual(tool.inputSchema);
       expect(input.example).toEqual(tool.example);
