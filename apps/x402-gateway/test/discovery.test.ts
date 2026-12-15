@@ -27,8 +27,10 @@ import { BTC_INSIGHTS_TOOLS } from "../src/btc-insights-tools";
 import {
   buildPaidPingRouteConfig,
   buildPaidProductRouteConfig,
+  PAID_MCP_BAZAAR_CATALOG_DESCRIPTIONS,
   PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
   PAID_PING_DESCRIPTION,
+  paidMcpBazaarCatalogDescription,
   paidMcpBtcInsightsDescription,
   PAID_PRODUCT_DESCRIPTION,
   paidMcpBtcInsightsBazaarExtensions,
@@ -140,7 +142,8 @@ describe("bazaar discovery metadata", () => {
     expect(input.type).toBe("mcp");
     expect(input.toolName).toBe(PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL);
     expect(input.transport).toBe("streamable-http");
-    expect(input.description).toBe(tool?.description);
+    expect(input.description).toBe(paidMcpBazaarCatalogDescription(tool!));
+    expect(input.description).not.toBe(tool?.description);
     expect(input.inputSchema).toEqual(tool?.inputSchema);
     expect(input.example).toEqual(tool?.example);
     expect(validateBtcInsightsArguments(tool!.name, tool!.example)).toBeNull();
@@ -430,13 +433,12 @@ describe("bazaar extension settle log", () => {
       expect(outputExample).toBeTruthy();
       const official = declareDiscoveryExtension({
         toolName: tool!.name,
-        description: tool!.description,
+        description: paidMcpBazaarCatalogDescription(tool!),
         transport: "streamable-http",
         inputSchema: structuredClone(tool!.inputSchema),
         example: structuredClone(tool!.example),
         output: {
           example: structuredClone(outputExample!),
-          schema: structuredClone(tool!.outputSchema),
         },
       });
       expect(ours).toEqual(official);
@@ -494,6 +496,39 @@ describe("bazaar extension settle log", () => {
     expect(settleCalls[0]?.[1]).toEqual(requirements[0]);
     expect(JSON.stringify(verifyCalls[0])).not.toContain('"bazaar"');
     expect(JSON.stringify(settleCalls[0])).not.toContain('"bazaar"');
+  });
+
+  it("keeps bazaar catalog descriptions non-imperative and free of cross-tool names", () => {
+    const toolNames = BTC_INSIGHTS_TOOLS.map((tool) => tool.name);
+    expect(Object.keys(PAID_MCP_BAZAAR_CATALOG_DESCRIPTIONS).sort()).toEqual(
+      [...toolNames].sort(),
+    );
+    for (const tool of BTC_INSIGHTS_TOOLS) {
+      const extension = paidMcpBtcInsightsBazaarExtensions(tool.name);
+      const description = (
+        extension.bazaar.info.input as { description?: string }
+      ).description;
+      expect(description).toBe(paidMcpBazaarCatalogDescription(tool));
+      expect(description?.startsWith("Use when")).toBe(false);
+      expect(description?.toLowerCase().startsWith("use when")).toBe(false);
+      for (const other of toolNames) {
+        if (other === tool.name) {
+          continue;
+        }
+        expect(
+          description?.includes(other),
+          `${tool.name} bazaar description must not name ${other}`,
+        ).toBe(false);
+      }
+      const output = extension.bazaar.info.output as {
+        example?: unknown;
+        schema?: unknown;
+      };
+      expect(output.schema).toBeUndefined();
+      expect(output.example).toBeTruthy();
+      // tools/list artifact text stays instructional
+      expect(tool.description.startsWith("Use when")).toBe(true);
+    }
   });
 
   it("treats a discovery declaration without status as absent", () => {

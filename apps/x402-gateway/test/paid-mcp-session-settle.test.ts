@@ -20,6 +20,7 @@ import {
 } from "@x402/core/http";
 import { BTC_INSIGHTS_TOOLS } from "../src/btc-insights-tools";
 import { resetSessionCdpServerCacheForTests } from "../src/cdp-session-gate";
+import { paidMcpBazaarCatalogDescription } from "../src/discovery";
 import { resetKeycloakClientCacheForTests } from "../src/index";
 import { validateBtcInsightsArguments } from "../src/tool-arguments";
 import { SESSION_TOKEN_HEADER } from "../src/upstream/headers";
@@ -510,7 +511,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       expect(input?.type).toBe("mcp");
       expect(input?.transport).toBe("streamable-http");
       expect(input?.toolName).toBe(tool.name);
-      expect(input?.description).toBe(tool.description);
+      expect(input?.description).toBe(paidMcpBazaarCatalogDescription(tool));
       expect(input?.inputSchema).toEqual(tool.inputSchema);
       expect(input?.example).toEqual(tool.example);
       const body = (await response.json()) as {

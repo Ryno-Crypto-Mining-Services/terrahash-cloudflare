@@ -218,9 +218,18 @@ function exampleFromOutputSchema(schema: unknown): unknown {
   return example;
 }
 
+/**
+ * Lean bazaar `output` — `{ example }` only (no full MCP outputSchema spread).
+ * Prefer a realistic illustrative example when one is already maintained;
+ * otherwise a minimal schema-shaped object (required fields only).
+ */
 function bazaarOutputForTool(tool: {
+  name: string;
   outputSchema?: Record<string, unknown>;
-}): { example: Record<string, unknown>; schema?: Record<string, unknown> } {
+}): { example: Record<string, unknown> } {
+  if (tool.name === "get_network_overview") {
+    return { example: { ...PAID_PRODUCT_OUTPUT_EXAMPLE } };
+  }
   const schema = tool.outputSchema;
   if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
     return { example: {} };
@@ -230,7 +239,102 @@ function bazaarOutputForTool(tool: {
     built !== null && typeof built === "object" && !Array.isArray(built)
       ? (built as Record<string, unknown>)
       : {};
-  return { example, schema: cloneJson(schema) };
+  return { example };
+}
+
+/**
+ * Bazaar catalog prose for CDP content policy: what the tool returns,
+ * non-imperative, no "Use when…" openings, no cross-tool routing.
+ * tools/list keeps the synced artifact descriptions unchanged.
+ */
+export const PAID_MCP_BAZAAR_CATALOG_DESCRIPTIONS: Readonly<
+  Record<string, string>
+> = {
+  calculate_mining_economics:
+    "Returns a bounded daily revenue, electricity-cost, and gross-profit estimate for one ASIC model at a caller-supplied power price, with assumptions and a disclaimer (not a guarantee).",
+  get_asic_break_even_cost:
+    "Returns ASIC break-even power cost over a lookback span.",
+  get_asic_energy_calc:
+    "Returns per-model ASIC energy economics (power and efficiency).",
+  get_asic_hashrate_costs:
+    "Returns hashrate cost broken down by energy sector.",
+  get_asic_manufacturers: "Returns the list of ASIC manufacturers.",
+  get_asic_models:
+    "Returns the ASIC miner catalog, including specs; optional include_inactive includes retired models.",
+  get_asic_price_index:
+    "Returns ASIC prices grouped by efficiency bucket for a currency and lookback span.",
+  get_asic_price_per_model:
+    'Returns ASIC price quotes per model, optionally filtered by manufacturer slug or "all".',
+  get_asic_roi:
+    "Returns published ASIC return-on-investment estimates in one currency.",
+  get_bitcoin_price:
+    "Returns Bitcoin OHLCV history from the mining dataset for a lookback span.",
+  get_braiins_spot_bars:
+    "Returns public Braiins Hashpower spot OHLC bars for a required interval.",
+  get_braiins_spot_orderbook:
+    "Returns the public Braiins Hashpower spot order book aggregated by price level (bids highest-first, asks lowest-first), with prices in satoshis per EH/day.",
+  get_braiins_spot_settings:
+    "Returns public Braiins Hashpower spot market bid limits: tick size, price, amount, speed-limit bounds, and related duration limits.",
+  get_braiins_spot_stats:
+    "Returns the current public Braiins Hashpower spot snapshot: trading status, best bid/ask, last price, 24h volume, and matched or available hashrate.",
+  get_braiins_spot_trades:
+    "Returns the most recent public Braiins Hashpower spot trades, newest first.",
+  get_coingecko_btc_coin:
+    "Returns the Bitcoin coin-detail payload from CoinGecko /coins/bitcoin, including market data when requested.",
+  get_coingecko_btc_history:
+    "Returns CoinGecko's Bitcoin market snapshot for one calendar date in dd-mm-yyyy form.",
+  get_coingecko_btc_market_chart:
+    "Returns a Bitcoin price, market-cap, and volume series from CoinGecko for a relative lookback window.",
+  get_coingecko_btc_market_chart_range:
+    "Returns a Bitcoin price, market-cap, and volume series from CoinGecko for an explicit Unix time range.",
+  get_coingecko_btc_markets:
+    "Returns Bitcoin's CoinGecko markets row: market cap, volume, and price-change percentages.",
+  get_coingecko_btc_ohlc:
+    "Returns Bitcoin OHLC candles from CoinGecko, normalized to timestamp_ms, open, high, low, and close.",
+  get_coingecko_btc_price:
+    "Returns the current Bitcoin spot price from CoinGecko, with optional market-cap, 24h volume, and 24h change.",
+  get_coingecko_btc_tickers:
+    "Returns Bitcoin exchange tickers for market context.",
+  get_coingecko_global:
+    "Returns CoinGecko global market totals, including Bitcoin market-cap dominance.",
+  get_coingecko_ping: "Returns CoinGecko Demo API /ping connectivity status.",
+  get_current_hashprice:
+    "Returns the latest Bitcoin mining hashprice for one currency and hash unit.",
+  get_derivatives_orderbook:
+    "Returns the live Luxor hashrate-forward order book with current and prior-day spot hashprice and quoted contracts with mid-market prices and price ladders.",
+  get_electricity_overview:
+    "Returns a short electricity-market overview for a span such as 7D, 1M, 1Y, or 5Y.",
+  get_electricity_price_per_sector:
+    "Returns electricity prices split by sector over a long lookback span (5Y or ALL).",
+  get_energy_consumption_index:
+    "Returns the Bitcoin network energy-consumption estimate.",
+  get_hashprice:
+    "Returns historical Bitcoin mining hashprice (revenue per unit of hashrate per day) for the requested currency, hash unit, span, and aggregation bucket.",
+  get_hashprice_volatility: "Returns the 30-day rolling hashprice volatility.",
+  get_network_blocktime:
+    "Returns the Bitcoin network's average block time over a lookback span.",
+  get_network_difficulty:
+    "Returns the historical Bitcoin network difficulty series for a lookback span.",
+  get_network_difficulty_adjustment:
+    "Returns the historical series of Bitcoin difficulty adjustments over a lookback span.",
+  get_network_hashrate:
+    "Returns Bitcoin network hashrate as an SMA series for the requested window; span defaults to 1M.",
+  get_network_overview:
+    "Returns the current rights-cleared Bitcoin network snapshot (height and difficulty) with units, source timestamps, and freshness limits.",
+  get_pool_hashrate:
+    "Returns Luxor Pool's own hashrate and worker telemetry over 5-minute, 1-hour, and 24-hour windows, plus the pool-reported hashprice.",
+};
+
+/** Catalog description for one allowlisted tool; falls back only for unknown names. */
+export function paidMcpBazaarCatalogDescription(tool: {
+  name: string;
+  description: string;
+}): string {
+  const mapped = PAID_MCP_BAZAAR_CATALOG_DESCRIPTIONS[tool.name];
+  if (mapped) {
+    return mapped;
+  }
+  return tool.description.trim();
 }
 
 function resolveBazaarTool(toolName?: string | null) {
@@ -323,13 +427,15 @@ export function paidProductBazaarExtensions() {
  * Per-tool Bazaar `extensions.bazaar` for unpaid 402 on paid MCP btc-insights.
  *
  * `@x402/extensions` MCP form: `declareDiscoveryExtension({ toolName,
- * inputSchema, example, output })`. toolName, description, inputSchema, and
- * the input example all come from the synced artifact. `transport` is
- * streamable HTTP. `info.output` is `{ type: "json", example }` from the
- * same helper. The output example is a schema-shaped placeholder (required
- * fields only), not a live reading. The helper's schema keeps
- * `additionalProperties: false` on `info.input` and does not set it on
- * `info.output`.
+ * inputSchema, example, output })`. toolName, inputSchema, and the input
+ * example come from the synced artifact. Bazaar `description` is catalog
+ * prose ({@link paidMcpBazaarCatalogDescription}) — not the instructional
+ * tools/list text — for CDP content policy. `transport` is streamable HTTP.
+ * `info.output` is lean `{ type: "json", example }` without spreading the
+ * full MCP `outputSchema`. Prefer a realistic illustrative example when
+ * maintained; otherwise a schema-shaped minimal object (required fields).
+ * The helper's schema keeps `additionalProperties: false` on `info.input`
+ * and does not set it on `info.output`.
  * The distinct catalog URL is `paidMcpToolResourceUrl` (https URL plus
  * `#toolName`), not a field inside this extension. No public PNG/JPG icon
  * is checked in, so `resource.iconUrl` is omitted.
@@ -338,7 +444,7 @@ export function paidMcpBtcInsightsBazaarExtensions(toolName?: string | null) {
   const tool = resolveBazaarTool(toolName);
   return declareDiscoveryExtension({
     toolName: tool.name,
-    description: tool.description,
+    description: paidMcpBazaarCatalogDescription(tool),
     transport: "streamable-http",
     inputSchema: cloneJson(tool.inputSchema),
     example: cloneJson(tool.example),
