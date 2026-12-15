@@ -32,11 +32,11 @@ import {
   filterToolsSnapshot,
   localFreeMcpResponse,
 } from "../src/mcp-free-responses";
-import { validatePaidRoutes, type PaidRouteRow } from "../src/paid-routes";
 import {
   descriptionMentionsHiTool,
   sanitizeDecision6Description,
-} from "../../../scripts/lib/decision6-paid-tools.mjs";
+} from "../src/decision6-paid-tools";
+import { validatePaidRoutes, type PaidRouteRow } from "../src/paid-routes";
 import {
   createHeaderMockPaymentGate,
   handlePaidSessionRequest,
