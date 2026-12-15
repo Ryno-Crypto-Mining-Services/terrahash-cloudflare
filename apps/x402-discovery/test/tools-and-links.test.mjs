@@ -87,7 +87,10 @@ test("discovery advertises Decision 6 paid allowlist only (count 8, no HI)", asy
 
 test("published agent card, skills index, and SKILL omit ASIC/hashprice/HI names", async () => {
   const surfaces = [
-    ["/.well-known/agent-card.json", await text("/.well-known/agent-card.json")],
+    [
+      "/.well-known/agent-card.json",
+      await text("/.well-known/agent-card.json"),
+    ],
     ["/skills/index.json", await text("/skills/index.json")],
     ["/skill.md", await text("/skill.md")],
     [
