@@ -85,6 +85,53 @@ test("discovery advertises Decision 6 paid allowlist only (count 8, no HI)", asy
   }
 });
 
+test("published agent card, skills index, and SKILL omit ASIC/hashprice/HI names", async () => {
+  const surfaces = [
+    ["/.well-known/agent-card.json", await text("/.well-known/agent-card.json")],
+    ["/skills/index.json", await text("/skills/index.json")],
+    ["/skill.md", await text("/skill.md")],
+    [
+      "/skills/terrahash-btc-insights/SKILL.md",
+      await text("/skills/terrahash-btc-insights/SKILL.md"),
+    ],
+    ["/skills/SKILL.md", await text("/skills/SKILL.md")],
+  ];
+
+  for (const [path, body] of surfaces) {
+    assert.doesNotMatch(
+      body,
+      /\bASIC\b/i,
+      `${path} must not advertise ASIC (HI-only under Decision 6)`,
+    );
+    assert.doesNotMatch(
+      body,
+      /\bhashprice\b/i,
+      `${path} must not advertise hashprice (HI-only under Decision 6)`,
+    );
+    for (const name of HI_NEVER_SELLABLE_TOOLS) {
+      assert.doesNotMatch(
+        body,
+        new RegExp(`\\b${name}\\b`),
+        `${path} must not mention HI tool ${name}`,
+      );
+    }
+  }
+
+  const card = JSON.parse(surfaces[0][1]);
+  assert.match(card.summary, /Braiins Spot/i);
+  assert.match(card.summary, /derivatives order book/i);
+  assert.match(card.summary, /pool hashrate/i);
+  assert.match(card.summary, /network overview/i);
+  assert.doesNotMatch(card.summary, /\bASIC\b/i);
+  assert.doesNotMatch(card.summary, /\bhashprice\b/i);
+
+  const skill = surfaces[2][1];
+  assert.match(skill, /Braiins Spot/i);
+  assert.match(skill, /derivatives order book/i);
+  assert.match(skill, /pool hashrate/i);
+  assert.match(skill, /network overview/i);
+});
+
 test("discovery tool names sync to paid-routes btc-insights allowedTools", async () => {
   const paidRoutes = JSON.parse(
     await readFile(

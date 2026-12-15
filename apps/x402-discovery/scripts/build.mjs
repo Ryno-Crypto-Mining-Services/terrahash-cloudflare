@@ -467,8 +467,8 @@ Origin discovery site paths are relative to this host. The paid MCP endpoint is 
 
 ## When to use
 
-- User asks for Bitcoin network hashrate, difficulty, hashprice, ASIC economics, or related read-only market data via TerraHash / Ryno.
-- Agent needs an x402-gated MCP streamable-HTTP tool catalog.
+- User asks for Braiins Spot market data, Luxor derivatives order book, Luxor pool hashrate, or Bitcoin network overview via TerraHash / Ryno.
+- Agent needs an x402-gated MCP streamable-HTTP tool catalog limited to the eight Decision 6 paid tools.
 
 ## When not to use
 
@@ -794,7 +794,8 @@ function agentCard(site, live, tools) {
         tags: ["bitcoin", "mining", "x402", "read-only"],
         examples: [
           "List BTC Insights tools",
-          "Get network hashrate SMA 7D after paying Exact USDC",
+          "Get Braiins spot orderbook after paying Exact USDC",
+          "Get Luxor pool hashrate after paying Exact USDC",
         ],
         inputModes: ["application/json"],
         outputModes: ["application/json"],

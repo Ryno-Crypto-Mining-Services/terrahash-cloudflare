@@ -13,7 +13,7 @@
       "id": "btc-insights",
       "name": "BTC Insights MCP Server",
       "status": "live",
-      "summary": "Read-only Bitcoin network, ASIC, hashprice, and market data tools over MCP streamable HTTP, gated by x402 Exact USDC on Base mainnet.",
+      "summary": "Read-only Braiins Spot, Luxor derivatives order book, pool hashrate, and network overview tools over MCP streamable HTTP, gated by x402 Exact USDC on Base mainnet.",
       "transport": "streamable-http",
       "endpointUrl": "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
       "freeMethods": [
