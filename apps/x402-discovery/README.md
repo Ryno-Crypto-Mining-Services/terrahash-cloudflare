@@ -40,9 +40,14 @@ See **Pre-deploy checklist** below and
 
 1. Confirm conflict report: `discovery.rynocrypto.com` still free; gateway still owns `x402.rynocrypto.com`.
 2. `wrangler deploy --config apps/x402-discovery/wrangler.jsonc` (creates Worker + custom domain DNS/cert).
-3. Baseline smoke against `https://discovery.rynocrypto.com` (all discovery routes 200).
-4. Apply zone Single Redirect from `infra/cloudflare/x402-root-redirect.json` (**not** applied by CI).
-5. Smoke: `GET /` on x402 → 302 to discovery; unpaid `POST /v1/paid/mcp/btc-insights` still 402 + `PAYMENT-REQUIRED`.
+3. Discovery host smoke (all routes 200):
+   `DISCOVERY_BASE=https://discovery.rynocrypto.com npm run smoke:post-deploy -w @terrahash/x402-discovery -- discovery`
+   (or `DISCOVERY_BASE=https://discovery.rynocrypto.com npm run curl:routes -w @terrahash/x402-discovery`).
+4. Capture **gateway** unpaid baseline (before redirect):
+   `npm run smoke:post-deploy -w @terrahash/x402-discovery -- baseline`
+5. Apply zone Single Redirect from `infra/cloudflare/x402-root-redirect.json` (**not** applied by CI).
+6. Gateway compare (root must be 302 → discovery; paid MCP unpaid `tools/call` still 402 + `PAYMENT-REQUIRED`):
+   `npm run smoke:post-deploy -w @terrahash/x402-discovery -- compare`
 
 Dry-run only from agents: `wrangler deploy --dry-run`.
 
@@ -56,8 +61,12 @@ Dry-run only from agents: `wrangler deploy --dry-run`.
 ## Post-deploy smoke (unpaid only)
 
 ```sh
+# 1) Discovery routes on the new host
+DISCOVERY_BASE=https://discovery.rynocrypto.com npm run smoke:post-deploy -w @terrahash/x402-discovery -- discovery
+
+# 2) Gateway unpaid baseline (before redirect), then compare after redirect
 npm run smoke:post-deploy -w @terrahash/x402-discovery -- baseline
-# … after deploy + redirect …
+# … apply redirect …
 npm run smoke:post-deploy -w @terrahash/x402-discovery -- compare
 ```
 
@@ -66,7 +75,7 @@ Never pays, signs, or calls facilitator `/validate`.
 ## Pre-deploy checklist
 
 - [ ] Read `CONFLICT_REPORT.md` — repo + DevOps inventory; `discovery.rynocrypto.com` no DNS yet
-- [ ] Confirm `wrangler.jsonc`: name `terrahash-x402-discovery`, single route `discovery.rynocrypto.com` + `custom_domain: true`, **no** bindings/wildcards
+- [ ] Confirm `wrangler.jsonc`: name `terrahash-x402-discovery`, single route `discovery.rynocrypto.com` + `custom_domain: true`, `workers_dev: false`, **no** bindings/wildcards/observability
 - [ ] `npm test -w @terrahash/x402-discovery` and gateway tests still green
 - [ ] `wrangler deploy --dry-run` succeeds locally
 - [ ] Elvis OK for: (a) deploy discovery Worker+domain, (b) create redirect rule

@@ -5,9 +5,11 @@
  * Usage:
  *   node scripts/smoke-post-deploy.mjs baseline
  *   node scripts/smoke-post-deploy.mjs compare [baseline.json]
+ *   node scripts/smoke-post-deploy.mjs discovery   # probes discovery host routes
  *
  * Captures status + selected headers for existing x402 gateway endpoints.
- * Does NOT touch the discovery Worker hostname decision.
+ * Root GET/HEAD on the gateway is expected to change from 404 → 302 after the
+ * zone Single Redirect is applied; compare special-cases that transition.
  */
 import { writeFile, readFile, mkdir } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
@@ -16,7 +18,10 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = resolve(root, "smoke-out");
 const GATEWAY = process.env.X402_GATEWAY_BASE || "https://x402.rynocrypto.com";
+const DISCOVERY =
+  process.env.DISCOVERY_BASE || "https://discovery.rynocrypto.com";
 const MCP = `${GATEWAY}/v1/paid/mcp/btc-insights`;
+const DISCOVERY_LOCATION = `${DISCOVERY.replace(/\/$/, "")}/`;
 
 async function probe(name, init) {
   const res = await fetch(init.url, {
@@ -27,6 +32,7 @@ async function probe(name, init) {
   });
   const paymentRequired = res.headers.get("payment-required");
   const contentType = res.headers.get("content-type");
+  const location = res.headers.get("location");
   let bodyText = "";
   try {
     bodyText = await res.text();
@@ -57,12 +63,13 @@ async function probe(name, init) {
     url: init.url,
     status: res.status,
     contentType,
+    location,
     paymentSummary,
     bodyPrefix: bodyText.slice(0, 200),
   };
 }
 
-async function capture() {
+async function captureGateway() {
   const headers = {
     "Content-Type": "application/json",
     Accept: "application/json, text/event-stream",
@@ -102,6 +109,7 @@ async function capture() {
   return {
     capturedAt: new Date().toISOString(),
     gateway: GATEWAY,
+    discovery: DISCOVERY,
     note: "Unpaid only. Never send payment headers. Never call facilitator /validate.",
     probes,
   };
@@ -116,6 +124,23 @@ function compare(baseline, current) {
       issues.push(`missing baseline probe ${cur.name}`);
       continue;
     }
+
+    if (cur.name === "root") {
+      // Intentional: pre-redirect 404 → post-redirect 302 to discovery.
+      if (cur.status !== 302) {
+        issues.push(
+          `root expected 302 after redirect rule, got ${cur.status} (baseline was ${base.status})`,
+        );
+      }
+      const loc = cur.location || "";
+      if (loc !== DISCOVERY_LOCATION && loc !== DISCOVERY) {
+        issues.push(
+          `root Location expected ${DISCOVERY_LOCATION}, got ${loc || "(none)"}`,
+        );
+      }
+      continue;
+    }
+
     if (base.status !== cur.status) {
       issues.push(`${cur.name} status ${base.status} → ${cur.status}`);
     }
@@ -138,11 +163,28 @@ function compare(baseline, current) {
   return issues;
 }
 
+async function captureDiscovery() {
+  const manifest = JSON.parse(
+    await readFile(resolve(root, "src/generated/route-manifest.json"), "utf8"),
+  );
+  const base = DISCOVERY.replace(/\/$/, "");
+  const rows = [];
+  for (const path of manifest.paths) {
+    const res = await fetch(base + path, { method: "GET", redirect: "manual" });
+    rows.push({
+      path,
+      status: res.status,
+      contentType: res.headers.get("content-type"),
+    });
+  }
+  return { base, rows };
+}
+
 const mode = process.argv[2] || "baseline";
 await mkdir(outDir, { recursive: true });
 
 if (mode === "baseline") {
-  const snap = await capture();
+  const snap = await captureGateway();
   const path = resolve(outDir, "baseline.json");
   await writeFile(path, JSON.stringify(snap, null, 2) + "\n");
   console.log(`wrote ${path}`);
@@ -151,6 +193,7 @@ if (mode === "baseline") {
       snap.probes.map((p) => ({
         name: p.name,
         status: p.status,
+        location: p.location,
         payment: p.paymentSummary,
       })),
       null,
@@ -163,7 +206,7 @@ if (mode === "baseline") {
 if (mode === "compare") {
   const baselinePath = process.argv[3] || resolve(outDir, "baseline.json");
   const baseline = JSON.parse(await readFile(baselinePath, "utf8"));
-  const current = await capture();
+  const current = await captureGateway();
   const currentPath = resolve(outDir, "compare.json");
   await writeFile(currentPath, JSON.stringify(current, null, 2) + "\n");
   const issues = compare(baseline, current);
@@ -172,9 +215,30 @@ if (mode === "compare") {
     for (const i of issues) console.error("-", i);
     process.exit(1);
   }
-  console.log("smoke compare ok — unpaid gateway probes match baseline");
+  console.log(
+    "smoke compare ok — unpaid gateway probes match baseline (root expects 302 → discovery)",
+  );
   process.exit(0);
 }
 
-console.error("usage: smoke-post-deploy.mjs baseline|compare [baseline.json]");
+if (mode === "discovery") {
+  const snap = await captureDiscovery();
+  const path = resolve(outDir, "discovery.json");
+  await writeFile(path, JSON.stringify(snap, null, 2) + "\n");
+  console.log(`wrote ${path}`);
+  console.log(JSON.stringify(snap, null, 2));
+  const bad = snap.rows.filter((r) => r.status !== 200);
+  if (bad.length) {
+    console.error("discovery smoke: non-200 routes", bad);
+    process.exit(1);
+  }
+  console.log(
+    `discovery smoke ok — ${snap.rows.length} routes on ${snap.base}`,
+  );
+  process.exit(0);
+}
+
+console.error(
+  "usage: smoke-post-deploy.mjs baseline|compare|discovery [baseline.json]",
+);
 process.exit(2);

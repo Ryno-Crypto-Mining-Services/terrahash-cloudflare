@@ -62,6 +62,16 @@ if (config.env) {
   errors.push("env blocks are not used for this discovery Worker yet");
 }
 
+if (config.workers_dev !== false) {
+  errors.push("workers_dev must be false (custom-domain-only public origin)");
+}
+
+if (config.observability !== undefined) {
+  errors.push(
+    "observability must be omitted until Elvis approves edge telemetry for discovery",
+  );
+}
+
 if (!text.includes("x402.rynocrypto.com")) {
   errors.push("wrangler.jsonc must document that x402 stays on the gateway");
 }

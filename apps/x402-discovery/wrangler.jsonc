@@ -7,6 +7,8 @@
  * - Never returns 402; never proxies existing x402 services.
  * - Exact-hostname custom domain only: discovery.rynocrypto.com
  *   (Elvis 2026-12-14 5:04 PM MT). No wildcards. No zone-wide routes.
+ * - workers_dev: false — no extra *.workers.dev public origin.
+ * - No observability/invocation_logs until Elvis approves telemetry.
  * - x402.rynocrypto.com stays on terrahash-x402-gateway-production.
  *   Root GET/HEAD / on x402 is a separate zone Single Redirect (file-only
  *   under infra/cloudflare/; not applied by this package).
@@ -19,15 +21,8 @@
   "name": "terrahash-x402-discovery",
   "main": "src/worker.js",
   "compatibility_date": "2026-11-07",
-  "workers_dev": true,
+  "workers_dev": false,
   "preview_urls": false,
-  "observability": {
-    "logs": {
-      "enabled": true,
-      "invocation_logs": true,
-      "persist": true,
-    },
-  },
   "routes": [
     {
       "pattern": "discovery.rynocrypto.com",

@@ -51,13 +51,16 @@ test("every required route returns 200 with expected content-type family", async
   }
 });
 
-test("HEAD works; POST returns 405; never 402", async () => {
+test("HEAD works; POST/OPTIONS return 405; never 402", async () => {
   const head = await fetchPath("/llms.txt", "HEAD");
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");
 
   const post = await fetchPath("/llms.txt", "POST");
   assert.equal(post.status, 405);
+
+  const options = await fetchPath("/llms.txt", "OPTIONS");
+  assert.equal(options.status, 405);
 
   for (const path of [
     "/buy",

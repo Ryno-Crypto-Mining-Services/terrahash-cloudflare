@@ -60,16 +60,7 @@ export default {
   async fetch(request) {
     const method = request.method.toUpperCase();
 
-    if (method === "OPTIONS") {
-      return new Response(null, {
-        status: 204,
-        headers: {
-          Allow: "GET, HEAD",
-          ...DISCOVERY_CORS,
-        },
-      });
-    }
-
+    // GET/HEAD only — including OPTIONS (no preflight success for a GET/HEAD contract).
     if (method !== "GET" && method !== "HEAD") {
       return methodNotAllowed();
     }

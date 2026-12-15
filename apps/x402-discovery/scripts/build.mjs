@@ -184,7 +184,7 @@ a { color: var(--accent); }
 .tools-grid li { break-inside: avoid; margin: .25rem 0; }
 `;
 
-function buildHome(site, services, liveTools) {
+function buildHome(site, services, live, liveTools) {
   const serviceBlocks = services
     .map((svc) => {
       const badge =
@@ -223,7 +223,7 @@ function buildHome(site, services, liveTools) {
   <p>Give an agent this skill and endpoint, then paste the suggested prompt.</p>
   <ul class="plain">
     <li>Skill: <a href="/skills/terrahash-btc-insights/SKILL.md"><code>/skills/terrahash-btc-insights/SKILL.md</code></a></li>
-    <li>Service URL: <code class="mono">https://x402.rynocrypto.com/v1/paid/mcp/btc-insights</code></li>
+    <li>Service URL: <code class="mono">${esc(live.endpointUrl)}</code></li>
   </ul>
   <p>Suggested prompt:</p>
   <pre class="prompt">${esc(site.suggestedAgentPrompt)}</pre>
@@ -325,13 +325,13 @@ function buildPricingHtml(site, live) {
   });
 }
 
-function buildDocsHtml(site) {
+function buildDocsHtml(site, live) {
   const body = `
 <section class="hero"><h1>Docs</h1><p class="tagline">Discovery-only documentation. Settlement happens on the existing gateway.</p></section>
 <section class="section">
   <h2>Paid MCP</h2>
   <ul class="plain">
-    <li>POST <code>https://x402.rynocrypto.com/v1/paid/mcp/btc-insights</code></li>
+    <li>POST <code>${esc(live.endpointUrl)}</code></li>
     <li>Free: <code>server/discover</code>, <code>tools/list</code>, <code>initialize</code>, <code>ping</code></li>
     <li>Paid: <code>tools/call</code> → HTTP 402 + <code>PAYMENT-REQUIRED</code> until Exact USDC is presented</li>
   </ul>
@@ -878,6 +878,10 @@ async function main() {
   const live = servicesDoc.services.find((s) => s.id === "btc-insights");
   if (!live || live.status !== "live")
     throw new Error("btc-insights live service required");
+  if (!live.endpointUrl) {
+    throw new Error("btc-insights.endpointUrl is required");
+  }
+  EXTERNAL_ALLOWED.add(live.endpointUrl);
   const tools = await loadTools(live);
   if (tools.length !== 38) {
     throw new Error(`expected 38 tools, got ${tools.length}`);
@@ -889,7 +893,7 @@ async function main() {
   addRoute(
     routes,
     "/",
-    buildHome(servicesDoc.site, servicesDoc.services, tools),
+    buildHome(servicesDoc.site, servicesDoc.services, live, tools),
     "text/html; charset=utf-8",
   );
   addRoute(
@@ -935,7 +939,7 @@ async function main() {
       heading: "Privacy",
       canonicalPath: "/privacy",
       paragraphs: [
-        "This discovery Worker serves static content. It does not intentionally collect account credentials, payment payloads, or request bodies beyond standard edge logs (method/path/status).",
+        "This discovery Worker serves static content. It does not intentionally collect account credentials, payment payloads, or request bodies. Cloudflare platform logs may still apply at the zone; this package does not enable Worker invocation logging.",
         "Do not send secrets to discovery routes. Payment happens only against the existing gateway endpoint.",
         "TODO: link a formal privacy policy URL when the operator publishes one (see CONTENT_GAPS.md).",
       ],
@@ -945,7 +949,7 @@ async function main() {
   addRoute(
     routes,
     "/docs",
-    buildDocsHtml(servicesDoc.site),
+    buildDocsHtml(servicesDoc.site, live),
     "text/html; charset=utf-8",
   );
 
@@ -1061,7 +1065,17 @@ export const BUILD_META = ${JSON.stringify(
       liveEndpoint: live.endpointUrl,
       payTo: live.pricing.payTo,
       siteOrigin: SITE_ORIGIN,
-      generatedAt: new Date().toISOString(),
+      // Deterministic fingerprint of registry + tools (no wall-clock churn).
+      contentFingerprint: createHash("sha256")
+        .update(
+          JSON.stringify({
+            site: servicesDoc.site,
+            services: servicesDoc.services,
+            tools,
+          }),
+        )
+        .digest("hex")
+        .slice(0, 16),
     },
     null,
     2,
