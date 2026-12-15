@@ -82,4 +82,28 @@ describe("buildSnapshot read-only gate", () => {
       /excluded tool get_asset_status/,
     );
   });
+
+  it("rejects Hashrate Index tools on the paid allowlist (Decision 6)", () => {
+    assert.throws(
+      () =>
+        buildSnapshot(
+          {
+            tools: [
+              tool({
+                name: "get_network_hashrate",
+                readOnly: true,
+              }),
+            ],
+          },
+          [
+            {
+              kind: "mcp",
+              slug: "btc-insights",
+              allowedTools: ["get_network_hashrate"],
+            },
+          ],
+        ),
+      /Hashrate Index tool get_network_hashrate/,
+    );
+  });
 });

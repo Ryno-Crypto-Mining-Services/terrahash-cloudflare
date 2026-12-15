@@ -1,0 +1,60 @@
+/**
+ * Decision 6: Hashrate Index tools are never sellable on x402.
+ * Paid btc-insights allowlist and pricing catalog must match this set.
+ * Twin of the registry paid Mongo allowlist (terrahash-ansible).
+ */
+
+/** Exact paid-route / pricing-catalog allowlist (order matches paid-routes.json). */
+export const DECISION_6_PAID_ALLOWED_TOOLS = [
+  "get_braiins_spot_orderbook",
+  "get_braiins_spot_trades",
+  "get_braiins_spot_bars",
+  "get_braiins_spot_stats",
+  "get_braiins_spot_settings",
+  "get_derivatives_orderbook",
+  "get_pool_hashrate",
+  "get_network_overview",
+] as const;
+
+export type Decision6PaidAllowedTool =
+  (typeof DECISION_6_PAID_ALLOWED_TOOLS)[number];
+
+/**
+ * Hashrate Index and HI-derived catalog names that must never appear on a
+ * paid x402 route or in the sellable pricing snapshot.
+ */
+export const HI_NEVER_SELLABLE_TOOLS = [
+  "get_hashprice",
+  "get_current_hashprice",
+  "get_hashprice_volatility",
+  "get_network_hashrate",
+  "calculate_mining_economics",
+  "get_asic_break_even_cost",
+  "get_asic_energy_calc",
+  "get_asic_hashrate_costs",
+  "get_asic_manufacturers",
+  "get_asic_models",
+  "get_asic_price_index",
+  "get_asic_price_per_model",
+  "get_asic_roi",
+  "get_bitcoin_price",
+  "get_electricity_overview",
+  "get_electricity_price_per_sector",
+  "get_energy_consumption_index",
+  "get_network_blocktime",
+  "get_network_difficulty",
+  "get_network_difficulty_adjustment",
+] as const;
+
+export type HiNeverSellableTool = (typeof HI_NEVER_SELLABLE_TOOLS)[number];
+
+const decision6Set = new Set<string>(DECISION_6_PAID_ALLOWED_TOOLS);
+const hiNeverSet = new Set<string>(HI_NEVER_SELLABLE_TOOLS);
+
+export function isDecision6PaidAllowedTool(name: string): boolean {
+  return decision6Set.has(name);
+}
+
+export function isHiNeverSellableTool(name: string): boolean {
+  return hiNeverSet.has(name);
+}

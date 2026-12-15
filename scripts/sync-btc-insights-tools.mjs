@@ -21,6 +21,30 @@ const outPath = join(root, "apps/x402-gateway/config/btc-insights-tools.json");
 
 const EXCLUDED = new Set(["get_asset_status", "set_asset_maintenance"]);
 
+/** Decision 6: Hashrate Index tools must never be sellable on x402. */
+const HI_NEVER_SELLABLE = new Set([
+  "get_hashprice",
+  "get_current_hashprice",
+  "get_hashprice_volatility",
+  "get_network_hashrate",
+  "calculate_mining_economics",
+  "get_asic_break_even_cost",
+  "get_asic_energy_calc",
+  "get_asic_hashrate_costs",
+  "get_asic_manufacturers",
+  "get_asic_models",
+  "get_asic_price_index",
+  "get_asic_price_per_model",
+  "get_asic_roi",
+  "get_bitcoin_price",
+  "get_electricity_overview",
+  "get_electricity_price_per_sector",
+  "get_energy_consumption_index",
+  "get_network_blocktime",
+  "get_network_difficulty",
+  "get_network_difficulty_adjustment",
+]);
+
 function canonical(value) {
   return JSON.stringify(sortKeys(value));
 }
@@ -74,6 +98,11 @@ export function buildSnapshot(artifact, routes) {
   for (const name of row.allowedTools) {
     if (EXCLUDED.has(name)) {
       throw new Error(`allowedTools includes excluded tool ${name}`);
+    }
+    if (HI_NEVER_SELLABLE.has(name)) {
+      throw new Error(
+        `allowedTools includes Hashrate Index tool ${name} (Decision 6: never sellable on x402)`,
+      );
     }
     const tool = byName.get(name);
     if (!tool) {
