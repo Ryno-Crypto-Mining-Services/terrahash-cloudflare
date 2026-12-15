@@ -2,15 +2,39 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import worker from "./worker.js";
 
 const execFileAsync = promisify(execFile);
-const require = createRequire(import.meta.url);
-const ignore = require("ignore");
 const root = new URL("./", import.meta.url);
+
+// Same default exclusions Wrangler applies, plus lines from .assetsignore.
+// Patterns this helper does not understand fail the test instead of matching nothing.
+function assetIgnored(pattern, relativePath) {
+  const trimmed = pattern.trim();
+  if (!trimmed || trimmed.startsWith("#")) return false;
+  const body = trimmed.startsWith("!") ? trimmed.slice(1) : trimmed;
+  const name = relativePath.split("/").at(-1);
+  if (body.includes("*") && !body.startsWith("*.")) {
+    throw new Error(`Unhandled .assetsignore pattern: ${pattern}`);
+  }
+  if (body.startsWith("*.")) return name.endsWith(body.slice(1));
+  if (body.includes("/")) {
+    const pathPattern = body.replace(/^\//, "");
+    const directory = pathPattern.endsWith("/")
+      ? pathPattern.slice(0, -1)
+      : pathPattern;
+    return (
+      relativePath === directory || relativePath.startsWith(`${directory}/`)
+    );
+  }
+  return (
+    name === body ||
+    relativePath === body ||
+    relativePath.startsWith(`${body}/`)
+  );
+}
 
 const SECURITY_TXT = `# Security contact for Ryno Crypto Mining Services
 # Covers rynocrypto.com, discovery.rynocrypto.com and x402.rynocrypto.com,
@@ -40,14 +64,21 @@ test(".assetsignore does not drop .well-known/security.txt", async () => {
     new URL("src/.assetsignore", root),
     "utf8",
   );
-  const ignorer = ignore().add([
+  const patterns = [
     "/.assetsignore",
     "/_redirects",
     "/_headers",
     ...assetsIgnore.split("\n"),
-  ]);
-  assert.equal(ignorer.ignores(".well-known/security.txt"), false);
-  assert.equal(ignorer.ignores(".well-known/"), false);
+  ];
+  assert.equal(
+    patterns.some((pattern) =>
+      assetIgnored(pattern, ".well-known/security.txt"),
+    ),
+    false,
+  );
+  assert.equal(assetIgnored("*.md", "robots.txt"), false);
+  assert.equal(assetIgnored("*.md", "notes.md"), true);
+  assert.equal(assetIgnored("out", "out/index.html"), true);
 });
 
 test("GET /.well-known/security.txt is 200 text/plain utf-8", async () => {
