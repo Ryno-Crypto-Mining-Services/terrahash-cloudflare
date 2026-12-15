@@ -1,0 +1,9 @@
+# Security contact for Ryno Crypto Mining Services
+# Covers rynocrypto.com, discovery.rynocrypto.com and x402.rynocrypto.com,
+# including the TerraHash BTC Insights MCP endpoint.
+
+Contact: https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/security/advisories/new
+Expires: 2027-12-14T23:59:59-07:00
+Preferred-Languages: en
+Canonical: https://rynocrypto.com/.well-known/security.txt
+Policy: https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/main/SECURITY.md
