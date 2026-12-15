@@ -6,6 +6,7 @@ import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const generatedDir = join(root, "src", "generated");
@@ -1066,9 +1067,11 @@ export const BUILD_META = ${JSON.stringify(
     2,
   )};
 `;
-  await writeFile(join(generatedDir, "routes.mjs"), routeModule);
+  const routesPath = join(generatedDir, "routes.mjs");
+  const manifestPath = join(generatedDir, "route-manifest.json");
+  await writeFile(routesPath, routeModule);
   await writeFile(
-    join(generatedDir, "route-manifest.json"),
+    manifestPath,
     JSON.stringify(
       {
         siteOrigin: SITE_ORIGIN,
@@ -1083,6 +1086,21 @@ export const BUILD_META = ${JSON.stringify(
       2,
     ) + "\n",
   );
+
+  // Keep generated artifacts prettier-clean so `npm run format:check` stays green.
+  const prettier = spawnSync(
+    process.execPath,
+    [
+      resolve(root, "../../node_modules/prettier/bin/prettier.cjs"),
+      "--write",
+      routesPath,
+      manifestPath,
+    ],
+    { stdio: "inherit" },
+  );
+  if (prettier.status !== 0) {
+    throw new Error("prettier failed on generated discovery routes");
+  }
 
   console.log(
     `built ${Object.keys(routes).length} routes; tools=${tools.length}`,
