@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://terrahash.local/schemas/x402-discovery-services.json",
+  "type": "object",
+  "required": ["site", "services"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "site": {
+      "type": "object",
+      "required": [
+        "name",
+        "tagline",
+        "brand",
+        "operator",
+        "suggestedAgentPrompt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "tagline": { "type": "string", "minLength": 1 },
+        "brand": { "type": "string", "minLength": 1 },
+        "operator": { "type": "string", "minLength": 1 },
+        "contactEmail": { "type": "string" },
+        "suggestedAgentPrompt": { "type": "string", "minLength": 1 }
+      }
+    },
+    "services": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "status", "summary"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+          "name": { "type": "string" },
+          "status": { "type": "string", "enum": ["live", "planned"] },
+          "summary": { "type": "string" },
+          "transport": { "type": ["string", "null"] },
+          "endpointUrl": { "type": ["string", "null"] },
+          "freeMethods": {
+            "type": ["array", "null"],
+            "items": { "type": "string" }
+          },
+          "paidMethods": {
+            "type": ["array", "null"],
+            "items": { "type": "string" }
+          },
+          "auth": { "type": ["object", "null"] },
+          "pricing": { "type": ["object", "null"] },
+          "toolsCatalogPath": { "type": ["string", "null"] },
+          "skillId": { "type": ["string", "null"] },
+          "safety": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

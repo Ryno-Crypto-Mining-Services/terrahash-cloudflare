@@ -17,7 +17,8 @@ contracts.
 ## Layout
 
 - `apps/edge-gateway/`: Autopilot edge gateway Worker (health, demo asset, optional origin proxy).
-- `apps/x402-gateway/`: x402 Worker for `terrahash-x402.*` — CDP Path B resource server (default-off) while MG closed beta; MG Path A remains future.
+- `apps/x402-gateway/`: x402 Worker for `terrahash-x402.*` / canonical `x402.rynocrypto.com` — CDP Path B resource server (default-off) while MG closed beta; MG Path A remains future.
+- `apps/x402-discovery/`: read-only discovery site Worker (`terrahash-x402-discovery` on `discovery.rynocrypto.com`); no payments/bindings; does not modify the gateway.
 - `.agents/skills/`: canonical project skills; inspect `SKILL.md` before use.
 - `.github/`: Copilot instructions, prompts, and Actions workflows.
 - `docs/`: discovery, architecture, setup, and operational procedures.

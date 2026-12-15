@@ -1,0 +1,68 @@
+{
+  "$schema": "../schemas/services.schema.json",
+  "site": {
+    "name": "TerraHash x402 Discovery",
+    "tagline": "Read-only Bitcoin mining insights for humans and agents, paid with x402.",
+    "brand": "TerraHash",
+    "operator": "Ryno Crypto Mining Services",
+    "contactEmail": "contact@rynocrypto.com",
+    "suggestedAgentPrompt": "Connect to the TerraHash BTC Insights MCP endpoint at https://x402.rynocrypto.com/v1/paid/mcp/btc-insights. Call tools/list (free), then for a paid tools/call handle the HTTP 402 PAYMENT-REQUIRED challenge with Exact USDC on Base (eip155:8453). Do not control miners, pools, power, firmware, trading, or withdrawals."
+  },
+  "services": [
+    {
+      "id": "btc-insights",
+      "name": "BTC Insights MCP Server",
+      "status": "live",
+      "summary": "Read-only Bitcoin network, ASIC, hashprice, and market data tools over MCP streamable HTTP, gated by x402 Exact USDC on Base mainnet.",
+      "transport": "streamable-http",
+      "endpointUrl": "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
+      "freeMethods": [
+        "initialize",
+        "notifications/initialized",
+        "ping",
+        "tools/list",
+        "server/discover"
+      ],
+      "paidMethods": ["tools/call"],
+      "auth": {
+        "clientAuth": "x402",
+        "oauth": false,
+        "notes": "Clients pay with x402. The gateway uses Keycloak client credentials only for Worker→registry upstream hops, not as a client OAuth flow."
+      },
+      "pricing": {
+        "scheme": "exact",
+        "network": "eip155:8453",
+        "asset": "USDC",
+        "assetAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "amountAtomic": "10000",
+        "amountUsd": "$0.01",
+        "payTo": "0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4",
+        "display": "per-call listing (current)",
+        "sessionNote": "Verified 402 challenge (2026-12-14): $0.01 Exact USDC buys a 1-hour session of 10 tool calls ($0.001 per successful call). Session/bundle packaging may change; publish only what production challenges and code show.",
+        "mayChange": true
+      },
+      "toolsCatalogPath": "content/tools/btc-insights-tools.json",
+      "skillId": "terrahash-btc-insights",
+      "safety": [
+        "Read-only and advisory.",
+        "No miner or pool control, power control, firmware updates, trading, treasury execution, or withdrawals.",
+        "Profitability and market examples are estimates: check units, timestamps, and assumptions."
+      ]
+    },
+    {
+      "id": "terrahash-autopilot-agents",
+      "name": "TerraHash Autopilot Agents",
+      "status": "planned",
+      "summary": "Coming soon. Autopilot agent surfaces are planned and are not callable from this discovery site.",
+      "endpointUrl": null,
+      "toolsCatalogPath": null,
+      "skillId": null,
+      "pricing": null,
+      "auth": null,
+      "safety": [
+        "No capability claims until a live endpoint exists.",
+        "No agent-card skills or pricing for this service while status is planned."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "$comment": "DESIRED STATE ONLY — do not apply from CI or this PR. Elvis / DevOps apply after discovery Worker custom domain is live. Zone: rynocrypto.com. Phase: http_request_dynamic_redirect (Single Redirects).",
+  "zone_name": "rynocrypto.com",
+  "zone_id": "3e37525faa29709ca15b87f739c881cb",
+  "phase": "http_request_dynamic_redirect",
+  "kind": "zone",
+  "ruleset_name": "x402 root to discovery redirect",
+  "status": "not_applied",
+  "doc_citations": [
+    "https://developers.cloudflare.com/ruleset-engine/reference/phases-list/ — http_request_dynamic_redirect is the first application-layer request phase (Single Redirects).",
+    "https://developers.cloudflare.com/rules/url-forwarding/ — Single Redirects execute before Bulk Redirects and other Rules products; terminating Redirect stops evaluation.",
+    "https://developers.cloudflare.com/rules/url-forwarding/single-redirects/create-api/ — create zone entrypoint ruleset for http_request_dynamic_redirect."
+  ],
+  "precedence_note": "Single Redirects (http_request_dynamic_redirect) run before Workers (custom domains act as origin after request phases). A matching GET/HEAD / redirect on x402.rynocrypto.com therefore answers without invoking terrahash-x402-gateway-production. POST and all non-/ paths are unmatched and reach the gateway unchanged.",
+  "gateway_root_today": {
+    "get_slash": "404 Not Found (gateway handleFetch falls through; no root handler)",
+    "discovery_paths_on_gateway": {
+      "/skill.md": 404,
+      "/llms.txt": 404,
+      "/openapi.json": 404,
+      "/.well-known/mcp/server-card.json": 404
+    },
+    "bazaar_indexer_note": "CDP Bazaar indexes paid resource URLs under /v1/paid/* (e.g. /v1/paid/mcp/btc-insights#toolName), not GET /. Exact-/ redirect does not change those paths."
+  },
+  "rule": {
+    "ref": "x402_root_to_discovery",
+    "description": "Redirect human GET/HEAD of x402.rynocrypto.com/ to discovery.rynocrypto.com (302 until proven; then optional 301).",
+    "enabled": true,
+    "expression": "(http.host eq \"x402.rynocrypto.com\" and http.request.uri.path eq \"/\" and http.request.method in {\"GET\" \"HEAD\"})",
+    "action": "redirect",
+    "action_parameters": {
+      "from_value": {
+        "target_url": {
+          "value": "https://discovery.rynocrypto.com/"
+        },
+        "status_code": 302,
+        "preserve_query_string": false
+      }
+    }
+  },
+  "apply_api_sketch": {
+    "create_entrypoint_if_missing": "POST /zones/:zone_id/rulesets with kind=zone phase=http_request_dynamic_redirect and rules=[rule]",
+    "or_update_existing": "PUT /zones/:zone_id/rulesets/:ruleset_id with full rules list including this rule (DevOps inventory: no dynamic-redirect entrypoint yet as of 2026-12-14)",
+    "permission": "Zone > Single Redirect > Edit"
+  },
+  "rollback": {
+    "steps": [
+      "Delete this redirect rule (or delete the phase entrypoint ruleset if it contains only this rule).",
+      "Confirm GET https://x402.rynocrypto.com/ returns gateway 404 again (prior behavior).",
+      "Only then consider removing discovery.rynocrypto.com custom domain / deleting terrahash-x402-discovery Worker."
+    ]
+  }
+}

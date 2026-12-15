@@ -12,6 +12,7 @@ rulesets, and most zone settings remain owned elsewhere (see
 | Path                                         | Ownership note                                                                      |
 | -------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `configuration-rules/mcp-gateway-token-bic/` | ENG-60 BIC exception for Keycloak token `POST` on `mcp-gateway.rynocrypto.com` only |
+| `cloudflare/x402-root-redirect.json`         | Desired Single Redirect (x402 `/` → discovery). **File-only; not applied by CI.**   |
 
 Rules for anything added here:
 
