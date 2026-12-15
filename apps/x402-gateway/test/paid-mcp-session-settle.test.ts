@@ -186,6 +186,10 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
   });
 
   it("unpaid tools/call still 402 with PAYMENT-REQUIRED when settle armed", async () => {
+    const overviewTool = BTC_INSIGHTS_TOOLS.find(
+      (tool) => tool.name === "get_network_overview",
+    );
+    expect(overviewTool).toBeTruthy();
     const response = await SELF.fetch(
       "https://worker.test/v1/paid/mcp/btc-insights",
       {
@@ -252,7 +256,12 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(typeof accepted.asset).toBe("string");
     expect(
       String((decoded.resource as { description?: string }).description),
-    ).toContain("10 tool calls");
+    ).toBe(paidMcpBazaarCatalogDescription(overviewTool!));
+    expect(
+      String(
+        (decoded.resource as { description?: string }).description,
+      ).startsWith("Use when"),
+    ).toBe(false);
     const body = (await response.json()) as {
       jsonrpc?: string;
       id?: number;
@@ -273,7 +282,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(body.result?.content?.[0]?.text).toBe(JSON.stringify(decoded));
     expect(
       String((decoded.resource as { description?: string }).description),
-    ).toContain("10 tool calls");
+    ).toBe(paidMcpBazaarCatalogDescription(overviewTool!));
     expect(settleCalls).toBe(0);
     expect(registryHits).toBe(0);
   });
