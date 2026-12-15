@@ -161,14 +161,16 @@ describe("bazaar discovery metadata", () => {
         tool!.name,
       ),
     ).toBe(
-      "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights#get_network_hashrate",
+      "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights?tool=get_network_hashrate",
     );
     expect(
       paidMcpToolResourceUrl(
         "https://worker.test/v1/paid/mcp/btc-insights?tool=other#ignored",
         "get_network_overview",
       ),
-    ).toBe("https://worker.test/v1/paid/mcp/btc-insights#get_network_overview");
+    ).toBe(
+      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_overview",
+    );
     expect(bazaarExt.bazaar.schema).toBeTruthy();
   });
 
@@ -339,7 +341,7 @@ describe("bazaar extension settle log", () => {
         res.headers.get("payment-required");
       expect(header).toBeTruthy();
       const decoded = decodePaymentRequiredHeader(header!);
-      const expectedUrl = `https://x402.rynocrypto.com/v1/paid/mcp/btc-insights#${toolName}`;
+      const expectedUrl = `https://x402.rynocrypto.com/v1/paid/mcp/btc-insights?tool=${toolName}`;
       expect((decoded.resource as { url?: string }).url).toBe(expectedUrl);
       const body = (await res.json()) as {
         resource?: unknown;
@@ -452,7 +454,7 @@ describe("bazaar extension settle log", () => {
       });
       expect(ours).toEqual(official);
       const resource = {
-        url: `https://x402.rynocrypto.com/v1/paid/mcp/btc-insights#${name}`,
+        url: `https://x402.rynocrypto.com/v1/paid/mcp/btc-insights?tool=${name}`,
         description: paidMcpBtcInsightsDescription(),
         mimeType: "application/json",
       };
@@ -482,7 +484,7 @@ describe("bazaar extension settle log", () => {
     const payload = {
       x402Version: 2,
       resource: {
-        url: "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights#get_network_overview",
+        url: "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights?tool=get_network_overview",
       },
       accepted: requirements[0],
       payload: { signature: "0x", authorization: {} },

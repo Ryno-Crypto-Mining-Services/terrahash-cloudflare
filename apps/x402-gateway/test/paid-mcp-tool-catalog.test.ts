@@ -509,10 +509,18 @@ describe("btc-insights synced catalog", () => {
           tool.name,
         ),
       ).toBe(
-        `https://x402.rynocrypto.com/v1/paid/mcp/btc-insights#${tool.name}`,
+        `https://x402.rynocrypto.com/v1/paid/mcp/btc-insights?tool=${tool.name}`,
       );
       expect(validateBtcInsightsArguments(tool.name, tool.example)).toBeNull();
     }
+    const resourceUrls = BTC_INSIGHTS_TOOLS.map((tool) =>
+      paidMcpToolResourceUrl(
+        "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
+        tool.name,
+      ),
+    );
+    expect(new Set(resourceUrls).size).toBe(BTC_INSIGHTS_TOOLS.length);
+    expect(resourceUrls.every((url) => !url.includes("#"))).toBe(true);
   });
 
   it("returns 402 for every catalog example and 400 for bad arguments", async () => {
@@ -679,27 +687,137 @@ describe("btc-insights synced catalog", () => {
         perToolResource: true,
       }),
     ).toBe(true);
+    const queried = {
+      resource: { url: `${sessionUrl}?tool=get_network_overview` },
+    } as PaymentPayload;
+    expect(
+      paymentResourceBoundToSession(queried, sessionUrl, sessionPath),
+    ).toBe(false);
+    expect(
+      paymentResourceAuthorizesOpening({
+        paymentPayload: queried,
+        resourceUrl: sessionUrl,
+        resourcePath: sessionPath,
+        toolName: "get_network_overview",
+        allowedTools: allowed,
+        perToolResource: true,
+      }),
+    ).toBe(true);
+    expect(
+      paymentResourceAuthorizesOpening({
+        paymentPayload: queried,
+        resourceUrl: sessionUrl,
+        resourcePath: sessionPath,
+        toolName: "get_network_hashrate",
+        allowedTools: allowed,
+        perToolResource: true,
+      }),
+    ).toBe(false);
+    expect(
+      paymentResourceAuthorizesOpening({
+        paymentPayload: {
+          resource: {
+            url: `${sessionUrl}?tool=get_network_overview&extra=1`,
+          },
+        } as PaymentPayload,
+        resourceUrl: sessionUrl,
+        resourcePath: sessionPath,
+        toolName: "get_network_overview",
+        allowedTools: allowed,
+        perToolResource: true,
+      }),
+    ).toBe(false);
   });
 
-  it("challenges unpaid null arguments and still rejects a paid null", async () => {
+  it("normalizes absent and null arguments to {} before payment", async () => {
     expect(
       validateBtcInsightsArguments("get_network_overview", undefined),
-    ).toBe(null);
+    ).toBeNull();
     expect(
-      validateBtcInsightsArguments("get_network_overview", null)?.fields,
-    ).toEqual(["arguments"]);
+      validateBtcInsightsArguments("get_network_overview", null),
+    ).toBeNull();
+    for (const args of [undefined, null, {}] as const) {
+      expect(
+        validateBtcInsightsArguments("get_network_hashrate", args)?.fields,
+      ).toContain("sma");
+    }
+    for (const args of ["30D", ["30D"], 30]) {
+      const failure = validateBtcInsightsArguments(
+        "get_network_hashrate",
+        args,
+      );
+      expect(failure?.fields).toEqual(["arguments"]);
+      expect(failure?.message).toBe("arguments must be an object");
+    }
+
     const h = harness();
-    const unpaid = await h.call("get_network_overview", null);
-    expect(unpaid.status).toBe(402);
-    const paid = await h.call(
+    const unpaidOverview = await h.call("get_network_overview", null);
+    expect(unpaidOverview.status).toBe(402);
+    const paidOverview = await h.call(
       "get_network_overview",
       null,
       payHeader("pay-null-args"),
     );
-    expect(paid.status).toBe(400);
-    expect(h.forwards).toBe(0);
-    expect(h.settles).toBe(0);
-    expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(paidOverview.status).toBe(200);
+    expect(h.forwards).toBe(1);
+
+    const forms: Array<{ id: number; params: Record<string, unknown> }> = [
+      { id: 11, params: { name: "get_network_hashrate" } },
+      {
+        id: 12,
+        params: { name: "get_network_hashrate", arguments: null },
+      },
+      { id: 13, params: { name: "get_network_hashrate", arguments: {} } },
+      { id: 14, params: { name: "get_network_hashrate", arguments: "30D" } },
+      { id: 15, params: { name: "get_network_hashrate", arguments: ["30D"] } },
+      { id: 16, params: { name: "get_network_hashrate", arguments: 30 } },
+    ];
+    for (const form of forms) {
+      const response = await handlePaidSessionRequest(
+        requestFor(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: form.id,
+            method: "tools/call",
+            params: form.params,
+          }),
+        ),
+        `rid-args-${form.id}`,
+        {
+          rows: [h.row],
+          store: h.store,
+          forwarder: {
+            forward: async () => {
+              throw new Error("arguments must be rejected before forward");
+            },
+          },
+          idpFor: () => mockIdp(),
+          paymentGate: h.gate,
+          sessionSigningKey: SIGNING_KEY,
+          allowFreeForward: false,
+        },
+      );
+      expect(response?.status, String(form.id)).toBe(400);
+      const body = (await response?.json()) as {
+        jsonrpc?: string;
+        id?: number;
+        error?: {
+          code?: number;
+          message?: string;
+          data?: { fields?: string[] };
+        };
+      };
+      expect(body.jsonrpc).toBe("2.0");
+      expect(body.id).toBe(form.id);
+      expect(body.error?.code).toBe(-32602);
+      if (form.id <= 13) {
+        expect(body.error?.data?.fields).toContain("sma");
+      } else {
+        expect(body.error?.message).toBe("arguments must be an object");
+      }
+      expect(response?.headers.get("PAYMENT-REQUIRED")).toBeNull();
+    }
+    expect(h.settles).toBe(1);
   });
 
   it("replays a paid grant when the signature resource is the advertised mcp tool URL", async () => {
@@ -918,6 +1036,93 @@ describe("btc-insights synced catalog", () => {
     expect(verifies).toBe(1);
     expect(forwards).toBe(1);
     expect((await store.getByJti("jti-https-frag"))?.callCount).toBe(1);
+  });
+
+  it("rejects replaying a ?tool= payment against a different tool", async () => {
+    const row = btcRow({ sessionRateLimit: 100 });
+    const store = new InMemorySessionStore();
+    const payerAddr = "0x1111111111111111111111111111111111111111";
+    const sessionUrl = "https://worker.test/v1/paid/mcp/btc-insights";
+    const paymentPayload = {
+      x402Version: 2,
+      resource: { url: `${sessionUrl}?tool=get_network_overview` },
+      accepted: {
+        scheme: "exact",
+        network: row.network,
+        amount: "10000",
+      },
+      payload: {
+        signature: "0x",
+        authorization: {
+          from: payerAddr,
+          to: "0x00000000000000000000000000000000000000aa",
+          value: "10000",
+          validAfter: "0",
+          validBefore: "9999999999",
+          nonce: "0xquerytool01",
+        },
+      },
+    } as unknown as PaymentPayload;
+    const idem = await paymentPayloadIdempotencyKey(paymentPayload);
+    await store.put({
+      jti: "jti-query-tool",
+      token: "",
+      settleRef: TX,
+      payer: `${row.network}:${payerAddr}`,
+      slug: "btc-insights",
+      kind: "mcp",
+      price: row.price,
+      idempotencyKey: idem,
+      expiresAtMs: Date.now() + 60_000,
+      callCap: 10,
+      rateLimit: 100,
+      grantId: "g-query-tool",
+    });
+    const inner = createHeaderMockPaymentGate();
+    const gate = {
+      ...inner,
+      verifyOpeningPayment: async (
+        input: Parameters<typeof inner.verifyOpeningPayment>[0],
+      ) => inner.verifyOpeningPayment(input),
+    };
+    let forwards = 0;
+    const forwarder: UpstreamForwarder = {
+      forward: async () => {
+        forwards += 1;
+        return jsonUpstream(successResult());
+      },
+    };
+    const deps = {
+      rows: [row],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: gate,
+      sessionSigningKey: SIGNING_KEY,
+      allowFreeForward: false,
+    };
+    const signature = encodePaymentSignatureHeader(paymentPayload as never);
+    const otherTool = await handlePaidSessionRequest(
+      requestFor(callBody("get_network_hashrate", { sma: "30D", span: "1M" }), {
+        "PAYMENT-SIGNATURE": signature,
+      }),
+      "rid-query-other",
+      deps,
+    );
+    expect(otherTool?.status).toBe(402);
+    expect(forwards).toBe(0);
+    expect((await store.getByJti("jti-query-tool"))?.callCount).toBe(0);
+
+    const sameTool = await handlePaidSessionRequest(
+      requestFor(callBody("get_network_overview", {}), {
+        "PAYMENT-SIGNATURE": signature,
+      }),
+      "rid-query-same",
+      deps,
+    );
+    expect(sameTool?.status).toBe(200);
+    expect(forwards).toBe(1);
+    expect((await store.getByJti("jti-query-tool"))?.callCount).toBe(1);
   });
 });
 

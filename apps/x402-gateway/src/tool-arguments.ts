@@ -3,8 +3,10 @@
  * before a 402, payment, or session reservation.
  *
  * Uses @cfworker/json-schema (draft 7, no codegen). Invalid arguments
- * return JSON-RPC -32602. Empty or unparseable bodies are not this
- * module's concern; the caller keeps today's 402-first behavior for those.
+ * return JSON-RPC -32602. Absent and null arguments are normalized to {}
+ * before schema validation so they fail the same way as an empty object.
+ * Non-object arguments are rejected here. Empty or unparseable bodies are
+ * not this module's concern.
  */
 
 import { Validator, type Schema } from "@cfworker/json-schema";
@@ -57,14 +59,10 @@ export function validateBtcInsightsArguments(
       message: `Unknown tool ${toolName}`,
     };
   }
-  if (argumentsValue === undefined) {
+  if (argumentsValue === undefined || argumentsValue === null) {
     argumentsValue = {};
   }
-  if (
-    argumentsValue === null ||
-    typeof argumentsValue !== "object" ||
-    Array.isArray(argumentsValue)
-  ) {
+  if (typeof argumentsValue !== "object" || Array.isArray(argumentsValue)) {
     return {
       fields: ["arguments"],
       message: "arguments must be an object",
