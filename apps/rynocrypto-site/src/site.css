@@ -690,6 +690,10 @@ dd {
   overflow-x: auto;
   white-space: pre;
 }
+.doc-body #install-agent-prompt {
+  display: block;
+  white-space: pre-wrap;
+}
 .doc-body table {
   border-collapse: collapse;
   width: 100%;

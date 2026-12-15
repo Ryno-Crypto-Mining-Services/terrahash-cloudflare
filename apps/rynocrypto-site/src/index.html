@@ -326,15 +326,16 @@
           />
         </div>
         <p class="quick-summary">
-          This prompt installs the client and skills, writes placeholder config,
-          and checks for an x402-capable wallet. It does not pay, move funds, or
-          log keys or credential values.
+          This prompt sends an agent to the discovery instructions and the BTC
+          Insights MCP endpoint. It does not control miners, pools, power,
+          firmware, trading, or withdrawals.
         </p>
         <div class="prompt-toolbar">
           <p>
             Source:
             <a
-              href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/README.md#agent-prompt"
+              href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/README.md#agent-prompt"
+              rel="noopener noreferrer"
               >README.md @
               <!--PLUGIN_SHORT_SHA--></a
             >
@@ -360,13 +361,36 @@
           data-copy-status
         ></p>
         <p class="url-requirement">
-          Autopilot's URL must be loopback (127.0.0.1, ::1, or localhost). Do
-          not invent a public hostname.
+          Agents get instructions, the agent skill, and paid MCP endpoint
+          documentation at
+          <a href="https://discovery.rynocrypto.com/" rel="noopener noreferrer"
+            >discovery.rynocrypto.com</a
+          >. The agent skill is
+          <a
+            href="https://discovery.rynocrypto.com/skills/terrahash-btc-insights/SKILL.md"
+            rel="noopener noreferrer"
+            >terrahash-btc-insights</a
+          >. The BTC Insights MCP endpoint is
+          <a
+            href="https://x402.rynocrypto.com/v1/paid/mcp/btc-insights"
+            rel="noopener noreferrer"
+            >https://x402.rynocrypto.com/v1/paid/mcp/btc-insights</a
+          >.
+          <a href="https://x402.rynocrypto.com/" rel="noopener noreferrer"
+            >https://x402.rynocrypto.com</a
+          >
+          redirects to discovery.rynocrypto.com.
         </p>
         <div class="quick-links">
           <a
             class="text-link"
+            href="https://discovery.rynocrypto.com/"
+            rel="noopener noreferrer"
+            >Agent docs ↗</a
+          ><a
+            class="text-link"
             href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin"
+            rel="noopener noreferrer"
             >Open the plugin repository ↗</a
           ><a class="text-link" href="/install/">Step-by-step installation ↗</a>
         </div>
@@ -389,9 +413,23 @@
             <dd>Docs-only stub; docs-only notes</dd>
           </dl>
           <a
-            href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/hosts.md"
+            href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/hosts.md"
+            rel="noopener noreferrer"
             >Read the source host matrix</a
           >
+          <p>
+            Bug reports and service issue reports go to
+            <a
+              href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/issues"
+              rel="noopener noreferrer"
+              >Issues</a
+            >. Questions and general discussion go to
+            <a
+              href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/discussions"
+              rel="noopener noreferrer"
+              >Discussions</a
+            >.
+          </p>
         </details>
       </section>
       <section

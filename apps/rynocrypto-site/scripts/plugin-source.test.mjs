@@ -16,12 +16,15 @@ import {
   SOURCE_HASHES,
   SNAPSHOT_URL,
   PROMPT_HASH,
+  PROMPT_BYTES,
   VERIFIED_DATE,
+  PLACEHOLDER_MCP_CONFIG,
   extractAgentPrompt,
   hash,
   loadPluginSource,
   readPluginFiles,
   renderInstallBody,
+  renderMcpConfigBlock,
   loadInstallBody,
 } from "./plugin-source.mjs";
 
@@ -103,12 +106,14 @@ test("portable source snapshot pins README, all ten docs and Python metadata", (
     "verifiedDate",
   ]);
   assert.equal(source.sha, SOURCE_SHA);
-  assert.equal(source.shortSha, "6adff2e");
+  assert.equal(source.shortSha, "2be9c02");
   assert.equal(source.verifiedDate, VERIFIED_DATE);
 });
 
 test("pure extractor preserves exact prompt bytes including final newline", () => {
-  assert.equal(Buffer.byteLength(source.prompt), 2285);
+  assert.equal(Buffer.byteLength(source.prompt), PROMPT_BYTES);
+  assert.equal(PROMPT_BYTES, 643);
+  assert.equal(source.prompt.includes("mcpServers"), false);
   assert.equal(hash(source.prompt), PROMPT_HASH);
   assert.ok(source.prompt.endsWith("\n"));
   const body = "  a\r\n\r\n b\t\r\n";
@@ -152,7 +157,7 @@ test("missing file, changed prompt, missing prompt and corrupt manifest cannot p
   });
   for (const change of [
     (text) => text.replace("## Agent prompt", "## Removed prompt"),
-    (text) => text.replace("Speak MCP revision", "Use MCP revision"),
+    (text) => text.replace("Connect to the TerraHash", "Connect to TerraHash"),
   ])
     withSnapshot((url) => {
       writeFileSync(new URL("README.md", url), change(files["README.md"]));
@@ -212,6 +217,20 @@ test("11-point TOC, semantic sections, unique targets and accessible copy contro
   assert.ok(sourceLinks.length >= 11);
   for (const link of sourceLinks)
     assert.ok(link.includes(`/blob/${SOURCE_SHA}/`));
+});
+
+test("configuration copy block stays available when the agent prompt has no mcpServers object", () => {
+  assert.equal(source.prompt.includes('"mcpServers"'), false);
+  assert.equal(
+    renderMcpConfigBlock(source.prompt).includes("install-placeholder-config"),
+    false,
+  );
+  assert.match(
+    renderMcpConfigBlock(PLACEHOLDER_MCP_CONFIG),
+    /data-copy="install-placeholder-config"/,
+  );
+  assert.match(html, /data-copy="install-placeholder-config"/);
+  assert.equal(html.includes(source.prompt), true);
 });
 
 test("placeholder configuration and wallet configuration have no extra fields", () => {
@@ -274,7 +293,7 @@ test("content carries complete service and host evidence, prices and safety boun
     "10000",
     "$0.01",
     "2026-12-09",
-    "2026-12-13",
+    "2026-12-15",
     "Not published",
     "publishable: false",
     "2025-06-18",

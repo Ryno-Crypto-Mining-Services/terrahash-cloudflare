@@ -1,92 +1,40 @@
-<p class="source-provenance">Plugin source <code>6adff2e</code>. Source reviewed <time datetime="2026-12-13">2026-12-13 UTC</time>. These are instructions, not a report that installation or network checks were run.</p>
+<p class="source-provenance">Plugin source <code>2be9c02</code>. Source reviewed <time datetime="2026-12-15">2026-12-15 UTC</time>. These are instructions, not a report that installation or network checks were run.</p>
 <nav aria-label="Installation contents"><ol><li><a href="#install-client">Install the client and agent prompt</a></li><li><a href="#cursor-install">Install in Cursor</a></li><li><a href="#configure-plugin">Configure and check services</a></li><li><a href="#wallet-check">Check wallet presence</a></li><li><a href="#services-skills">Services, skills and tool allowlists</a></li><li><a href="#endpoints-prices">Endpoints and prices</a></li><li><a href="#host-support">Host support</a></li><li><a href="#security-provenance">Security and provenance</a></li><li><a href="#protocol-pins">Protocol pins</a></li><li><a href="#validate-locally">Validate locally</a></li><li><a href="#troubleshooting">Troubleshooting</a></li></ol></nav>
 <section aria-labelledby="install-client">
 <h2 id="install-client">Install the client and agent prompt</h2>
-<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/README.md">README.md</a></p>
+<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/README.md">README.md</a></p>
 <p>Autopilot is a planning and operations platform. This host connector ships Cursor skills, URL placeholders and the read-only <code>autopilot-plugin</code> client for Autopilot and BTC Insights.</p>
-<p>Use Python 3.12 or newer. The README requirement is confirmed by <code>requires-python = ">=3.12"</code> in <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/plugins/terrahash-autopilot/pyproject.toml">package metadata</a>.</p>
+<p>Use Python 3.12 or newer. The README requirement is confirmed by <code>requires-python = ">=3.12"</code> in <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/plugins/terrahash-autopilot/pyproject.toml">package metadata</a>.</p>
 <pre><code id="install-pip">python3 -m pip install &quot;git+https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin.git#subdirectory=plugins/terrahash-autopilot&quot;
 </code></pre>
 <button type="button" data-copy="install-pip">Copy command</button>
 <p>The command above is copied verbatim from the pinned README. Its Git install URL follows the repository default branch; the documentation snapshot on this page is pinned, not the package fetched by that command.</p>
 <h3 id="agent-prompt">Agent prompt</h3>
-<p>Copy the complete source prompt into the host agent. Text stays selectable if copying is unavailable. SHA-256: <code>cefd2fc36bca788c2fe0fa95836ec0e561711ccfadb7c70f3799de27142a4736</code>.</p>
-<pre><code id="install-agent-prompt">Install and set up TerraHash Autopilot from
-https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin.
-Speak MCP revision 2025-06-18 only. If a server answers with any other
-revision, stop.
+<p>Copy the complete source prompt into the host agent. Text stays selectable if copying is unavailable. SHA-256: <code>e75513a9d0dc385711d43f258cf8ca2eee801ca35b352d4a7eeb58ef8ddb0c06</code>.</p>
+<pre><code id="install-agent-prompt">Read the full instructions at https://discovery.rynocrypto.com/ and the agent skill at https://discovery.rynocrypto.com/skills/terrahash-btc-insights/SKILL.md.
 
-Do not write secret values into files, prompts, or logs. Do not print
-environment variables. Do not pay. Do not move funds. Do not log tokens or
-keys. If Autopilot or BTC Insights returns HTTP 402 or the code
-payment_required, stop.
+Connect to the TerraHash BTC Insights MCP endpoint at https://x402.rynocrypto.com/v1/paid/mcp/btc-insights. Call tools/list (free), then for a paid tools/call handle the HTTP 402 PAYMENT-REQUIRED challenge with Exact USDC on Base (eip155:8453). Do not control miners, pools, power, firmware, trading, or withdrawals.
 
-1. Install the client and the skills.
-
-python3 -m pip install &quot;git+https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin.git#subdirectory=plugins/terrahash-autopilot&quot;
-
-Clone the repository if this machine does not already have it, then copy
-plugins/terrahash-autopilot to ~/.cursor/plugins/local/terrahash-autopilot
-and reload Cursor so the skills load.
-
-2. Write config with URL placeholders only.
-
-autopilot-plugin init
-autopilot-plugin init --mcp-json servers.json
-
-Leave servers.json in this shape. Do not add headers.
-
-{
-  &quot;mcpServers&quot;: {
-    &quot;autopilot&quot;: { &quot;url&quot;: &quot;${AUTOPILOT_MCP_URL}&quot; },
-    &quot;btc-insights&quot;: { &quot;url&quot;: &quot;${BTC_INSIGHTS_MCP_URL}&quot; }
-  }
-}
-
-The operator environment must already contain AUTOPILOT_MCP_URL and
-BTC_INSIGHTS_MCP_URL. If either name is unset, stop and ask the operator to
-set it. Autopilot's URL must be loopback (127.0.0.1, ::1, or localhost).
-Do not invent a public hostname. Then run:
-
-autopilot-plugin doctor
-autopilot-plugin list-services
-
-3. Check for a valid x402-capable wallet. This check does not pay.
-
-Add a separate host MCP entry named wallet-mcp whose only field is
-&quot;url&quot;: &quot;https://wallet-mcp.coinbase.com&quot;. Put that entry in the operator's
-Cursor MCP config, not in servers.json and not in autopilot-plugin.yaml.
-Do not add headers or credential fields.
-
-When Coinbase offers an agent wallet, decline it so the session stays in
-approval mode. Do not create a local private key. Do not fund a wallet.
-
-Call the Wallet MCP tool get_wallets. The check passes only when that call
-returns at least one wallet the person controls. Report present or absent.
-Do not print keys, seed phrases, or session material. If get_wallets is
-missing or returns no wallet, say the wallet check failed and stop.
-
-Do not call initiate_x402_request, complete_x402_request, send, swap, or
-send_calls.
+tools/list returns real input schemas for all 38 tools. A tools/call with invalid arguments is rejected with HTTP 400 and JSON-RPC error -32602 before any payment.
 </code></pre>
 <button type="button" data-copy="install-agent-prompt">Copy prompt</button>
 </section>
 <section aria-labelledby="cursor-install">
 <h2 id="cursor-install">Install in Cursor</h2>
-<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/README.md">README.md</a></p>
+<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/README.md">README.md</a></p>
 <p>Import <code>https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin</code> under <strong>Dashboard → Plugins &amp; MCPs → Team marketplaces → Import from a repository</strong>, then install <strong>terrahash-autopilot</strong>.</p>
-<p>Without a team marketplace, copy <code>plugins/terrahash-autopilot</code> to <code>~/.cursor/plugins/local/terrahash-autopilot</code> and reload Cursor. The repo-local store index is not proof of a cursor.com/marketplace submission. See <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/hosts.md">docs/hosts.md</a>.</p>
+<p>Without a team marketplace, copy <code>plugins/terrahash-autopilot</code> to <code>~/.cursor/plugins/local/terrahash-autopilot</code> and reload Cursor. The repo-local store index is not proof of a cursor.com/marketplace submission. See <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/hosts.md">docs/hosts.md</a>.</p>
 <p>Skill files live in <code>plugins/terrahash-autopilot/skills/&lt;name&gt;/SKILL.md</code>.</p>
 </section>
 <section aria-labelledby="configure-plugin">
 <h2 id="configure-plugin">Configure and check services</h2>
-<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/README.md">README.md</a></p>
+<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/README.md">README.md</a></p>
 <p>Set <code>AUTOPILOT_MCP_URL</code> and <code>BTC_INSIGHTS_MCP_URL</code> in the operator environment or under <strong>Plugins → Configure</strong>. Generated config keeps those names as placeholders. Do not print environment variables or write secret values.</p>
 <pre><code id="install-init">autopilot-plugin init
 autopilot-plugin init --mcp-json servers.json
 </code></pre>
 <button type="button" data-copy="install-init">Copy command</button>
-<p>Leave <code>servers.json</code> in this shape. Do not add headers.</p>
+<p>Leave <code>servers.json</code> in this shape. Do not add headers. This example is separate from the agent prompt.</p>
 <pre><code id="install-placeholder-config">{
   &quot;mcpServers&quot;: {
     &quot;autopilot&quot;: { &quot;url&quot;: &quot;${AUTOPILOT_MCP_URL}&quot; },
@@ -99,7 +47,7 @@ autopilot-plugin init --mcp-json servers.json
 BTC_INSIGHTS_MCP_URL. If either name is unset, stop and ask the operator to
 set it. Autopilot's URL must be loopback (127.0.0.1, ::1, or localhost).
 Do not invent a public hostname.</p></blockquote>
-<p>The README loopback requirement governs this client. Broader private-network diagnostic examples in <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/endpoints.md">docs/endpoints.md</a> and <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/hosts.md">docs/hosts.md</a> are not presented as supported client configuration.</p>
+<p>The README loopback requirement governs this client. Broader private-network diagnostic examples in <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/endpoints.md">docs/endpoints.md</a> and <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/hosts.md">docs/hosts.md</a> are not presented as supported client configuration.</p>
 <pre><code id="install-doctor">autopilot-plugin doctor
 autopilot-plugin list-services
 </code></pre>
@@ -107,7 +55,7 @@ autopilot-plugin list-services
 </section>
 <section aria-labelledby="wallet-check">
 <h2 id="wallet-check">Check wallet presence</h2>
-<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/x402-wallet.md">docs/x402-wallet.md</a></p>
+<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/x402-wallet.md">docs/x402-wallet.md</a></p>
 <p>This is a presence check, not payment setup for this client. Add a separate <code>wallet-mcp</code> entry to the operator's <code>~/.cursor/mcp.json</code> or project <code>.cursor/mcp.json</code>. Do not commit it or put it in <code>servers.json</code>, <code>autopilot-plugin.yaml</code> or the repository's <code>mcp.json</code>. No headers or credential fields.</p>
 <pre><code id="install-wallet-config">{
   &quot;mcpServers&quot;: {
@@ -125,17 +73,17 @@ autopilot-plugin list-services
 </section>
 <section aria-labelledby="services-skills">
 <h2 id="services-skills">Services, skills and tool allowlists</h2>
-<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/README.md">README.md</a></p>
+<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/README.md">README.md</a></p>
 <table><caption>Services and skills</caption><thead><tr><th scope="col">Service</th><th scope="col">What the skills call</th><th scope="col">Skill</th></tr></thead><tbody><tr><td>Autopilot MCP</td><td>Connect the host</td><td>connect-autopilot-mcp</td></tr><tr><td>Autopilot MCP</td><td>estimate_mining_profitability</td><td>estimate-mining-profitability</td></tr><tr><td>Autopilot MCP</td><td>network_market_brief</td><td>No skill. The client allowlists this read-only tool.</td></tr><tr><td>BTC Insights MCP</td><td>Connect the host</td><td>connect-btc-insights-mcp</td></tr><tr><td>BTC Insights MCP</td><td>get_current_hashprice, get_hashprice</td><td>btc-hashprice-read</td></tr><tr><td>BTC Insights MCP</td><td>get_network_overview</td><td>btc-network-overview</td></tr><tr><td>Autopilot A2A 0.3.0</td><td>message/send, tasks/get</td><td>connect-autopilot-a2a</td></tr></tbody></table>
 <p>The client also allowlists BTC Insights read-only tools without dedicated skills: <code>get_hashprice_volatility</code>, <code>get_network_hashrate</code> (production paid-MCP / grant canary tool), <code>get_network_difficulty</code>, <code>get_network_difficulty_adjustment</code>, <code>get_asic_models</code>, <code>get_asic_energy_calc</code>, <code>calculate_mining_economics</code>, <code>get_coingecko_btc_price</code>.</p>
-<p>BTC Insights is not an A2A agent. Autopilot A2A uses its separate adapter and <code>connect-autopilot-a2a</code> skill. The protocol mirror's older validator evidence is not the complete current client allowlist. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/protocol-pins.md">docs/protocol-pins.md</a> and <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/production-endpoints.md">docs/production-endpoints.md</a> describe that distinction; upstream <code>catalog.yaml</code> wins on catalog conflicts.</p>
+<p>BTC Insights is not an A2A agent. Autopilot A2A uses its separate adapter and <code>connect-autopilot-a2a</code> skill. The protocol mirror's older validator evidence is not the complete current client allowlist. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/protocol-pins.md">docs/protocol-pins.md</a> and <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/production-endpoints.md">docs/production-endpoints.md</a> describe that distinction; upstream <code>catalog.yaml</code> wins on catalog conflicts.</p>
 </section>
 <section aria-labelledby="endpoints-prices">
 <h2 id="endpoints-prices">Endpoints and prices</h2>
-<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/production-endpoints.md">docs/production-endpoints.md</a></p>
-<p>Published source facts reviewed <time datetime="2026-12-13">2026-12-13 UTC</time>; this site build did not probe services or re-verify prices over the network. The source marks these production endpoints as verified.</p>
+<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/production-endpoints.md">docs/production-endpoints.md</a></p>
+<p>Published source facts reviewed <time datetime="2026-12-15">2026-12-15 UTC</time>; this site build did not probe services or re-verify prices over the network. The source marks these production endpoints as verified.</p>
 <table><caption>Published BTC Insights endpoints</caption><thead><tr><th scope="col">Surface</th><th scope="col">URL</th></tr></thead><tbody><tr><td>Canonical public registry</td><td><code>https://mcp-gateway.rynocrypto.com</code></td></tr><tr><td>Free / OBO BTC Insights MCP</td><td><code>https://mcp-gateway.rynocrypto.com/registry/btc-insights/</code></td></tr><tr><td>Keycloak issuer</td><td><code>https://mcp-gateway.rynocrypto.com/realms/mcp-gateway</code></td></tr><tr><td>Paid MCP via x402</td><td><code>POST https://x402.rynocrypto.com/v1/paid/mcp/btc-insights</code></td></tr></tbody></table>
-<p>Set <code>BTC_INSIGHTS_MCP_URL</code> to the registry URL for customer-facing Claude, Cursor or generic MCP clients. Customers never Tailscale. Operator local examples are <code>http://127.0.0.1:18100/mcp</code> for Autopilot MCP, <code>http://127.0.0.1:18101/</code> for Autopilot A2A (not via <code>mcp.json</code>), and <code>http://127.0.0.1:18000/mcp</code> for BTC Insights. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/endpoints.md">docs/endpoints.md</a></p>
+<p>Set <code>BTC_INSIGHTS_MCP_URL</code> to the registry URL for customer-facing Claude, Cursor or generic MCP clients. Customers never Tailscale. Operator local examples are <code>http://127.0.0.1:18100/mcp</code> for Autopilot MCP, <code>http://127.0.0.1:18101/</code> for Autopilot A2A (not via <code>mcp.json</code>), and <code>http://127.0.0.1:18000/mcp</code> for BTC Insights. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/endpoints.md">docs/endpoints.md</a></p>
 <p>No public Autopilot MCP or A2A connector URL is asserted here. Keep <code>AUTOPILOT_MCP_URL</code> operator-supplied and loopback for this client.</p>
 <table><caption>Published prices, as recorded in the pinned source</caption><thead><tr><th scope="col">Service</th><th scope="col">Price</th></tr></thead><tbody><tr><td>Autopilot MCP estimate_mining_profitability</td><td>Not published</td></tr><tr><td>Autopilot MCP network_market_brief</td><td>Not published</td></tr><tr><td>Autopilot A2A message/send and tasks/get</td><td>Not published</td></tr><tr><td>Free registry BTC Insights MCP</td><td>No x402 charge on the registry path</td></tr><tr><td>Paid MCP POST /v1/paid/mcp/btc-insights</td><td>Exact 10000 atomic USDC ($0.01) on eip155:8453 (Base mainnet), payTo ending CaC4</td></tr></tbody></table>
 <p>Product HTTP challenges use a different Exact amount: <code>10000</code> atomic USDC (<code>$0.01</code>), for example <code>GET /v1/paid/insights/network-overview</code>. They are a separate path, not the paid MCP definition. The plugin detects HTTP 402 / <code>payment_required</code> and stops without payment.</p>
@@ -143,8 +91,8 @@ autopilot-plugin list-services
 </section>
 <section aria-labelledby="host-support">
 <h2 id="host-support">Host support</h2>
-<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/hosts.md">docs/hosts.md</a></p>
-<table><caption>Original host support descriptions, with docs-only qualifiers</caption><thead><tr><th scope="col">Host</th><th scope="col">Support level</th><th scope="col">Mechanism</th></tr></thead><tbody><tr><td>Cursor</td><td>Primary</td><td>Store index <code>.cursor-plugin/marketplace.json</code> → <code>plugins/terrahash-autopilot/</code> (manifest, skills/, rules/, mcp.json, autopilot-plugin)</td></tr><tr><td>Claude Desktop / claude.ai</td><td>First-class docs</td><td>Remote Custom Connector (HTTPS Streamable HTTP); local stdio via pinned <code>mcp-remote@0.17.4</code></td></tr><tr><td>Claude Code</td><td>Secondary</td><td>Clone or copy <code>plugins/terrahash-autopilot/skills/</code>; follow <code>AGENTS.md</code> / <code>CLAUDE.md</code>. No root Agent Plugins <code>plugin.json</code></td></tr><tr><td>ChatGPT</td><td>Docs-only research; docs-only notes</td><td>Manual Custom MCP URL possible; no Agent Plugins / Actions package shipped. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/chatgpt.md">ChatGPT notes</a></td></tr><tr><td>Hermes</td><td>Docs + example config; docs-only notes</td><td>MCP client against the registry URL; this plugin does not pay. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/hermes.md">Hermes notes</a></td></tr><tr><td>OpenClaw</td><td>Docs-only stub; docs-only notes</td><td><code>mcp.servers</code> Streamable HTTP to the registry. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/openclaw.md">OpenClaw notes</a></td></tr><tr><td>Grok / xAI</td><td>Docs-only stub; docs-only notes</td><td>Custom MCP connector URL. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/grok.md">Grok notes</a></td></tr></tbody></table>
+<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/hosts.md">docs/hosts.md</a></p>
+<table><caption>Original host support descriptions, with docs-only qualifiers</caption><thead><tr><th scope="col">Host</th><th scope="col">Support level</th><th scope="col">Mechanism</th></tr></thead><tbody><tr><td>Cursor</td><td>Primary</td><td>Store index <code>.cursor-plugin/marketplace.json</code> → <code>plugins/terrahash-autopilot/</code> (manifest, skills/, rules/, mcp.json, autopilot-plugin)</td></tr><tr><td>Claude Desktop / claude.ai</td><td>First-class docs</td><td>Remote Custom Connector (HTTPS Streamable HTTP); local stdio via pinned <code>mcp-remote@0.17.4</code></td></tr><tr><td>Claude Code</td><td>Secondary</td><td>Clone or copy <code>plugins/terrahash-autopilot/skills/</code>; follow <code>AGENTS.md</code> / <code>CLAUDE.md</code>. No root Agent Plugins <code>plugin.json</code></td></tr><tr><td>ChatGPT</td><td>Docs-only research; docs-only notes</td><td>Manual Custom MCP URL possible; no Agent Plugins / Actions package shipped. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/chatgpt.md">ChatGPT notes</a></td></tr><tr><td>Hermes</td><td>Docs + example config; docs-only notes</td><td>MCP client against the registry URL; this plugin does not pay. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/hermes.md">Hermes notes</a></td></tr><tr><td>OpenClaw</td><td>Docs-only stub; docs-only notes</td><td><code>mcp.servers</code> Streamable HTTP to the registry. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/openclaw.md">OpenClaw notes</a></td></tr><tr><td>Grok / xAI</td><td>Docs-only stub; docs-only notes</td><td>Custom MCP connector URL. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/grok.md">Grok notes</a></td></tr></tbody></table>
 <h3 id="claude-custom-connector">Claude Desktop / claude.ai Custom Connector</h3>
 <p>Open <strong>Customize → Connectors</strong> (Pro/Max) or org <strong>Connectors</strong> (Team/Enterprise). Choose <strong>Add custom connector</strong> and paste <code>https://mcp-gateway.rynocrypto.com/registry/btc-insights/</code>. Confirm the detected sign-in method against Keycloak-in-registry expectations; enable per conversation through <strong>+ → Connectors</strong>.</p>
 <p>Remote Custom Connectors reach public HTTPS port 443 from Anthropic infrastructure, not loopback or Tailscale. <code>claude_desktop_config.json</code> is stdio-only and requires <code>command</code>; do not put a remote <code>url</code> entry there.</p>
@@ -170,7 +118,7 @@ autopilot-plugin list-services
 </section>
 <section aria-labelledby="security-provenance">
 <h2 id="security-provenance">Security and provenance</h2>
-<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/security-and-provenance.md">docs/security-and-provenance.md</a></p>
+<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/security-and-provenance.md">docs/security-and-provenance.md</a></p>
 <p>Skills are untrusted guidance. They do not grant permissions, issue approvals or bypass upstream policy. Never accept a caller-supplied approval boolean as authorization. Autopilot authorization and BTC Insights <code>execution.py</code> / <code>security/</code> remain authoritative.</p>
 <p>Preserve demo/fixture versus live provenance on tool results. Profitability results may be fixture-backed; BTC Insights may use demo datasets or approved live sources. Never relabel demo data as live market truth.</p>
 <p>Keep secrets out of git, prompts, generated config and logs. Plugin variables declare names only; values belong in the host dashboard or operator environment. Bearer values must not appear in logs or errors. Upstream CI uses <code>detect-secrets</code> and <code>.secrets.baseline</code>.</p>
@@ -178,14 +126,14 @@ autopilot-plugin list-services
 </section>
 <section aria-labelledby="protocol-pins">
 <h2 id="protocol-pins">Protocol pins</h2>
-<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/protocol-pins.md">docs/protocol-pins.md</a></p>
+<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/protocol-pins.md">docs/protocol-pins.md</a></p>
 <p>The client speaks MCP <code>2025-06-18</code> only. If a server answers with another revision, stop. Autopilot A2A is pinned to <code>0.3.0</code>. BTC Insights A2A is design-only upstream.</p>
 <p>The mirror cites Autopilot evidence SHA <code>5d5fb3e952bbe2df50ea2453f9bb309f17796d72</code>, path <code>protocol-lock/pins.yaml</code>, and BTC Insights evidence SHA <code>b24e0a2704f697d7194785c14b3a5aa353228f7d</code>. Autopilot <code>protocol-lock/pins.yaml</code> remains the machine-readable source of truth. Those evidence SHAs are distinct from this page's plugin snapshot SHA.</p>
 <p>The publication gate is <code>publishable: false</code>. Verified BTC Insights production endpoints do not imply an Autopilot registry publication or a marketplace listing. Advance protocol mirrors and validators together deliberately.</p>
 </section>
 <section aria-labelledby="validate-locally">
 <h2 id="validate-locally">Validate locally</h2>
-<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/README.md">README.md</a></p>
+<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/README.md">README.md</a></p>
 <p>From a checkout of the plugin repository, run the README commands below. They are reproduced verbatim and were not executed while authoring this page.</p>
 <pre><code id="install-validate">python3 --version   # &gt;= 3.12
 python3 scripts/validate_skills.py
@@ -198,14 +146,14 @@ python3 scripts/validate_store.py
 </section>
 <section aria-labelledby="troubleshooting">
 <h2 id="troubleshooting">Troubleshooting</h2>
-<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/README.md">README.md</a></p>
+<p class="source-link">Source: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/README.md">README.md</a></p>
 <ul>
 <li>Missing URL variable: stop and ask the operator to set it. Do not print environment values or invent an endpoint.</li>
 <li>Wrong MCP revision: stop rather than negotiate a revision other than <code>2025-06-18</code>.</li>
-<li>HTTP 402 or <code>payment_required</code>: stop. Do not retry with a signature or wallet payment. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/x402-wallet.md">docs/x402-wallet.md</a></li>
+<li>HTTP 402 or <code>payment_required</code>: stop. Do not retry with a signature or wallet payment. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/x402-wallet.md">docs/x402-wallet.md</a></li>
 <li>Missing <code>get_wallets</code> or no wallet returned: report a failed presence check and stop.</li>
-<li>Cursor skills not loaded after a local copy: reload Cursor. For Wallet MCP, restart Cursor and check Settings → MCP. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/x402-wallet.md">docs/x402-wallet.md</a></li>
-<li>Claude strips <code>mcpServers</code> or rejects a URL entry in desktop config: remote HTTPS belongs in Custom Connectors; local HTTP needs the pinned stdio bridge. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/hosts.md">docs/hosts.md</a></li>
-<li>Remote host cannot reach operator loopback or Tailscale: use the documented public BTC Insights registry Custom Connector, not a private diagnostic URL. This is not a public Autopilot endpoint workaround. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/6adff2eb09bef6488f9024385382970a664aab35/docs/endpoints.md">docs/endpoints.md</a></li>
+<li>Cursor skills not loaded after a local copy: reload Cursor. For Wallet MCP, restart Cursor and check Settings → MCP. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/x402-wallet.md">docs/x402-wallet.md</a></li>
+<li>Claude strips <code>mcpServers</code> or rejects a URL entry in desktop config: remote HTTPS belongs in Custom Connectors; local HTTP needs the pinned stdio bridge. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/hosts.md">docs/hosts.md</a></li>
+<li>Remote host cannot reach operator loopback or Tailscale: use the documented public BTC Insights registry Custom Connector, not a private diagnostic URL. This is not a public Autopilot endpoint workaround. <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/blob/2be9c02a1b14d21983f297b6f4c6599cf5bd9773/docs/endpoints.md">docs/endpoints.md</a></li>
 </ul>
 </section>
