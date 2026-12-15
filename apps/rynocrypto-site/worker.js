@@ -38,6 +38,11 @@ export default {
     // null body throws, so pass 304 responses through untouched.
     if (asset.status === 304) return asset;
     const response = new Response(asset.body, asset);
+    // Static .txt assets are text/plain; pin charset so the RFC 9116 file
+    // stays text/plain; charset=utf-8 even if the asset response omits it.
+    if (url.pathname === "/.well-known/security.txt" && asset.status === 200) {
+      response.headers.set("Content-Type", "text/plain; charset=utf-8");
+    }
     response.headers.set("Content-Security-Policy", PAGE_CSP);
     response.headers.set("X-Content-Type-Options", "nosniff");
     response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
