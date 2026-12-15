@@ -129,6 +129,56 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
     expect(response.headers.get("X-Request-ID")).toBeTruthy();
   });
 
+  it("returns 404 for paid MCP on workers.dev and does not mint", async () => {
+    const response = await SELF.fetch(
+      "https://terrahash-x402-gateway-production.elvis-nuno.workers.dev/v1/paid/mcp/btc-insights",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      },
+    );
+    expect(response.status).toBe(404);
+    expect(response.headers.get("PAYMENT-REQUIRED")).toBeNull();
+    expect(response.headers.get("payment-required")).toBeNull();
+    expect(await response.text()).not.toContain("bazaar");
+    expect(tokenProbes).toHaveLength(0);
+
+    const mixedCase = await SELF.fetch(
+      "https://terrahash-x402-gateway-production.elvis-nuno.workers.dev/V1/PAID/mcp/btc-insights",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_network_overview", arguments: {} },
+        }),
+      },
+    );
+    expect(mixedCase.status).toBe(404);
+    expect(mixedCase.headers.get("PAYMENT-REQUIRED")).toBeNull();
+    expect(tokenProbes).toHaveLength(0);
+
+    const brand = await SELF.fetch(
+      "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
+      { method: "GET" },
+    );
+    expect(brand.status).toBe(402);
+  });
+
   it("GET /v1/paid/mcp/btc-insights returns 402 without an IdP mint", async () => {
     const response = await SELF.fetch(
       "https://worker.test/v1/paid/mcp/btc-insights",

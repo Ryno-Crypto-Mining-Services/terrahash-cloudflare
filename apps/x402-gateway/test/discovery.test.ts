@@ -36,7 +36,6 @@ import {
   PAID_PRODUCT_DESCRIPTION,
   paidMcpBtcInsightsBazaarExtensions,
   paidMcpToolResourceUrl,
-  paidPingBazaarExtensions,
   paidProductBazaarExtensions,
 } from "../src/discovery";
 import {
@@ -114,13 +113,21 @@ function echoingPaymentServer(): x402ResourceServer {
 }
 
 describe("bazaar discovery metadata", () => {
-  it("validates ping and proposed product bazaar extensions", () => {
-    const ping = paidPingBazaarExtensions();
+  it("validates the proposed product bazaar extension and omits ping", () => {
     const product = paidProductBazaarExtensions();
-    expect(ping.bazaar).toBeTruthy();
     expect(product.bazaar).toBeTruthy();
-    expect(validateDiscoveryExtension(ping.bazaar).valid).toBe(true);
     expect(validateDiscoveryExtension(product.bazaar).valid).toBe(true);
+
+    const accepts = {
+      scheme: "exact" as const,
+      price: "$0.001",
+      network: "eip155:8453" as const,
+      payTo: "0x0000000000000000000000000000000000000001" as `0x${string}`,
+    };
+    const pingRoute = buildPaidPingRouteConfig(accepts)["GET /v1/paid/ping"];
+    expect(pingRoute).not.toHaveProperty("extensions");
+    expect(JSON.stringify(pingRoute)).not.toContain("bazaar");
+    expect(JSON.stringify(pingRoute)).not.toContain("discoverable");
   });
 
   it("validates paid MCP btc-insights per-tool bazaar extension", () => {
@@ -196,12 +203,13 @@ describe("bazaar discovery metadata", () => {
     expect(pingRoutes["GET /v1/paid/ping"].description).toBe(
       PAID_PING_DESCRIPTION,
     );
+    expect(pingRoutes["GET /v1/paid/ping"]).not.toHaveProperty("extensions");
     expect(
       productRoutes["GET /v1/paid/insights/network-overview"].description,
     ).toBe(PAID_PRODUCT_DESCRIPTION);
-    expect(pingRoutes["GET /v1/paid/ping"].extensions).toEqual(
-      paidPingBazaarExtensions(),
-    );
+    expect(
+      productRoutes["GET /v1/paid/insights/network-overview"].extensions,
+    ).toEqual(paidProductBazaarExtensions());
   });
 
   it("marks founder-approved $0.01 product price on Option B public-chain slice", () => {
