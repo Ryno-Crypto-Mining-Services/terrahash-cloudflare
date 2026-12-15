@@ -19,10 +19,22 @@
     "X402_ENTITLEMENT_REPORT_ENABLED": "false"
   },
   "observability": {
+    "enabled": false,
+    "head_sampling_rate": 1,
+    "redact_query_string": false,
     "logs": {
       "enabled": true,
+      "head_sampling_rate": 1,
       "invocation_logs": true,
       "persist": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "persist": true
+    },
+    "issue_detection": {
+      "enabled": true
     }
   },
   "env": {
@@ -52,7 +64,26 @@
           "binding": "REGISTRY_GATEWAY",
           "service": "terrahash-registry-gateway-proxy-staging"
         }
-      ]
+      ],
+      "observability": {
+        "enabled": false,
+        "head_sampling_rate": 1,
+        "redact_query_string": false,
+        "logs": {
+          "enabled": true,
+          "head_sampling_rate": 1,
+          "invocation_logs": true,
+          "persist": true
+        },
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 1,
+          "persist": true
+        },
+        "issue_detection": {
+          "enabled": true
+        }
+      }
     },
     "production": {
       "name": "terrahash-x402-gateway-production",
@@ -101,7 +132,26 @@
           "tag": "session-ledger-v1",
           "new_sqlite_classes": ["SessionLedgerDO"]
         }
-      ]
+      ],
+      "observability": {
+        "enabled": false,
+        "head_sampling_rate": 1,
+        "redact_query_string": false,
+        "logs": {
+          "enabled": true,
+          "head_sampling_rate": 1,
+          "invocation_logs": true,
+          "persist": true
+        },
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 1,
+          "persist": true
+        },
+        "issue_detection": {
+          "enabled": true
+        }
+      }
     }
   }
 }
