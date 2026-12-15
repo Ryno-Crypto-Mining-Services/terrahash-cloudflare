@@ -5,6 +5,7 @@
  * Rows default to enabled=false; production stay fail-closed until explicit opt-in.
  */
 
+import { decision6PaidAllowlistError } from "./decision6-paid-tools";
 import { isAllowedNetwork, isAllowedPrice, type Caip2Network } from "./env";
 
 export type PaidRouteKind = "mcp" | "agent";
@@ -203,6 +204,14 @@ export function validatePaidRoutes(raw: unknown): PaidRouteValidation {
         tools.push(tool.trim());
       }
       allowedTools = tools;
+    }
+
+    if (kindRaw === "mcp" && slug === "btc-insights") {
+      const decision6Error = decision6PaidAllowlistError(allowedTools);
+      if (decision6Error) {
+        errors.push(`row[${index}].${decision6Error}`);
+        return;
+      }
     }
 
     rows.push({

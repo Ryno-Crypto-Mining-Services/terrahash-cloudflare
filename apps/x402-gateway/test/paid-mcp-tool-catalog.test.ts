@@ -32,6 +32,10 @@ import {
   filterToolsSnapshot,
   localFreeMcpResponse,
 } from "../src/mcp-free-responses";
+import {
+  descriptionMentionsHiTool,
+  sanitizeDecision6Description,
+} from "../src/decision6-paid-tools";
 import { validatePaidRoutes, type PaidRouteRow } from "../src/paid-routes";
 import {
   createHeaderMockPaymentGate,
@@ -66,17 +70,10 @@ const TX = `tx:${"ab".repeat(32)}`;
 const here = dirname(fileURLToPath(import.meta.url));
 
 const NO_ARG_TOOLS = [
-  "get_hashprice_volatility",
   "get_network_overview",
-  "get_asic_manufacturers",
-  "get_asic_energy_calc",
-  "get_asic_hashrate_costs",
-  "get_energy_consumption_index",
   "get_braiins_spot_orderbook",
   "get_braiins_spot_stats",
   "get_braiins_spot_settings",
-  "get_coingecko_ping",
-  "get_coingecko_global",
 ] as const;
 
 function btcRow(overrides: Partial<PaidRouteRow> = {}): PaidRouteRow {
@@ -298,14 +295,20 @@ describe("btc-insights synced catalog", () => {
     expect(BTC_INSIGHTS_TOOLS.map((tool) => tool.name)).toEqual([
       ...(row.allowedTools ?? []),
     ]);
-    expect(artifact.tools.map((tool) => tool.name).sort()).toEqual(
-      [...BTC_INSIGHTS_TOOLS.map((tool) => tool.name)].sort(),
+    expect(BTC_INSIGHTS_TOOLS).toHaveLength(8);
+    const artifactByName = new Map(
+      artifact.tools.map((tool) => [tool.name, tool] as const),
     );
     for (const tool of BTC_INSIGHTS_TOOLS) {
-      const source = artifact.tools.find((entry) => entry.name === tool.name);
+      const source = artifactByName.get(tool.name);
       const sourceExample = source?.example ?? source?.exampleArguments;
-      expect(source?.description).toBe(tool.description);
-      expect(source?.description.startsWith("Use when")).toBe(true);
+      expect(source, tool.name).toBeTruthy();
+      // Decision 6: sellable snapshot strips HI tool-name cross-references.
+      expect(tool.description).toBe(
+        sanitizeDecision6Description(source?.description ?? ""),
+      );
+      expect(descriptionMentionsHiTool(tool.description)).toBe(false);
+      expect(tool.description.startsWith("Use when")).toBe(true);
       expect(source?.inputSchema).toEqual(tool.inputSchema);
       expect(sourceExample).toEqual(tool.example);
       expect(source?.outputSchema).toEqual(tool.outputSchema);
@@ -325,6 +328,8 @@ describe("btc-insights synced catalog", () => {
     const names = BTC_INSIGHTS_TOOLS.map((tool) => tool.name);
     expect(names).not.toContain("get_asset_status");
     expect(names).not.toContain("set_asset_maintenance");
+    expect(names).not.toContain("get_network_hashrate");
+    expect(names).not.toContain("get_hashprice");
     expect(
       NO_ARG_TOOLS.filter((name) => toolTakesNoArguments(toolByName(name))),
     ).toEqual([...NO_ARG_TOOLS]);
@@ -366,24 +371,22 @@ describe("btc-insights synced catalog", () => {
     const tools = payload.result?.tools ?? [];
     expect(tools.map((tool) => tool.name)).toEqual(row.allowedTools);
     expect(filterToolsSnapshot(row.allowedTools)).toEqual(tools);
-    const hashrate = tools.find((tool) => tool.name === "get_network_hashrate");
-    expect(hashrate?.description).toBe(
-      toolByName("get_network_hashrate").description,
+    const bars = tools.find((tool) => tool.name === "get_braiins_spot_bars");
+    expect(bars?.description).toBe(
+      toolByName("get_braiins_spot_bars").description,
     );
-    expect(hashrate?.inputSchema.properties?.sma?.enum).toEqual([
-      "3D",
-      "7D",
-      "14D",
-      "30D",
+    expect(bars?.inputSchema.properties?.interval?.enum).toEqual([
+      "OHLC_INTERVAL_5M",
+      "OHLC_INTERVAL_15M",
+      "OHLC_INTERVAL_1H",
+      "OHLC_INTERVAL_4H",
+      "OHLC_INTERVAL_1D",
     ]);
-    expect(hashrate?.inputSchema.required).toEqual(["sma"]);
-    expect(hashrate?.inputSchema.properties?.span?.enum).toContain("1M");
-    expect(hashrate?.outputSchema).toBeTruthy();
-    expect(hashrate).not.toHaveProperty("example");
-    const models = tools.find((tool) => tool.name === "get_asic_models");
-    expect(models?.inputSchema.properties?.include_inactive?.type).toBe(
-      "boolean",
-    );
+    expect(bars?.inputSchema.required).toEqual(["interval"]);
+    expect(bars?.outputSchema).toBeTruthy();
+    expect(bars).not.toHaveProperty("example");
+    const pool = tools.find((tool) => tool.name === "get_pool_hashrate");
+    expect(pool?.inputSchema.properties?.currency_type?.enum).toContain("BTC");
     const overview = tools.find((tool) => tool.name === "get_network_overview");
     expect(overview?.inputSchema.properties).toEqual({});
   });
@@ -399,7 +402,7 @@ describe("btc-insights synced catalog", () => {
       "transport",
       "type",
     ];
-    expect(NO_ARG_TOOLS).toHaveLength(11);
+    expect(NO_ARG_TOOLS).toHaveLength(4);
     for (const tool of BTC_INSIGHTS_TOOLS) {
       const extension = paidMcpBtcInsightsBazaarExtensions(tool.name);
       const validated = validateDiscoveryExtension(extension.bazaar);
@@ -531,13 +534,13 @@ describe("btc-insights synced catalog", () => {
       expect(h.forwards).toBe(0);
       expect(h.settles).toBe(0);
     }
-    const bad = await h.call("get_network_hashrate", {});
+    const bad = await h.call("get_braiins_spot_bars", {});
     expect(bad.status).toBe(400);
     const body = (await bad.json()) as {
       error?: { code?: number; data?: { fields?: string[]; hint?: string } };
     };
     expect(body.error?.code).toBe(-32602);
-    expect(body.error?.data?.fields).toContain("sma");
+    expect(body.error?.data?.fields).toContain("interval");
     expect(body.error?.data?.hint).toContain("tools/list");
     expect(h.forwards).toBe(0);
     expect(h.settles).toBe(0);
@@ -546,8 +549,8 @@ describe("btc-insights synced catalog", () => {
   it("rejects invalid arguments before payment on opening and session paths", async () => {
     const h = harness();
     const opening = await h.call(
-      "get_network_hashrate",
-      { sma: "NOPE", extra: true },
+      "get_braiins_spot_bars",
+      { interval: "NOPE", extra: true },
       payHeader("pay-bad-open"),
     );
     expect(opening.status).toBe(400);
@@ -555,7 +558,7 @@ describe("btc-insights synced catalog", () => {
       error?: { data?: { fields?: string[] } };
     };
     expect(openingBody.error?.data?.fields).toEqual(
-      expect.arrayContaining(["sma", "extra"]),
+      expect.arrayContaining(["interval", "extra"]),
     );
     expect(h.forwards).toBe(0);
     expect(h.settles).toBe(0);
@@ -571,8 +574,8 @@ describe("btc-insights synced catalog", () => {
     expect(grant.callCount).toBe(1);
     const token = opened.headers.get(SESSION_TOKEN_HEADER)!;
     const sessionBad = await h.call(
-      "get_network_hashrate",
-      { sma: 1 },
+      "get_braiins_spot_bars",
+      { interval: 1 },
       { [SESSION_TOKEN_HEADER]: token },
     );
     expect(sessionBad.status).toBe(400);
@@ -601,6 +604,15 @@ describe("btc-insights synced catalog", () => {
         "get_network_hashrate",
       ),
     ).toBe(false);
+    expect(
+      paymentResourceIsAllowlistedMcpTool(
+        {
+          resource: { url: "mcp://tool/get_network_hashrate" },
+        } as PaymentPayload,
+        allowed,
+        "get_network_hashrate",
+      ),
+    ).toBe(false);
     expect(paymentResourceIsAllowlistedMcpTool(payload, allowed, null)).toBe(
       false,
     );
@@ -614,10 +626,10 @@ describe("btc-insights synced catalog", () => {
     expect(
       paymentResourceIsAllowlistedMcpTool(
         {
-          resource: { url: "mcp://tool/get_network_hashrate/extra" },
+          resource: { url: "mcp://tool/get_pool_hashrate/extra" },
         } as PaymentPayload,
         allowed,
-        "get_network_hashrate",
+        "get_pool_hashrate",
       ),
     ).toBe(false);
     const sessionUrl = "https://worker.test/v1/paid/mcp/btc-insights";
@@ -682,7 +694,7 @@ describe("btc-insights synced catalog", () => {
         } as PaymentPayload,
         resourceUrl: sessionUrl,
         resourcePath: sessionPath,
-        toolName: "get_network_hashrate",
+        toolName: "get_pool_hashrate",
         allowedTools: allowed,
         perToolResource: true,
       }),
@@ -708,7 +720,7 @@ describe("btc-insights synced catalog", () => {
         paymentPayload: queried,
         resourceUrl: sessionUrl,
         resourcePath: sessionPath,
-        toolName: "get_network_hashrate",
+        toolName: "get_pool_hashrate",
         allowedTools: allowed,
         perToolResource: true,
       }),
@@ -738,17 +750,22 @@ describe("btc-insights synced catalog", () => {
     ).toBeNull();
     for (const args of [undefined, null, {}] as const) {
       expect(
-        validateBtcInsightsArguments("get_network_hashrate", args)?.fields,
-      ).toContain("sma");
+        validateBtcInsightsArguments("get_braiins_spot_bars", args)?.fields,
+      ).toContain("interval");
     }
-    for (const args of ["30D", ["30D"], 30]) {
+    for (const args of ["OHLC_INTERVAL_1H", ["OHLC_INTERVAL_1H"], 1]) {
       const failure = validateBtcInsightsArguments(
-        "get_network_hashrate",
+        "get_braiins_spot_bars",
         args,
       );
       expect(failure?.fields).toEqual(["arguments"]);
       expect(failure?.message).toBe("arguments must be an object");
     }
+    expect(
+      validateBtcInsightsArguments("get_network_hashrate", {
+        sma: "30D",
+      })?.fields,
+    ).toContain("name");
 
     const h = harness();
     const unpaidOverview = await h.call("get_network_overview", null);
@@ -762,15 +779,27 @@ describe("btc-insights synced catalog", () => {
     expect(h.forwards).toBe(1);
 
     const forms: Array<{ id: number; params: Record<string, unknown> }> = [
-      { id: 11, params: { name: "get_network_hashrate" } },
+      { id: 11, params: { name: "get_braiins_spot_bars" } },
       {
         id: 12,
-        params: { name: "get_network_hashrate", arguments: null },
+        params: { name: "get_braiins_spot_bars", arguments: null },
       },
-      { id: 13, params: { name: "get_network_hashrate", arguments: {} } },
-      { id: 14, params: { name: "get_network_hashrate", arguments: "30D" } },
-      { id: 15, params: { name: "get_network_hashrate", arguments: ["30D"] } },
-      { id: 16, params: { name: "get_network_hashrate", arguments: 30 } },
+      { id: 13, params: { name: "get_braiins_spot_bars", arguments: {} } },
+      {
+        id: 14,
+        params: {
+          name: "get_braiins_spot_bars",
+          arguments: "OHLC_INTERVAL_1H",
+        },
+      },
+      {
+        id: 15,
+        params: {
+          name: "get_braiins_spot_bars",
+          arguments: ["OHLC_INTERVAL_1H"],
+        },
+      },
+      { id: 16, params: { name: "get_braiins_spot_bars", arguments: 1 } },
     ];
     for (const form of forms) {
       const response = await handlePaidSessionRequest(
@@ -811,7 +840,7 @@ describe("btc-insights synced catalog", () => {
       expect(body.id).toBe(form.id);
       expect(body.error?.code).toBe(-32602);
       if (form.id <= 13) {
-        expect(body.error?.data?.fields).toContain("sma");
+        expect(body.error?.data?.fields).toContain("interval");
       } else {
         expect(body.error?.message).toBe("arguments must be an object");
       }
@@ -904,7 +933,7 @@ describe("btc-insights synced catalog", () => {
     expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(0);
 
     const otherTool = await handlePaidSessionRequest(
-      requestFor(callBody("get_network_hashrate", { sma: "30D", span: "1M" }), {
+      requestFor(callBody("get_pool_hashrate", { currency_type: "BTC" }), {
         "PAYMENT-SIGNATURE": signature,
       }),
       "rid-mcp-replay-other-tool",
@@ -920,7 +949,7 @@ describe("btc-insights synced catalog", () => {
       resource: { url: "https://worker.test/v1/paid/mcp/btc-insights" },
     } as unknown as PaymentPayload;
     const httpReplay = await handlePaidSessionRequest(
-      requestFor(callBody("get_network_hashrate", { sma: "30D", span: "1M" }), {
+      requestFor(callBody("get_pool_hashrate", { currency_type: "BTC" }), {
         "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(httpPayload as never),
       }),
       "rid-mcp-replay-http",
@@ -1014,7 +1043,7 @@ describe("btc-insights synced catalog", () => {
     };
     const signature = encodePaymentSignatureHeader(paymentPayload as never);
     const otherTool = await handlePaidSessionRequest(
-      requestFor(callBody("get_network_hashrate", { sma: "30D", span: "1M" }), {
+      requestFor(callBody("get_pool_hashrate", { currency_type: "BTC" }), {
         "PAYMENT-SIGNATURE": signature,
       }),
       "rid-https-frag-other",
@@ -1103,7 +1132,7 @@ describe("btc-insights synced catalog", () => {
     };
     const signature = encodePaymentSignatureHeader(paymentPayload as never);
     const otherTool = await handlePaidSessionRequest(
-      requestFor(callBody("get_network_hashrate", { sma: "30D", span: "1M" }), {
+      requestFor(callBody("get_pool_hashrate", { currency_type: "BTC" }), {
         "PAYMENT-SIGNATURE": signature,
       }),
       "rid-query-other",
@@ -1187,8 +1216,8 @@ describe("tool error metering", () => {
     const h = harness();
     h.setUpstream(validationError());
     const validation = await h.call(
-      "get_network_hashrate",
-      toolByName("get_network_hashrate").example,
+      "get_braiins_spot_bars",
+      toolByName("get_braiins_spot_bars").example,
       payHeader("pay-validation"),
     );
     expect(validation.status).toBe(200);
@@ -1234,8 +1263,8 @@ describe("tool error metering", () => {
 
     h.setUpstream(validationError());
     const validation = await h.call(
-      "get_network_hashrate",
-      toolByName("get_network_hashrate").example,
+      "get_braiins_spot_bars",
+      toolByName("get_braiins_spot_bars").example,
       headers,
     );
     expect(validation.status).toBe(200);
@@ -1276,10 +1305,10 @@ describe("tool error metering", () => {
   it("charges refundable failures after the uncharged cap on both paths", async () => {
     const opening = harness();
     opening.setUpstream(validationError());
-    const example = toolByName("get_network_hashrate").example;
+    const example = toolByName("get_braiins_spot_bars").example;
     for (let i = 0; i < UNCHARGED_FAILURE_CAP; i += 1) {
       const response = await opening.call(
-        "get_network_hashrate",
+        "get_braiins_spot_bars",
         example,
         payHeader("pay-cap"),
       );
@@ -1287,7 +1316,7 @@ describe("tool error metering", () => {
     }
     expect(opening.settles).toBe(0);
     const charged = await opening.call(
-      "get_network_hashrate",
+      "get_braiins_spot_bars",
       example,
       payHeader("pay-cap"),
     );
@@ -1333,8 +1362,8 @@ describe("tool error metering", () => {
     const headers = { [SESSION_TOKEN_HEADER]: token };
     for (let i = 0; i < 9; i += 1) {
       const bad = await h.call(
-        "get_network_hashrate",
-        { sma: "NOPE" },
+        "get_braiins_spot_bars",
+        { interval: "NOPE" },
         headers,
       );
       expect(bad.status).toBe(400);

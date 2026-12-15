@@ -93,7 +93,7 @@ curl -sS -D /tmp/brand-mcp.hdr -o /tmp/brand-mcp.body \
   -H 'Content-Type: application/json' \
   -H 'Mcp-Method: tools/call' \
   -X POST "$BRAND/v1/paid/mcp/btc-insights" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_network_hashrate","arguments":{}}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_pool_hashrate","arguments":{"currency_type":"BTC"}}}'
 
 # 4) workers.dev still healthy (must not break)
 curl -sS -D - -o /tmp/dev-healthz.body -A "$UA" "$DEV/healthz"

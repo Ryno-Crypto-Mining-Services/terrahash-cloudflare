@@ -102,7 +102,10 @@ async function captureGateway() {
         jsonrpc: "2.0",
         id: 3,
         method: "tools/call",
-        params: { name: "get_network_hashrate", arguments: { sma: "7D" } },
+        params: {
+          name: "get_pool_hashrate",
+          arguments: { currency_type: "BTC" },
+        },
       }),
     }),
   ];

@@ -379,7 +379,7 @@ handoff still applies
 `tools/call` requires a configured non-empty `allowedTools` list and a
 matching `params.name` before any 402 (missing allowlist fails closed).
 Prefer a real allowlisted tool for paid verify (e.g.
-`get_network_hashrate` with `{"sma":"30D","span":"1M"}`) — never bare
+`get_pool_hashrate` with `{"currency_type":"BTC"}`) — never bare
 `{"method":"tools/call"}` without `params.name`. Armed Exact flow is
 **verify → registry hop → settle on 2xx** (no charge on registry 403).
 Settle failure after a 2xx hop returns the payment error (cancels the

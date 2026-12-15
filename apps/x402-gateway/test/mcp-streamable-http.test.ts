@@ -69,8 +69,8 @@ function rpc(method: string, extra: Record<string, unknown> = {}): string {
   };
   if (method === "tools/call" && body.params === undefined) {
     body.params = {
-      name: "get_network_hashrate",
-      arguments: { sma: "30D", span: "1M" },
+      name: "get_pool_hashrate",
+      arguments: { currency_type: "BTC" },
     };
   }
   if (method === "initialize" && body.params === undefined) {
@@ -227,14 +227,14 @@ describe("local free MCP handshake", () => {
     const res = localFreeMcpResponse({
       method: "tools/list",
       body: JSON.parse(rpc("tools/list")) as Record<string, unknown>,
-      allowedTools: ["get_network_hashrate", "not-in-snapshot"],
+      allowedTools: ["get_pool_hashrate", "not-in-snapshot"],
       requestId: "rid-list",
     });
     const payload = (await res.json()) as {
       result?: { tools?: Array<{ name?: string }> };
     };
     expect(payload.result?.tools?.map((tool) => tool.name)).toEqual([
-      "get_network_hashrate",
+      "get_pool_hashrate",
     ]);
   });
 

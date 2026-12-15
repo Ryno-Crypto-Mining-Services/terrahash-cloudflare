@@ -312,11 +312,9 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       | undefined;
     expect(extensions?.bazaar?.info).toBeTruthy();
     expect(extensions?.bazaar?.schema).toBeTruthy();
-    expect(extensions?.bazaar?.info?.input?.toolName).toBe(
-      "get_network_hashrate",
-    );
+    expect(extensions?.bazaar?.info?.input?.toolName).toBe("get_pool_hashrate");
     expect((decoded.resource as { url?: string }).url).toBe(
-      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_hashrate",
+      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_pool_hashrate",
     );
     const body = (await response.json()) as { error?: string };
     expect(body.error).toBe("payment_required");
@@ -348,7 +346,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(paymentRequired).toBeTruthy();
     const decoded = decodePaymentRequiredHeader(paymentRequired!);
     expect((decoded.resource as { url?: string }).url).toBe(
-      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_hashrate",
+      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_pool_hashrate",
     );
     const body = (await response.json()) as {
       jsonrpc?: string;
@@ -363,7 +361,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(body.id).toBe(1);
     expect(body.result?.isError).toBe(true);
     expect(body.result?.structuredContent?.resource?.url).toBe(
-      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_hashrate",
+      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_pool_hashrate",
     );
     expect(settleCalls).toBe(0);
     expect(verifyCalls).toBe(0);

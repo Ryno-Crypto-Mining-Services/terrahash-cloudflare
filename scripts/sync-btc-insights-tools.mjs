@@ -10,6 +10,11 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  DECISION_6_PAID_ALLOWED,
+  HI_NEVER_SELLABLE,
+  sanitizeDecision6Description,
+} from "./lib/decision6-paid-tools.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const vendorPath = join(
@@ -70,11 +75,26 @@ export function buildSnapshot(artifact, routes) {
     }
     byName.set(tool.name, tool);
   }
-  const snapshot = [];
   for (const name of row.allowedTools) {
     if (EXCLUDED.has(name)) {
       throw new Error(`allowedTools includes excluded tool ${name}`);
     }
+    if (HI_NEVER_SELLABLE.has(name)) {
+      throw new Error(
+        `allowedTools includes Hashrate Index tool ${name} (Decision 6: never sellable on x402)`,
+      );
+    }
+  }
+  if (
+    row.allowedTools.length !== DECISION_6_PAID_ALLOWED.length ||
+    row.allowedTools.some((name, i) => name !== DECISION_6_PAID_ALLOWED[i])
+  ) {
+    throw new Error(
+      `btc-insights allowedTools must equal Decision 6 paid allowlist (${DECISION_6_PAID_ALLOWED.join(", ")})`,
+    );
+  }
+  const snapshot = [];
+  for (const name of row.allowedTools) {
     const tool = byName.get(name);
     if (!tool) {
       throw new Error(
@@ -93,10 +113,15 @@ export function buildSnapshot(artifact, routes) {
     }
     const entry = {
       name: tool.name,
-      description: tool.description,
+      description: sanitizeDecision6Description(tool.description),
       inputSchema: tool.inputSchema,
       example,
     };
+    if (!entry.description) {
+      throw new Error(
+        `${name} description became empty after Decision 6 HI-name sanitization`,
+      );
+    }
     if (tool.outputSchema && typeof tool.outputSchema === "object") {
       entry.outputSchema = tool.outputSchema;
     }

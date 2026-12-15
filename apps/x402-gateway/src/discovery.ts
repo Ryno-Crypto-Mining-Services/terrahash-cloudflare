@@ -79,10 +79,10 @@ export function paidRouteSessionDescription(row: {
 /**
  * Fallback catalog tool when the unpaid body does not name an allowlisted
  * tool (empty or unparseable probes). Schema and example come from the
- * synced artifact, not a hand-written copy.
+ * synced artifact, not a hand-written copy. Must stay on the Decision 6
+ * paid allowlist (never a Hashrate Index tool).
  */
-export const PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL =
-  "get_network_hashrate" as const;
+export const PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL = "get_pool_hashrate" as const;
 
 /**
  * Legacy seller identifier still accepted on in-flight payments.
@@ -318,25 +318,6 @@ function bazaarOutputForTool(tool: {
 export const PAID_MCP_BAZAAR_CATALOG_DESCRIPTIONS: Readonly<
   Record<string, string>
 > = {
-  calculate_mining_economics:
-    "Returns a bounded daily revenue, electricity-cost, and gross-profit estimate for one ASIC model at a caller-supplied power price, with assumptions and a disclaimer (not a guarantee).",
-  get_asic_break_even_cost:
-    "Returns ASIC break-even power cost over a lookback span.",
-  get_asic_energy_calc:
-    "Returns per-model ASIC energy economics (power and efficiency).",
-  get_asic_hashrate_costs:
-    "Returns hashrate cost broken down by energy sector.",
-  get_asic_manufacturers: "Returns the list of ASIC manufacturers.",
-  get_asic_models:
-    "Returns the ASIC miner catalog, including specs; optional include_inactive includes retired models.",
-  get_asic_price_index:
-    "Returns ASIC prices grouped by efficiency bucket for a currency and lookback span.",
-  get_asic_price_per_model:
-    'Returns ASIC price quotes per model, optionally filtered by manufacturer slug or "all".',
-  get_asic_roi:
-    "Returns published ASIC return-on-investment estimates in one currency.",
-  get_bitcoin_price:
-    "Returns Bitcoin OHLCV history from the mining dataset for a lookback span.",
   get_braiins_spot_bars:
     "Returns public Braiins Hashpower spot OHLC bars for a required interval.",
   get_braiins_spot_orderbook:
@@ -347,46 +328,8 @@ export const PAID_MCP_BAZAAR_CATALOG_DESCRIPTIONS: Readonly<
     "Returns the current public Braiins Hashpower spot snapshot: trading status, best bid/ask, last price, 24h volume, and matched or available hashrate.",
   get_braiins_spot_trades:
     "Returns the most recent public Braiins Hashpower spot trades, newest first.",
-  get_coingecko_btc_coin:
-    "Returns the Bitcoin coin-detail payload from CoinGecko /coins/bitcoin, including market data when requested.",
-  get_coingecko_btc_history:
-    "Returns CoinGecko's Bitcoin market snapshot for one calendar date in dd-mm-yyyy form.",
-  get_coingecko_btc_market_chart:
-    "Returns a Bitcoin price, market-cap, and volume series from CoinGecko for a relative lookback window.",
-  get_coingecko_btc_market_chart_range:
-    "Returns a Bitcoin price, market-cap, and volume series from CoinGecko for an explicit Unix time range.",
-  get_coingecko_btc_markets:
-    "Returns Bitcoin's CoinGecko markets row: market cap, volume, and price-change percentages.",
-  get_coingecko_btc_ohlc:
-    "Returns Bitcoin OHLC candles from CoinGecko, normalized to timestamp_ms, open, high, low, and close.",
-  get_coingecko_btc_price:
-    "Returns the current Bitcoin spot price from CoinGecko, with optional market-cap, 24h volume, and 24h change.",
-  get_coingecko_btc_tickers:
-    "Returns Bitcoin exchange tickers for market context.",
-  get_coingecko_global:
-    "Returns CoinGecko global market totals, including Bitcoin market-cap dominance.",
-  get_coingecko_ping: "Returns CoinGecko Demo API /ping connectivity status.",
-  get_current_hashprice:
-    "Returns the latest Bitcoin mining hashprice for one currency and hash unit.",
   get_derivatives_orderbook:
     "Returns the live Luxor hashrate-forward order book with current and prior-day spot hashprice and quoted contracts with mid-market prices and price ladders.",
-  get_electricity_overview:
-    "Returns a short electricity-market overview for a span such as 7D, 1M, 1Y, or 5Y.",
-  get_electricity_price_per_sector:
-    "Returns electricity prices split by sector over a long lookback span (5Y or ALL).",
-  get_energy_consumption_index:
-    "Returns the Bitcoin network energy-consumption estimate.",
-  get_hashprice:
-    "Returns historical Bitcoin mining hashprice (revenue per unit of hashrate per day) for the requested currency, hash unit, span, and aggregation bucket.",
-  get_hashprice_volatility: "Returns the 30-day rolling hashprice volatility.",
-  get_network_blocktime:
-    "Returns the Bitcoin network's average block time over a lookback span.",
-  get_network_difficulty:
-    "Returns the historical Bitcoin network difficulty series for a lookback span.",
-  get_network_difficulty_adjustment:
-    "Returns the historical series of Bitcoin difficulty adjustments over a lookback span.",
-  get_network_hashrate:
-    "Returns Bitcoin network hashrate as an SMA series for the requested window; span defaults to 1M.",
   get_network_overview:
     "Returns the current rights-cleared Bitcoin network snapshot (height and difficulty) with units, source timestamps, and freshness limits.",
   get_pool_hashrate:

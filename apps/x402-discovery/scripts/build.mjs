@@ -7,8 +7,15 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import {
+  DECISION_6_PAID_ALLOWED,
+  decision6PaidAllowlistError,
+  descriptionMentionsHiTool,
+  sanitizeDecision6Description,
+} from "../../../scripts/lib/decision6-paid-tools.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const repoRoot = resolve(root, "../..");
 const generatedDir = join(root, "src", "generated");
 
 /** Canonical public origin for this discovery Worker (Elvis 2026-12-14). */
@@ -59,8 +66,69 @@ function assertServices(servicesDoc) {
   }
 }
 
+/**
+ * Paid btc-insights discovery catalog is sourced from gateway
+ * paid-routes.json allowedTools (Decision 6), not a second hand-kept list.
+ * Descriptions/required come from the gateway pricing snapshot for those names.
+ */
+async function loadBtcInsightsPaidTools() {
+  const paidRoutes = await loadJson(
+    join(repoRoot, "apps/x402-gateway/config/paid-routes.json"),
+  );
+  const route = paidRoutes.find(
+    (entry) => entry.kind === "mcp" && entry.slug === "btc-insights",
+  );
+  if (!route || !Array.isArray(route.allowedTools)) {
+    throw new Error("paid-routes.json is missing btc-insights allowedTools");
+  }
+  const allowlistError = decision6PaidAllowlistError(route.allowedTools);
+  if (allowlistError) {
+    throw new Error(`discovery catalog: ${allowlistError}`);
+  }
+
+  const gatewayTools = await loadJson(
+    join(repoRoot, "apps/x402-gateway/config/btc-insights-tools.json"),
+  );
+  if (!Array.isArray(gatewayTools)) {
+    throw new Error("btc-insights-tools.json must be an array");
+  }
+  const byName = new Map(gatewayTools.map((tool) => [tool.name, tool]));
+  const tools = route.allowedTools.map((name) => {
+    const tool = byName.get(name);
+    if (!tool) {
+      throw new Error(
+        `gateway btc-insights-tools.json missing Decision 6 tool ${name}`,
+      );
+    }
+    const required = Array.isArray(tool.inputSchema?.required)
+      ? tool.inputSchema.required
+      : [];
+    const description = sanitizeDecision6Description(tool.description).trim();
+    if (!description || descriptionMentionsHiTool(description)) {
+      throw new Error(
+        `discovery catalog description for ${name} must not reference HI tools`,
+      );
+    }
+    return {
+      name: tool.name,
+      description,
+      required,
+    };
+  });
+
+  if (tools.length !== DECISION_6_PAID_ALLOWED.length) {
+    throw new Error(
+      `expected ${DECISION_6_PAID_ALLOWED.length} Decision 6 tools, got ${tools.length}`,
+    );
+  }
+  return tools;
+}
+
 async function loadTools(svc) {
   if (!svc.toolsCatalogPath) return [];
+  if (svc.id === "btc-insights") {
+    return loadBtcInsightsPaidTools();
+  }
   const path = join(root, svc.toolsCatalogPath);
   const catalog = await loadJson(path);
   return catalog.tools ?? [];
@@ -399,8 +467,8 @@ Origin discovery site paths are relative to this host. The paid MCP endpoint is 
 
 ## When to use
 
-- User asks for Bitcoin network hashrate, difficulty, hashprice, ASIC economics, or related read-only market data via TerraHash / Ryno.
-- Agent needs an x402-gated MCP streamable-HTTP tool catalog.
+- User asks for Braiins Spot market data, Luxor derivatives order book, Luxor pool hashrate, or Bitcoin network overview via TerraHash / Ryno.
+- Agent needs an x402-gated MCP streamable-HTTP tool catalog limited to the eight Decision 6 paid tools.
 
 ## When not to use
 
@@ -473,7 +541,7 @@ ${links.map((p) => `- [${abs(p)}](${abs(p)})`).join("\n")}
 - Name: ${live.name}
 - Endpoint (external): \`${live.endpointUrl}\`
 - Transport: ${live.transport}
-- Tools: ${tools.length} (must match btc-insights-mcp-server catalog)
+- Tools: ${tools.length} (must match paid-routes Decision 6 allowlist)
 - Auth: x402 Exact USDC — not OAuth for clients
 
 ## Planned
@@ -726,7 +794,8 @@ function agentCard(site, live, tools) {
         tags: ["bitcoin", "mining", "x402", "read-only"],
         examples: [
           "List BTC Insights tools",
-          "Get network hashrate SMA 7D after paying Exact USDC",
+          "Get Braiins spot orderbook after paying Exact USDC",
+          "Get Luxor pool hashrate after paying Exact USDC",
         ],
         inputModes: ["application/json"],
         outputModes: ["application/json"],
@@ -883,9 +952,34 @@ async function main() {
   }
   EXTERNAL_ALLOWED.add(live.endpointUrl);
   const tools = await loadTools(live);
-  if (tools.length !== 38) {
-    throw new Error(`expected 38 tools, got ${tools.length}`);
+  if (tools.length !== DECISION_6_PAID_ALLOWED.length) {
+    throw new Error(
+      `expected ${DECISION_6_PAID_ALLOWED.length} Decision 6 tools, got ${tools.length}`,
+    );
   }
+
+  // Keep content + vendor name snapshots aligned with paid-routes (not a second list).
+  const contentCatalog = {
+    source:
+      "Derived from apps/x402-gateway/config/paid-routes.json btc-insights.allowedTools (Decision 6) with descriptions from apps/x402-gateway/config/btc-insights-tools.json",
+    verifiedAgainst: {
+      productionToolsListCount: tools.length,
+      paidRoutesAllowlist: "apps/x402-gateway/config/paid-routes.json",
+      gatewayPricingSnapshot:
+        "apps/x402-gateway/config/btc-insights-tools.json",
+    },
+    tools,
+  };
+  await writeFile(
+    join(root, "content/tools/btc-insights-tools.json"),
+    JSON.stringify(contentCatalog, null, 2) + "\n",
+    "utf8",
+  );
+  await writeFile(
+    join(root, "vendor/btc-insights-tool-names.json"),
+    JSON.stringify({ tools: tools.map((t) => t.name) }, null, 2) + "\n",
+    "utf8",
+  );
   const toolsById = { [live.id]: tools };
 
   const routes = {};

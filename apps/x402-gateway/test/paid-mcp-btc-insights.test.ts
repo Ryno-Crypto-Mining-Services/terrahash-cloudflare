@@ -477,8 +477,8 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
             id: 1,
             method: "tools/call",
             params: {
-              name: "get_network_hashrate",
-              arguments: { sma: "30D", span: "1M" },
+              name: "get_pool_hashrate",
+              arguments: { currency_type: "BTC" },
             },
           }),
         },

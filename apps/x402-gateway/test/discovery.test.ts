@@ -161,7 +161,7 @@ describe("bazaar discovery metadata", () => {
         tool!.name,
       ),
     ).toBe(
-      "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights?tool=get_network_hashrate",
+      "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights?tool=get_pool_hashrate",
     );
     expect(
       paidMcpToolResourceUrl(
@@ -323,7 +323,7 @@ describe("bazaar extension settle log", () => {
       config: discoveryGateConfig(),
       getServer: async () => echoingPaymentServer(),
     });
-    for (const toolName of ["get_network_overview", "get_network_hashrate"]) {
+    for (const toolName of ["get_network_overview", "get_pool_hashrate"]) {
       const response = await gate.verifyOpeningPayment({
         request: new Request(
           "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
@@ -429,8 +429,8 @@ describe("bazaar extension settle log", () => {
     });
     const names = [
       "get_network_overview",
-      "get_network_hashrate",
-      "get_coingecko_ping",
+      "get_pool_hashrate",
+      "get_braiins_spot_bars",
     ] as const;
     for (const name of names) {
       const tool = BTC_INSIGHTS_TOOLS.find((entry) => entry.name === name);
