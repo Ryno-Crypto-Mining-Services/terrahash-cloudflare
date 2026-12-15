@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   DECISION_6_PAID_ALLOWED,
   HI_NEVER_SELLABLE,
+  sanitizeDecision6Description,
 } from "./lib/decision6-paid-tools.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -112,10 +113,15 @@ export function buildSnapshot(artifact, routes) {
     }
     const entry = {
       name: tool.name,
-      description: tool.description,
+      description: sanitizeDecision6Description(tool.description),
       inputSchema: tool.inputSchema,
       example,
     };
+    if (!entry.description) {
+      throw new Error(
+        `${name} description became empty after Decision 6 HI-name sanitization`,
+      );
+    }
     if (tool.outputSchema && typeof tool.outputSchema === "object") {
       entry.outputSchema = tool.outputSchema;
     }

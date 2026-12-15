@@ -10,6 +10,8 @@ import { spawnSync } from "node:child_process";
 import {
   DECISION_6_PAID_ALLOWED,
   decision6PaidAllowlistError,
+  descriptionMentionsHiTool,
+  sanitizeDecision6Description,
 } from "../../../scripts/lib/decision6-paid-tools.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -101,9 +103,15 @@ async function loadBtcInsightsPaidTools() {
     const required = Array.isArray(tool.inputSchema?.required)
       ? tool.inputSchema.required
       : [];
+    const description = sanitizeDecision6Description(tool.description).trim();
+    if (!description || descriptionMentionsHiTool(description)) {
+      throw new Error(
+        `discovery catalog description for ${name} must not reference HI tools`,
+      );
+    }
     return {
       name: tool.name,
-      description: String(tool.description ?? "").trim(),
+      description,
       required,
     };
   });

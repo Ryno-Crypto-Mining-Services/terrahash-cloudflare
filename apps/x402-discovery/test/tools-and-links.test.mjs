@@ -8,6 +8,7 @@ import {
   DECISION_6_PAID_ALLOWED,
   HI_NEVER_SELLABLE_TOOLS,
   decision6PaidAllowlistError,
+  descriptionMentionsHiTool,
 } from "../../../scripts/lib/decision6-paid-tools.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -55,6 +56,13 @@ test("discovery advertises Decision 6 paid allowlist only (count 8, no HI)", asy
       `server-card must not advertise HI tool ${name}`,
     );
   }
+  for (const tool of card.tools) {
+    assert.equal(
+      descriptionMentionsHiTool(tool.description),
+      false,
+      `server-card description for ${tool.name} must not mention HI tools`,
+    );
+  }
 
   const skill = await text("/skill.md");
   assert.match(skill, /## Tools \(8\)/);
@@ -63,6 +71,16 @@ test("discovery advertises Decision 6 paid allowlist only (count 8, no HI)", asy
       skill,
       new RegExp(`\\b${name}\\b`),
       `skill.md must not list HI tool ${name}`,
+    );
+  }
+
+  const catalog = JSON.parse(await text("/catalog.json"));
+  const live = catalog.services.find((s) => s.id === "btc-insights");
+  for (const tool of live.tools ?? []) {
+    assert.equal(
+      descriptionMentionsHiTool(tool.description),
+      false,
+      `catalog description for ${tool.name} must not mention HI tools`,
     );
   }
 });

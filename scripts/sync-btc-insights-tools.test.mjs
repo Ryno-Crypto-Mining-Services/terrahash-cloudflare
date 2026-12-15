@@ -164,4 +164,20 @@ describe("buildSnapshot read-only gate", () => {
       /must equal Decision 6 paid allowlist/,
     );
   });
+
+  it("strips HI tool-name cross-references from sellable descriptions", () => {
+    const snapshot = buildSnapshot(
+      decision6Artifact({
+        get_pool_hashrate: {
+          description:
+            "Pool telemetry only.\nFor network hashrate, use get_network_hashrate.\n",
+        },
+      }),
+      routes,
+    );
+    const pool = snapshot.find((entry) => entry.name === "get_pool_hashrate");
+    assert.ok(pool);
+    assert.equal(pool.description.includes("get_network_hashrate"), false);
+    assert.match(pool.description, /Pool telemetry only/);
+  });
 });

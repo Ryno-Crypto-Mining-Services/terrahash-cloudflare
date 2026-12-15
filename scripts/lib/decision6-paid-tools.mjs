@@ -65,3 +65,34 @@ export function decision6PaidAllowlistError(allowedTools) {
   }
   return null;
 }
+
+/**
+ * Strip HI tool-name cross-references from sellable / discovery descriptions
+ * so public catalogs do not recommend tools Decision 6 forbids.
+ */
+export function sanitizeDecision6Description(description) {
+  let text = String(description ?? "");
+  for (const name of HI_NEVER_SELLABLE_TOOLS) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    text = text.replace(
+      new RegExp(`[^.\\n]*\\b${escaped}\\b[^.\\n]*\\.?`, "g"),
+      "",
+    );
+  }
+  text = text
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+  return text.length === 0 ? "" : `${text}\n`;
+}
+
+/** True when text still contains a Hashrate Index tool name as a whole word. */
+export function descriptionMentionsHiTool(text) {
+  const haystack = String(text ?? "");
+  return HI_NEVER_SELLABLE_TOOLS.some((name) =>
+    new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(
+      haystack,
+    ),
+  );
+}

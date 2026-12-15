@@ -34,6 +34,10 @@ import {
 } from "../src/mcp-free-responses";
 import { validatePaidRoutes, type PaidRouteRow } from "../src/paid-routes";
 import {
+  descriptionMentionsHiTool,
+  sanitizeDecision6Description,
+} from "../../../scripts/lib/decision6-paid-tools.mjs";
+import {
   createHeaderMockPaymentGate,
   handlePaidSessionRequest,
   resetFreeRateWindowForTests,
@@ -299,8 +303,12 @@ describe("btc-insights synced catalog", () => {
       const source = artifactByName.get(tool.name);
       const sourceExample = source?.example ?? source?.exampleArguments;
       expect(source, tool.name).toBeTruthy();
-      expect(source?.description).toBe(tool.description);
-      expect(source?.description.startsWith("Use when")).toBe(true);
+      // Decision 6: sellable snapshot strips HI tool-name cross-references.
+      expect(tool.description).toBe(
+        sanitizeDecision6Description(source?.description ?? ""),
+      );
+      expect(descriptionMentionsHiTool(tool.description)).toBe(false);
+      expect(tool.description.startsWith("Use when")).toBe(true);
       expect(source?.inputSchema).toEqual(tool.inputSchema);
       expect(sourceExample).toEqual(tool.example);
       expect(source?.outputSchema).toEqual(tool.outputSchema);
