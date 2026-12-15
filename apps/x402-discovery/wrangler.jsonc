@@ -1,0 +1,37 @@
+/**
+ * terrahash-x402-discovery — additive, read-only discovery Worker.
+ *
+ * Isolation (Elvis 2026-12-14):
+ * - Unique Worker name only; never reuse gateway/edge/site names.
+ * - No KV / D1 / R2 / DO / queues / service bindings / secrets.
+ * - Never returns 402; never proxies existing x402 services.
+ * - Exact-hostname custom domain only: discovery.rynocrypto.com
+ *   (Elvis 2026-12-14 5:04 PM MT). No wildcards. No zone-wide routes.
+ * - x402.rynocrypto.com stays on terrahash-x402-gateway-production.
+ *   Root GET/HEAD / on x402 is a separate zone Single Redirect (file-only
+ *   under infra/cloudflare/; not applied by this package).
+ *
+ * Deploy of this config / DNS / redirect requires explicit Elvis approval.
+ * This PR does not deploy.
+ */
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "terrahash-x402-discovery",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-07",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+      "persist": true,
+    },
+  },
+  "routes": [
+    {
+      "pattern": "discovery.rynocrypto.com",
+      "custom_domain": true,
+    },
+  ],
+}

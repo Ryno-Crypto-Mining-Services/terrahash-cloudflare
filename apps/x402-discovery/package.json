@@ -1,0 +1,15 @@
+{
+  "name": "@terrahash/x402-discovery",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node ./scripts/build.mjs",
+    "dev": "npm run build && node ../../scripts/wrangler.mjs dev --config wrangler.jsonc --port 8791",
+    "typecheck": "node -e \"console.log('x402-discovery: JS Worker; typecheck skipped')\"",
+    "test": "npm run build && npm run assert:wrangler && node --test test/*.test.mjs",
+    "assert:wrangler": "node ./scripts/assert-wrangler.mjs",
+    "smoke:post-deploy": "node ./scripts/smoke-post-deploy.mjs",
+    "curl:routes": "node ./scripts/curl-routes.mjs",
+    "deploy": "npm run build && node ../../scripts/wrangler.mjs deploy --config wrangler.jsonc"
+  }
+}
