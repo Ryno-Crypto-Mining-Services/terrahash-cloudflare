@@ -2,9 +2,10 @@
   "repository": "https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin",
   "sha": "6adff2eb09bef6488f9024385382970a664aab35",
   "verifiedDate": "2026-12-13",
-  "promptHash": "cefd2fc36bca788c2fe0fa95836ec0e561711ccfadb7c70f3799de27142a4736",
+  "promptHash": "e75513a9d0dc385711d43f258cf8ca2eee801ca35b352d4a7eeb58ef8ddb0c06",
+  "promptNote": "Agent prompt section updated to the discovery quickstart from terrahash-autopilot-plugin pull request 11. It does not contain an mcpServers object. Other snapshot files remain commit 6adff2eb09bef6488f9024385382970a664aab35.",
   "files": {
-    "README.md": "017d58d41a30b8dd5aae57dad3b0a5b7faf30056962eb1c5a65023f2616cec82",
+    "README.md": "cf56bcb1be138d621aef122b7fcf0c4cf7ba1b785e31db0a3756e309b8be57d1",
     "docs/chatgpt.md": "46ca8d059f6f7cb8f8603f70144f7ae777e7532479f09d1db1383c182e9e872b",
     "docs/endpoints.md": "5aa8ca3bed60b4c1765d0c433b0436552eb7c67100b9585f280044de3a42a959",
     "docs/grok.md": "60460d8782b9628274e568605acf376140d1a1a74a2f8915e7ce74944adf4aac",

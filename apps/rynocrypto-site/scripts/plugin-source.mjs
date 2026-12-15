@@ -6,10 +6,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 export const SOURCE_SHA = "6adff2eb09bef6488f9024385382970a664aab35";
 export const VERIFIED_DATE = "2026-12-13";
 export const PROMPT_HASH =
-  "cefd2fc36bca788c2fe0fa95836ec0e561711ccfadb7c70f3799de27142a4736";
+  "e75513a9d0dc385711d43f258cf8ca2eee801ca35b352d4a7eeb58ef8ddb0c06";
+export const PROMPT_BYTES = 643;
 export const SOURCE_HASHES = Object.freeze({
   "README.md":
-    "017d58d41a30b8dd5aae57dad3b0a5b7faf30056962eb1c5a65023f2616cec82",
+    "cf56bcb1be138d621aef122b7fcf0c4cf7ba1b785e31db0a3756e309b8be57d1",
   "docs/chatgpt.md":
     "46ca8d059f6f7cb8f8603f70144f7ae777e7532479f09d1db1383c182e9e872b",
   "docs/endpoints.md":
@@ -83,7 +84,10 @@ export function readPluginFiles(snapshotUrl = SNAPSHOT_URL) {
 export function loadPluginSource(snapshotUrl = SNAPSHOT_URL) {
   const files = readPluginFiles(snapshotUrl);
   const prompt = extractAgentPrompt(files["README.md"]);
-  if (hash(prompt) !== PROMPT_HASH || Buffer.byteLength(prompt) !== 2285) {
+  if (
+    hash(prompt) !== PROMPT_HASH ||
+    Buffer.byteLength(prompt) !== PROMPT_BYTES
+  ) {
     throw new Error("Agent prompt hash or byte length mismatch");
   }
   return {
@@ -147,6 +151,22 @@ const cite = (file, label = file) =>
   `<a href="${base}${file}">${escape(label)}</a>`;
 const code = (id, text, label = "Copy command") =>
   `<pre><code id="${id}">${escape(text)}</code></pre>\n<button type="button" data-copy="${id}">${label}</button>`;
+// Host placeholder config. The agent prompt no longer contains an mcpServers
+// object, so the docs page must not read that JSON out of the prompt fence.
+export const PLACEHOLDER_MCP_CONFIG = `{
+  "mcpServers": {
+    "autopilot": { "url": "\${AUTOPILOT_MCP_URL}" },
+    "btc-insights": { "url": "\${BTC_INSIGHTS_MCP_URL}" }
+  }
+}
+`;
+export function renderMcpConfigBlock(snippet) {
+  if (typeof snippet !== "string" || !snippet.includes('"mcpServers"')) {
+    return `<p>Leave generated <code>servers.json</code> as URL placeholders only. Do not add headers.</p>`;
+  }
+  return `<p>Leave <code>servers.json</code> in this shape. Do not add headers. This example is separate from the agent prompt.</p>
+${code("install-placeholder-config", snippet, "Copy configuration")}`;
+}
 const block = (text, language) => {
   const match = text.match(
     new RegExp("^```" + language + "\\r?\\n([\\s\\S]*?)^```", "m"),
@@ -245,7 +265,7 @@ ${section(
 ${code("install-pip", block(readme.slice(readme.indexOf("## Install")), "sh"))}
 <p>The command above is copied verbatim from the pinned README. Its Git install URL follows the repository default branch; the documentation snapshot on this page is pinned, not the package fetched by that command.</p>
 <h3 id="agent-prompt">Agent prompt</h3>
-<p>Copy the complete source prompt into the host agent. Text stays selectable if copying is unavailable. SHA-256: <code>${source.promptHash}</code>.</p>
+<p>Copy the complete source prompt into the host agent. Text stays selectable if copying is unavailable. SHA-256: <code>${source.promptHash}</code>. This prompt is the discovery quickstart. It is not the prompt text from commit <code>${source.sha}</code>.</p>
 ${code("install-agent-prompt", source.prompt, "Copy prompt")}`,
 )}
 ${section(
@@ -262,8 +282,7 @@ ${section(
   "README.md",
   `<p>Set <code>AUTOPILOT_MCP_URL</code> and <code>BTC_INSIGHTS_MCP_URL</code> in the operator environment or under <strong>Plugins → Configure</strong>. Generated config keeps those names as placeholders. Do not print environment variables or write secret values.</p>
 ${code("install-init", "autopilot-plugin init\nautopilot-plugin init --mcp-json servers.json\n")}
-<p>Leave <code>servers.json</code> in this shape. Do not add headers.</p>
-${code("install-placeholder-config", source.prompt.match(/^\{\n  "mcpServers": \{[\s\S]*?^\}\n/m)[0], "Copy configuration")}
+${renderMcpConfigBlock(PLACEHOLDER_MCP_CONFIG)}
 <blockquote><p>The operator environment must already contain AUTOPILOT_MCP_URL and
 BTC_INSIGHTS_MCP_URL. If either name is unset, stop and ask the operator to
 set it. Autopilot's URL must be loopback (127.0.0.1, ::1, or localhost).
