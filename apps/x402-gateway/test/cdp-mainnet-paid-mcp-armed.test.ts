@@ -157,4 +157,202 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
     );
     expect(String(resource.description).startsWith("Use when")).toBe(false);
   });
+
+  const toolsCallBody = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 7,
+    method: "tools/call",
+    params: { name: "get_network_overview", arguments: {} },
+  });
+
+  async function postToolsCall(
+    url: string,
+    headers: Record<string, string> = {},
+  ): Promise<Response> {
+    return SELF.fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "Mcp-Method": "tools/call",
+        ...headers,
+      },
+      body: toolsCallBody,
+    });
+  }
+
+  async function expectPaymentToolResult(
+    response: Response,
+    status: number,
+  ): Promise<void> {
+    expect(response.status).toBe(status);
+    expect(response.headers.get("content-type") ?? "").toContain(
+      "application/json",
+    );
+    const paymentRequired =
+      response.headers.get("PAYMENT-REQUIRED") ||
+      response.headers.get("payment-required");
+    const decoded = decodePaymentRequired(paymentRequired);
+    const accepts = decoded.accepts as Array<Record<string, unknown>>;
+    expect(accepts[0]?.amount).toBe("10000");
+    expect(accepts[0]?.network).toBe("eip155:8453");
+    const body = (await response.json()) as {
+      jsonrpc?: string;
+      id?: number;
+      error?: unknown;
+      result?: {
+        isError?: boolean;
+        structuredContent?: unknown;
+        content?: Array<{ type?: string; text?: string }>;
+      };
+    };
+    expect(body.jsonrpc).toBe("2.0");
+    expect(body.id).toBe(7);
+    expect(body).not.toHaveProperty("error");
+    expect(body.result?.isError).toBe(true);
+    expect(body.result?.structuredContent).toEqual(decoded);
+    expect(body.result?.content?.[0]?.text).toBe(JSON.stringify(decoded));
+    const resource = decoded.resource as { url?: string };
+    expect(resource.url).toBe(
+      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_overview",
+    );
+    expect(resource.url).not.toContain("challenge=");
+  }
+
+  it("returns HTTP 200 for the same tool result when X-X402-MCP-Result is 200", async () => {
+    const response = await postToolsCall(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      { "X-X402-MCP-Result": "200" },
+    );
+    await expectPaymentToolResult(response, 200);
+    expect(settleCalls).toBe(0);
+  });
+
+  it("returns HTTP 200 for the same tool result when challenge=mcp", async () => {
+    const alone = await postToolsCall(
+      "https://worker.test/v1/paid/mcp/btc-insights?challenge=mcp",
+    );
+    await expectPaymentToolResult(alone, 200);
+    const besideTool = await postToolsCall(
+      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_overview&challenge=mcp",
+    );
+    await expectPaymentToolResult(besideTool, 200);
+    const challengeFirst = await postToolsCall(
+      "https://worker.test/v1/paid/mcp/btc-insights?challenge=mcp&tool=get_network_overview",
+    );
+    await expectPaymentToolResult(challengeFirst, 200);
+  });
+
+  it("rejects a tool query that adds a parameter other than challenge=mcp", async () => {
+    const response = await postToolsCall(
+      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_overview&extra=1",
+    );
+    expect(response.status).toBe(400);
+  });
+
+  it("keeps HTTP 402 when the opt-in header is not exactly 200", async () => {
+    const response = await postToolsCall(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      { "X-X402-MCP-Result": "402" },
+    );
+    await expectPaymentToolResult(response, 402);
+  });
+
+  it("keeps HTTP 402 when challenge is not mcp", async () => {
+    const response = await postToolsCall(
+      "https://worker.test/v1/paid/mcp/btc-insights?challenge=MCP",
+    );
+    await expectPaymentToolResult(response, 402);
+  });
+
+  it("keeps HTTP 402 when a legacy X-PAYMENT header is present with the opt-in", async () => {
+    const response = await postToolsCall(
+      "https://worker.test/v1/paid/mcp/btc-insights?challenge=mcp",
+      {
+        "X-X402-MCP-Result": "200",
+        "X-PAYMENT": "legacy-payment-attempt",
+      },
+    );
+    await expectPaymentToolResult(response, 402);
+    expect(settleCalls).toBe(0);
+  });
+
+  it("keeps HTTP 402 when PAYMENT-SIGNATURE is present with the opt-in", async () => {
+    const response = await postToolsCall(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      {
+        "X-X402-MCP-Result": "200",
+        "PAYMENT-SIGNATURE": "not-a-payment",
+      },
+    );
+    expect(response.status).toBe(402);
+    const body = (await response.json()) as {
+      error?: string;
+      result?: { isError?: boolean };
+    };
+    expect(body.result?.isError).not.toBe(true);
+    expect(body.error).toBe("payment_required");
+  });
+
+  it("keeps empty POST and GET on HTTP 402 when challenge=mcp", async () => {
+    const emptyPost = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights?challenge=mcp",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "X-X402-MCP-Result": "200",
+        },
+        body: "",
+      },
+    );
+    expect(emptyPost.status).toBe(402);
+    const emptyBody = (await emptyPost.json()) as { error?: string };
+    expect(emptyBody.error).toBe("payment_required");
+
+    const getChallenge = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights?challenge=mcp",
+      {
+        method: "GET",
+        headers: { "X-X402-MCP-Result": "200" },
+      },
+    );
+    expect(getChallenge.status).toBe(402);
+    const getBody = (await getChallenge.json()) as { error?: string };
+    expect(getBody.error).toBe("payment_required");
+  });
+
+  it("leaves tools/list free when the HTTP 200 challenge opt-in is set", async () => {
+    const listed = await SELF.fetch(
+      "https://worker.test/v1/paid/mcp/btc-insights?challenge=mcp",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "Mcp-Method": "tools/list",
+          "X-X402-MCP-Result": "200",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/list",
+        }),
+      },
+    );
+    expect(listed.status).toBe(200);
+    expect(listed.headers.get("PAYMENT-REQUIRED")).toBeNull();
+    const body = (await listed.json()) as {
+      result?: { tools?: unknown[] };
+    };
+    expect((body.result?.tools ?? []).length).toBeGreaterThan(0);
+  });
+
+  it("keeps stock event-stream Accept on HTTP 402 while the env flag is off", async () => {
+    const response = await postToolsCall(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+      { Accept: "text/event-stream" },
+    );
+    await expectPaymentToolResult(response, 402);
+  });
 });

@@ -158,3 +158,28 @@ export function acceptsJson(accept: string | null): boolean {
   }
   return false;
 }
+
+/**
+ * True when Accept offers `text/event-stream` at q > 0.
+ * Stock streamable-HTTP clients send that type beside `application/json`.
+ * A `text/event-stream;q=0` entry does not count. A star-star wildcard does not count.
+ */
+export function acceptIncludesEventStream(accept: string | null): boolean {
+  if (accept === null) {
+    return false;
+  }
+  const trimmed = accept.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  for (const part of trimmed.split(",")) {
+    const { mediaType, quality } = acceptPartQuality(part);
+    if (quality <= 0) {
+      continue;
+    }
+    if (mediaType === "text/event-stream") {
+      return true;
+    }
+  }
+  return false;
+}

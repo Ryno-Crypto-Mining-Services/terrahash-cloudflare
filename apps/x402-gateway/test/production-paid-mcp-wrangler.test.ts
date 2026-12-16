@@ -29,6 +29,12 @@ describe("production wrangler paid MCP bindings", () => {
     durable_objects?: unknown;
   };
 
+  it("keeps the event-stream HTTP 200 challenge flag off in every env", () => {
+    expect(defaultVars.X402_MCP_EVENT_STREAM_CHALLENGE_200).toBe("false");
+    expect(staging.vars.X402_MCP_EVENT_STREAM_CHALLENGE_200).toBe("false");
+    expect(production.vars.X402_MCP_EVENT_STREAM_CHALLENGE_200).toBe("false");
+  });
+
   it("pins Keycloak issuer/token URL, registry base URL, and REGISTRY_GATEWAY", () => {
     expect(production.vars.KEYCLOAK_ISSUER).toBe(PRODUCTION_ISSUER);
     expect(production.vars.KEYCLOAK_TOKEN_URL).toBe(PRODUCTION_TOKEN_URL);

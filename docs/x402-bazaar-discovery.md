@@ -112,15 +112,22 @@ the tool. An unpaid tools/call JSON body that does challenge is only the
 `@x402/mcp` tool result: `{ jsonrpc, id, result }` with `result.isError`
 and `structuredContent` equal to the decoded `PAYMENT-REQUIRED` object.
 It does not repeat `error`, `accepts`, `resource`, `extensions`, or
-`session` beside `result`.
+`session` beside `result`. The default status is HTTP **402**. A client
+reads that same body on HTTP **200** by sending `X-X402-MCP-Result: 200`
+or `?challenge=mcp`. `PAYMENT-REQUIRED` stays on the header either way.
+A request that carries a payment header stays on **402**. See
+[`docs/x402-gateway.md`](./x402-gateway.md) for the opt-in and the
+default-off `X402_MCP_EVENT_STREAM_CHALLENGE_200` flag.
 A presented session token or payment signature still requires `params.name`.
 
 Unpaid **GET** and **HEAD** on that path return the same **402** challenge.
 Other methods stay **405** (`Allow: POST`). `initialize`,
 `notifications/initialized`, `tools/list`, and `server/discover` stay free
 and local, with or without a client `Mcp-Session-Id` (that header is not
-echoed). An Accept value that is not JSON still 402s an unpaid tools/call;
-free methods keep **406** when JSON is not acceptable.
+echoed). An Accept value that is not JSON still 402s an unpaid tools/call
+while `X402_MCP_EVENT_STREAM_CHALLENGE_200` is false. With that flag
+true, Accept that includes `text/event-stream` at q > 0 uses the HTTP
+200 tool result. Free methods keep **406** when JSON is not acceptable.
 
 `server/discover` is the MCP 2026-07-28 discovery RPC (servers must
 implement it). On `btc-insights` the unpaid response is a JSON-RPC result
@@ -162,8 +169,9 @@ schema does not.
 The Worker does not bundle `@x402/mcp`. `createPaymentWrapper` returns an
 in-process tool result (`isError` / `structuredContent`) and settles inside
 the tool callback. This gateway verifies once, then serves a 1-hour session
-of 10 calls, and answers unpaid tools/call with HTTP 402. The JSON body
-is that tool result alone. The `PAYMENT-REQUIRED` object is
+of 10 calls, and answers unpaid tools/call with HTTP 402 by default.
+Clients that need a 2xx transport opt into HTTP 200 as described above.
+The JSON body is that tool result alone. The `PAYMENT-REQUIRED` object is
 `x402ResourceServer.createPaymentRequiredResponse` with
 `declareDiscoveryExtension`, which is the call the wrapper makes. The
 resource URL is the request https URL plus `?tool=<toolName>`. The bazaar

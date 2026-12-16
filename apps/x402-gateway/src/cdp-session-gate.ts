@@ -326,6 +326,10 @@ function challenge402(
 ): Response {
   const headers: HeadersInit = {};
   if (paymentRequired) {
+    // PAYMENT-REQUIRED is the challenge signal. This function always
+    // answers HTTP 402. withMcpPaymentToolResult may copy this header
+    // onto HTTP 200 for an opted-in unpaid tools/call. A request that
+    // carries a payment header is never moved off 402.
     headers["PAYMENT-REQUIRED"] = encodePaymentRequiredHeader(
       paymentRequired as Parameters<typeof encodePaymentRequiredHeader>[0],
     );
@@ -388,6 +392,24 @@ export function extractPaymentSignature(request: Request): string | null {
     request.headers.get("payment-signature")?.trim() ||
     null
   );
+}
+
+/**
+ * True when the client attached a payment attempt.
+ * HTTP 200 challenge opt-in must not apply: the response stays 402.
+ * `PAYMENT-REQUIRED` is the challenge we send. `PAYMENT-RESPONSE` is a
+ * settle receipt. Neither one is a client payment attempt.
+ */
+export function requestCarriesPaymentHeader(request: Request): boolean {
+  if (extractPaymentSignature(request)) {
+    return true;
+  }
+  const legacy = request.headers.get("X-PAYMENT")?.trim() ?? "";
+  if (legacy.length > 0) {
+    return true;
+  }
+  const mock = request.headers.get("X-Mock-Payment")?.trim() ?? "";
+  return mock.length > 0;
 }
 
 /**

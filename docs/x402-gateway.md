@@ -50,6 +50,11 @@ explorer and builds the Option B envelope; stale/unavailable → ≥400 so
 | **staging**     | **`cdp` / `eip155:84532` / `$0.001`** | **both `true`** | **`X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`** | **`X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`** | Mint-smoke overlay (402 unpaid); CDP session settle is a separate founder arm (Gate 2)       |
 | production      | `cdp` / `eip155:8453` / `$0.001`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`     | `X402_PAID_MCP_SESSION_SETTLE_ENABLED=true`      | Live Path B pin (`MAINNET_OPT_IN=true`); product settle stays off; durable session ledger on |
 
+Checked-in local, staging, and production set
+`X402_MCP_EVENT_STREAM_CHALLENGE_200=false`. That flag leaves the default
+unpaid `tools/call` challenge on HTTP 402. It does not change session
+price or the paid tool allowlist.
+
 Merging checked-in staging defaults does **not** authorize apply/deploy.
 **Elvis yes is still required** before any `wrangler deploy` / settings
 PATCH. This PR alone must not deploy.
@@ -212,13 +217,40 @@ and an expired/invalid token still invite a new Exact payment via 402.
 | Unpaid / no session (CDP or challenge-only gate)                     | **402** | `payment_required` + `accepts` / `session`, except armed CDP `btc-insights` `tools/call` (JSON-RPC `result` only; below) | yes when CDP challenge is armed                                   |
 
 Unpaid `btc-insights` `tools/call`, when the CDP challenge is armed,
-is the exception. HTTP status stays **402** and `PAYMENT-REQUIRED` stays
-on the header, but the body is only `{ jsonrpc, id, result }`:
-`result.isError` is true and `structuredContent` equals the decoded
-header. That body has no sibling `error`, `accepts`, `resource`,
-`extensions`, or `session`. Challenge-only gates, and unpaid requests
-that are not `tools/call`, still return `payment_required` plus
-`accepts` / `session`.
+is the exception. The default HTTP status is **402**. `PAYMENT-REQUIRED`
+stays on the header, and the body is only `{ jsonrpc, id, result }`:
+`result.isError` is true, `structuredContent` equals the decoded header,
+and `content[0].text` is that object as JSON. That body has no sibling
+`error`, `accepts`, `resource`, `extensions`, or `session`.
+
+Official MCP SDKs treat a non-2xx response as a transport error and do
+not surface that tool result. A generic client opts into the **same
+body** on HTTP **200** with request header `X-X402-MCP-Result: 200` or
+query `?challenge=mcp` (exact value `mcp`). That query may stand alone
+or sit beside the tool as `?tool=<name>&challenge=mcp` or
+`?challenge=mcp&tool=<name>`. The `PAYMENT-REQUIRED` resource URL stays
+`?tool=<name>`, and the header stays on the 200 response, so a client
+that understands x402 can still pay. The
+opt-in applies to this tools/call tool-result challenge. Empty POST,
+GET, HEAD, and other RPC methods stay **402** with `payment_required`
+plus `accepts` / `session`.
+
+A request that carries `PAYMENT-SIGNATURE`, `X-PAYMENT`, or
+`X-Mock-Payment` stays on HTTP **402** even when the opt-in header or
+query is present. `PAYMENT-RESPONSE` is a settle receipt, not a payment
+attempt, and does not force this rule.
+
+`X402_MCP_EVENT_STREAM_CHALLENGE_200` is `false` in every checked-in
+Wrangler env. When an operator sets it `true`, an unpaid tools/call
+whose `Accept` includes `text/event-stream` at q > 0 uses the HTTP 200
+tool result as well. Stock
+`Accept: application/json, text/event-stream` stays **402** while the
+flag is false. `text/event-stream;q=0` does not count. A payment header
+still forces **402**.
+
+Challenge-only gates, which send no `PAYMENT-REQUIRED` header, keep
+their existing body and status. Unpaid requests that are not
+`tools/call` still return `payment_required` plus `accepts` / `session`.
 
 Call-cap 402 does **not** charge a further call. A **new** `PAYMENT-SIGNATURE`
 (new paydigest) after exhaustion opens a fresh grant even if the old Layer B

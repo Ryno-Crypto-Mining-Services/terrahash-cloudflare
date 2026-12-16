@@ -40,6 +40,7 @@ import {
   keycloakTokenUrl,
   MAINNET_PAID_MCP_SESSION_PRICE,
   NETWORK_BASE_MAINNET,
+  mcpEventStreamChallengeReturns200,
   paidMcpBtcInsightsEnabled,
   paidMcpSessionSettleEnabled,
   paymentContextAud,
@@ -330,6 +331,8 @@ async function handleFetch(
         // to the private registry (AppSec TA-303). Local handshake answers
         // those methods; only tools/call stays payment-gated.
         allowFreeForward: !enableBtcInsights,
+        mcpEventStreamChallengeReturns200:
+          mcpEventStreamChallengeReturns200(env),
         ...(onGrantCreated ? { onGrantCreated } : {}),
         ...(onPaidUndelivered ? { onPaidUndelivered } : {}),
         ...(ctx

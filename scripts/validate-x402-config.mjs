@@ -71,6 +71,11 @@ if (config.vars?.X402_ENTITLEMENT_REPORT_ENABLED !== "false") {
     "x402 X402_ENTITLEMENT_REPORT_ENABLED must default to false (TA-218 fail closed).",
   );
 }
+if (config.vars?.X402_MCP_EVENT_STREAM_CHALLENGE_200 !== "false") {
+  throw new Error(
+    "x402 X402_MCP_EVENT_STREAM_CHALLENGE_200 must default to false (HTTP 402 challenge stays the default).",
+  );
+}
 if (
   config.vars?.X402_SESSION_STORE_BACKEND !== undefined &&
   String(config.vars.X402_SESSION_STORE_BACKEND).toLowerCase() === "durable"
@@ -211,6 +216,11 @@ function assertSharedEnvShape(environment, selected) {
   ) {
     throw new Error(
       `x402 ${environment} must keep X402_ENTITLEMENT_REPORT_ENABLED=false.`,
+    );
+  }
+  if (selected.vars?.X402_MCP_EVENT_STREAM_CHALLENGE_200 !== "false") {
+    throw new Error(
+      `x402 ${environment} must keep X402_MCP_EVENT_STREAM_CHALLENGE_200=false (HTTP 200 event-stream challenge stays opt-in).`,
     );
   }
   if (environment !== "production") {

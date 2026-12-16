@@ -15,7 +15,7 @@ import {
   isFreeMcpMethod,
   localFreeMcpResponse,
 } from "../src/mcp-free-responses";
-import { acceptsJson } from "../src/mcp-method";
+import { acceptIncludesEventStream, acceptsJson } from "../src/mcp-method";
 import { validatePaidRoutes } from "../src/paid-routes";
 import type { PaidRouteRow } from "../src/paid-routes";
 import { KeycloakClientCredentials } from "../src/idp/keycloak";
@@ -147,6 +147,28 @@ describe("acceptsJson", () => {
     expect(acceptsJson("application/*;q=0.0")).toBe(false);
     expect(acceptsJson("application/json;q=0.1, text/event-stream")).toBe(true);
     expect(acceptsJson("application/json;charset=utf-8;q=0")).toBe(false);
+  });
+});
+
+describe("acceptIncludesEventStream", () => {
+  it("matches text/event-stream at q > 0, including the stock combined header", () => {
+    expect(acceptIncludesEventStream(null)).toBe(false);
+    expect(acceptIncludesEventStream("")).toBe(false);
+    expect(acceptIncludesEventStream("   ")).toBe(false);
+    expect(acceptIncludesEventStream("application/json")).toBe(false);
+    expect(acceptIncludesEventStream("*/*")).toBe(false);
+    expect(acceptIncludesEventStream(COMBINED_ACCEPT)).toBe(true);
+    expect(acceptIncludesEventStream("TEXT/EVENT-STREAM")).toBe(true);
+    expect(acceptIncludesEventStream("text/event-stream; charset=utf-8")).toBe(
+      true,
+    );
+    expect(acceptIncludesEventStream("text/event-stream;q=0")).toBe(false);
+    expect(
+      acceptIncludesEventStream("application/json, text/event-stream;q=0"),
+    ).toBe(false);
+    expect(
+      acceptIncludesEventStream("text/event-stream;q=0.1, application/json"),
+    ).toBe(true);
   });
 });
 
