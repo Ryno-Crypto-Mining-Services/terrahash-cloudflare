@@ -96,6 +96,14 @@ const MCP_TOOL_NAME_RE = /^[a-z][a-z0-9_]{2,63}$/;
 export const PAID_MCP_TOOL_QUERY_PARAM = "tool";
 
 /**
+ * Request opt-in so an unpaid tools/call challenge is HTTP 200.
+ * Allowed beside `?tool=` on the request URL. It is not part of the
+ * advertised payment resource URL.
+ */
+export const MCP_PAYMENT_RESULT_QUERY_PARAM = "challenge";
+export const MCP_PAYMENT_RESULT_QUERY_VALUE = "mcp";
+
+/**
  * Public HTTPS catalog URL for one tool. `sessionResourceUrl` is the
  * request-derived session transport (origin + route). Any incoming query
  * or fragment is dropped. The tool is `?tool=<name>` so URL normalizers
@@ -188,13 +196,18 @@ export function paidMcpToolNameFromCatalogUrl(url: string): string | null {
 
 export type PaidMcpToolQuery = {
   present: boolean;
-  /** Allowlist-shaped name when the query is exactly `?tool=<name>`. */
+  /** Allowlist-shaped name for `?tool=<name>`, optionally with `challenge=mcp`. */
   name: string | null;
   /** Safe label for an error message. `invalid` when the raw value is not. */
   label: string;
 };
 
-/** Read `?tool=` from a request or payment URL. Absent when the key is missing. */
+/**
+ * Read `?tool=` from the request URL. Absent when the key is missing.
+ * `challenge=mcp` may sit beside `tool` so a client can opt into the
+ * HTTP 200 payment result without changing the tool name. Any other
+ * extra query still leaves the name unset.
+ */
 export function paidMcpToolQuery(url: string): PaidMcpToolQuery {
   let parsed: URL;
   try {
@@ -212,9 +225,36 @@ export function paidMcpToolQuery(url: string): PaidMcpToolQuery {
       : "invalid";
   return {
     present: true,
-    name: paidMcpToolNameFromCatalogUrl(url),
+    name: paidMcpToolNameFromRequestUrl(parsed),
     label,
   };
+}
+
+/**
+ * Tool name on a request URL. The catalog form is exactly `?tool=<name>`.
+ * The HTTP 200 opt-in may add `challenge=mcp` before or after `tool`.
+ */
+function paidMcpToolNameFromRequestUrl(parsed: URL): string | null {
+  const exact = paidMcpToolNameFromCatalogUrl(parsed.toString());
+  if (exact) {
+    return exact;
+  }
+  if (parsed.hash !== "" || parsed.username || parsed.password) {
+    return null;
+  }
+  const name = parsed.searchParams.get(PAID_MCP_TOOL_QUERY_PARAM);
+  if (!name || !MCP_TOOL_NAME_RE.test(name)) {
+    return null;
+  }
+  const toolQuery = `${PAID_MCP_TOOL_QUERY_PARAM}=${name}`;
+  const challengeQuery = `${MCP_PAYMENT_RESULT_QUERY_PARAM}=${MCP_PAYMENT_RESULT_QUERY_VALUE}`;
+  if (
+    parsed.search === `?${toolQuery}&${challengeQuery}` ||
+    parsed.search === `?${challengeQuery}&${toolQuery}`
+  ) {
+    return name;
+  }
+  return null;
 }
 
 function cloneJson<T>(value: T): T {

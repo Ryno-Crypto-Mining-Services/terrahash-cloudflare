@@ -5,6 +5,7 @@ import {
   isAllowedFacilitatorEndpoint,
   isAllowedPrice,
   isValidPayToAddress,
+  mcpEventStreamChallengeReturns200,
   paidMcpBtcInsightsEnabled,
   paidMcpSessionSettleEnabled,
   PAID_PING_PATH,
@@ -229,6 +230,35 @@ describe("x402 env resolution", () => {
         X402_MAINNET_OPT_IN: "true",
       }),
     ).toBe(true);
+  });
+
+  it("keeps the event-stream HTTP 200 challenge flag off by default", () => {
+    expect(mcpEventStreamChallengeReturns200({})).toBe(false);
+    expect(
+      mcpEventStreamChallengeReturns200({
+        X402_MCP_EVENT_STREAM_CHALLENGE_200: "false",
+      }),
+    ).toBe(false);
+    expect(
+      mcpEventStreamChallengeReturns200({
+        X402_MCP_EVENT_STREAM_CHALLENGE_200: "true",
+      }),
+    ).toBe(true);
+    expect(
+      mcpEventStreamChallengeReturns200({
+        X402_MCP_EVENT_STREAM_CHALLENGE_200: "1",
+      }),
+    ).toBe(true);
+    expect(
+      mcpEventStreamChallengeReturns200({
+        X402_MCP_EVENT_STREAM_CHALLENGE_200: "yes",
+      }),
+    ).toBe(true);
+    expect(
+      mcpEventStreamChallengeReturns200({
+        X402_MCP_EVENT_STREAM_CHALLENGE_200: "no",
+      }),
+    ).toBe(false);
   });
 
   it("keeps paid MCP session settle founder-gated (default-off)", () => {

@@ -16,7 +16,8 @@
     "X402_PRODUCT_DELIVERY_READY": "false",
     "X402_PAID_MCP_BTC_INSIGHTS_ENABLED": "false",
     "X402_PAID_MCP_SESSION_SETTLE_ENABLED": "false",
-    "X402_ENTITLEMENT_REPORT_ENABLED": "false"
+    "X402_ENTITLEMENT_REPORT_ENABLED": "false",
+    "X402_MCP_EVENT_STREAM_CHALLENGE_200": "false"
   },
   "observability": {
     "enabled": false,
@@ -57,7 +58,8 @@
         "X402_PRODUCT_DELIVERY_READY": "true",
         "X402_PAID_MCP_BTC_INSIGHTS_ENABLED": "true",
         "X402_PAID_MCP_SESSION_SETTLE_ENABLED": "false",
-        "X402_ENTITLEMENT_REPORT_ENABLED": "false"
+        "X402_ENTITLEMENT_REPORT_ENABLED": "false",
+        "X402_MCP_EVENT_STREAM_CHALLENGE_200": "false"
       },
       "services": [
         {
@@ -108,6 +110,7 @@
         "X402_PAID_MCP_BTC_INSIGHTS_ENABLED": "true",
         "X402_PAID_MCP_SESSION_SETTLE_ENABLED": "true",
         "X402_ENTITLEMENT_REPORT_ENABLED": "true",
+        "X402_MCP_EVENT_STREAM_CHALLENGE_200": "false",
         "X402_SESSION_STORE_BACKEND": "durable",
         "KEYCLOAK_ISSUER": "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway",
         "KEYCLOAK_TOKEN_URL": "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway/protocol/openid-connect/token",

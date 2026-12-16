@@ -9,6 +9,11 @@
  * `tools/call` name checks still run before 402 when a body parses.
  * An unpaid btc-insights probe that omits `params.name` still challenges
  * 402 (fallback catalog tool, or `?tool=` when that query is allowlisted).
+ * Unpaid btc-insights tools/call stays HTTP 402 unless the client opts
+ * into the same JSON-RPC tool result on HTTP 200 (`X-X402-MCP-Result: 200`
+ * or `?challenge=mcp`). A payment header forces 402.
+ * `X402_MCP_EVENT_STREAM_CHALLENGE_200` can also select 200 when Accept
+ * includes text/event-stream; that flag is off by default.
  * Absent and null `arguments` are validated as `{}` before any 402.
  * Non-object arguments and unknown tool names return JSON-RPC -32602.
  * Keycloak mint failure / upstream ≥400 / timeout → cancel settle (5xx).
@@ -41,9 +46,15 @@ import {
   signLayerBJwt,
   verifyLayerBJwt,
 } from "./layer-b-jwt";
-import { paidMcpToolQuery, paidRouteSessionDescription } from "./discovery";
+import {
+  MCP_PAYMENT_RESULT_QUERY_PARAM,
+  MCP_PAYMENT_RESULT_QUERY_VALUE,
+  paidMcpToolQuery,
+  paidRouteSessionDescription,
+} from "./discovery";
 import { isFreeMcpMethod, localFreeMcpResponse } from "./mcp-free-responses";
 import {
+  acceptIncludesEventStream,
   acceptsJson,
   assertMethodHeaderMatch,
   classifyMethod,
@@ -66,6 +77,7 @@ import {
   paymentAcceptedMatchesRow,
   paymentResourceAuthorizesOpening,
   paymentSignatureReplayKeys,
+  requestCarriesPaymentHeader,
   serverAuthoredSessionResourceUrl,
   settleCacheKey,
 } from "./cdp-session-gate";
@@ -200,6 +212,13 @@ export type SessionHandlerDeps = {
    * price row does not open an unauthenticated registry proxy.
    */
   allowFreeForward?: boolean;
+  /**
+   * When true, unpaid btc-insights tools/call whose Accept includes
+   * `text/event-stream` uses HTTP 200 for the payment tool result.
+   * Default false. Explicit `X-X402-MCP-Result: 200` / `?challenge=mcp`
+   * opt-in does not read this flag. A payment header still forces 402.
+   */
+  mcpEventStreamChallengeReturns200?: boolean;
   /** Optional Autopilot entitlement report hook after grant create. */
   onGrantCreated?: (input: {
     settleRef: string;
@@ -1451,20 +1470,64 @@ function isUnpaidBtcInsightsProbe(
   );
 }
 
+/** Client opt-in for the unpaid tools/call challenge on HTTP 200. */
+const MCP_PAYMENT_RESULT_HEADER = "X-X402-MCP-Result";
+const MCP_PAYMENT_RESULT_HEADER_VALUE = "200";
+
 /**
  * `@x402/mcp` createPaymentWrapper answers an unpaid tools/call with a tool
  * result: `isError`, `structuredContent` = the PaymentRequired object, and
  * the same object JSON-encoded in `content[0].text`. The JSON-RPC response
  * is only `{ jsonrpc, id, result }`. A sibling `error` member is forbidden
- * by JSON-RPC 2.0 and is not in the x402 MCP transport example. HTTP status
- * stays 402 and `PAYMENT-REQUIRED` stays on the header: that is the CDP
- * probe's payment challenge, and bazaar.md puts the extension on that
- * response. Challenge-only gates have no header, so their body is unchanged.
+ * by JSON-RPC 2.0 and is not in the x402 MCP transport example. Default
+ * HTTP status stays 402 and `PAYMENT-REQUIRED` stays on the header: that
+ * is the CDP probe's payment challenge, and bazaar.md puts the extension
+ * on that response. A client may opt into the same body on HTTP 200 with
+ * `X-X402-MCP-Result: 200` or `?challenge=mcp`. A payment header forces
+ * 402. Challenge-only gates have no header, so their body is unchanged.
  */
+function clientOptsIntoMcpPaymentResult(request: Request): boolean {
+  if (
+    request.headers.get(MCP_PAYMENT_RESULT_HEADER)?.trim() ===
+    MCP_PAYMENT_RESULT_HEADER_VALUE
+  ) {
+    return true;
+  }
+  try {
+    return (
+      new URL(request.url).searchParams.get(MCP_PAYMENT_RESULT_QUERY_PARAM) ===
+      MCP_PAYMENT_RESULT_QUERY_VALUE
+    );
+  } catch {
+    return false;
+  }
+}
+
+function mcpPaymentToolResultStatus(
+  request: Request,
+  eventStreamChallengeReturns200: boolean,
+): 200 | 402 {
+  if (requestCarriesPaymentHeader(request)) {
+    return 402;
+  }
+  if (clientOptsIntoMcpPaymentResult(request)) {
+    return 200;
+  }
+  if (
+    eventStreamChallengeReturns200 &&
+    acceptIncludesEventStream(request.headers.get("accept"))
+  ) {
+    return 200;
+  }
+  return 402;
+}
+
 async function withMcpPaymentToolResult(
   response: Response,
+  request: Request,
   requestId: string,
   rpcId: unknown,
+  eventStreamChallengeReturns200: boolean,
 ): Promise<Response> {
   const header =
     response.headers.get("PAYMENT-REQUIRED") ||
@@ -1500,7 +1563,7 @@ async function withMcpPaymentToolResult(
         content: [{ type: "text", text: JSON.stringify(paymentRequired) }],
       },
     },
-    402,
+    mcpPaymentToolResultStatus(request, eventStreamChallengeReturns200),
     requestId,
     headers,
   );
@@ -2211,8 +2274,10 @@ export async function handlePaidSessionRequest(
         unpaidBtcInsights && parsed.method.trim() === "tools/call"
           ? await withMcpPaymentToolResult(
               verifiedOrChallenge,
+              request,
               requestId,
               parsed.body.id,
+              deps.mcpEventStreamChallengeReturns200 === true,
             )
           : verifiedOrChallenge;
       return traceUnpaid(

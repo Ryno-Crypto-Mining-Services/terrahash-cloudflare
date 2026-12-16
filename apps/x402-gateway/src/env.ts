@@ -80,6 +80,15 @@ export type WorkerEnv = {
    * When false/unset, Worker never posts evidence (fail closed).
    */
   X402_ENTITLEMENT_REPORT_ENABLED?: string;
+  /**
+   * Default-off. When true, an unpaid btc-insights `tools/call` whose
+   * Accept includes `text/event-stream` (q > 0) is answered HTTP 200 with
+   * the same JSON-RPC payment tool result and `PAYMENT-REQUIRED` header.
+   * Explicit client opt-in (`X-X402-MCP-Result: 200` or `?challenge=mcp`)
+   * does not use this flag. A request payment header still forces HTTP 402.
+   * Checked-in Wrangler pins false in local, staging, and production.
+   */
+  X402_MCP_EVENT_STREAM_CHALLENGE_200?: string;
   /** Absolute Autopilot intake URL; required only when reporting is enabled. */
   X402_ENTITLEMENT_INTAKE_URL?: string;
   /**
@@ -312,6 +321,15 @@ export const MAINNET_PAID_MCP_SESSION_PRICE = "$0.01";
 /** TA-218: settle-evidence → Autopilot reporter (default off). */
 export function entitlementReportEnabled(env: WorkerEnv): boolean {
   return isTruthyFlag(env.X402_ENTITLEMENT_REPORT_ENABLED);
+}
+
+/**
+ * HTTP 200 unpaid tools/call challenge for Accept: text/event-stream.
+ * Default off. Does not change the explicit client opt-in, prices, or
+ * the paid tool allowlist.
+ */
+export function mcpEventStreamChallengeReturns200(env: WorkerEnv): boolean {
+  return isTruthyFlag(env.X402_MCP_EVENT_STREAM_CHALLENGE_200);
 }
 
 export function entitlementIntakeUrl(env: WorkerEnv): string {
