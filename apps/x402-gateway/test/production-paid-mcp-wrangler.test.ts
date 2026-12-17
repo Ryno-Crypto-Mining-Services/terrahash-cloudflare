@@ -29,6 +29,18 @@ describe("production wrangler paid MCP bindings", () => {
     durable_objects?: unknown;
   };
 
+  it("persists console logs without invocation header dumps", () => {
+    for (const observability of [
+      wranglerJson.observability,
+      staging.observability,
+      production.observability,
+    ]) {
+      expect(observability.logs.enabled).toBe(true);
+      expect(observability.logs.persist).toBe(true);
+      expect(observability.logs.invocation_logs).toBe(false);
+    }
+  });
+
   it("keeps the event-stream HTTP 200 challenge flag off in every env", () => {
     expect(defaultVars.X402_MCP_EVENT_STREAM_CHALLENGE_200).toBe("false");
     expect(staging.vars.X402_MCP_EVENT_STREAM_CHALLENGE_200).toBe("false");

@@ -409,6 +409,16 @@ handoff still applies
    diagnosis; keep **`invocation_logs=false`** so Workers Observability
    does not store request headers (`X-TerraHash-Payment-Context`,
    `mcp-session-id`). App code never logs Authorization/body/Payment-Context.
+   The x402 gateway itself (default, staging, and production) also sets
+   **`invocation_logs=false`** while leaving persisted console logs on.
+   Workers Logs otherwise store every request header, and the automatic
+   redaction list does not cover `Payment-Signature` or `X-Payment`.
+   CDP `/verify` and `/settle` HTTP errors are logged as
+   `event=facilitator_http_error` with status and a redacted body.
+   The bare-URL 402 keeps the full catalog description and `params.name`
+   enum. The facilitator copy of `paymentPayload.resource.description` is
+   capped at 500 characters, which is CDP's `x402V2PaymentPayload` limit.
+   A longer description is HTTP 400 `invalid_request` before signature checks.
 
 **Gate 2 Q5 paid MCP hardening (session Path B):** for `kind=mcp`,
 `tools/call` requires a configured non-empty `allowedTools` list and a

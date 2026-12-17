@@ -20,6 +20,7 @@ import {
 } from "@x402/core/http";
 import { BTC_INSIGHTS_TOOLS } from "../src/btc-insights-tools";
 import { resetSessionCdpServerCacheForTests } from "../src/cdp-session-gate";
+import { FACILITATOR_RESOURCE_DESCRIPTION_MAX_CHARS } from "../src/cdp-facilitator-payload";
 import {
   paidMcpBareHttpServerDescription,
   paidMcpBazaarCatalogDescription,
@@ -57,7 +58,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     url: string;
     body: {
       paymentPayload?: {
-        resource?: { url?: string };
+        resource?: { url?: string; description?: string };
         extensions?: { bazaar?: { info?: { input?: { type?: string } } } };
       };
     };
@@ -896,6 +897,48 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(
       settleBody?.body.paymentPayload?.extensions?.bazaar?.info?.input?.type,
     ).toBe("http");
+    const challengeDescription =
+      (decoded.resource as { description?: string }).description ?? "";
+    expect(challengeDescription).toBe(paidMcpBareHttpServerDescription());
+    expect(challengeDescription.length).toBeGreaterThan(
+      FACILITATOR_RESOURCE_DESCRIPTION_MAX_CHARS,
+    );
+    const nameEnum = (
+      decoded.extensions as {
+        bazaar?: {
+          schema?: {
+            properties?: {
+              input?: {
+                properties?: {
+                  body?: {
+                    properties?: {
+                      params?: {
+                        properties?: { name?: { enum?: string[] } };
+                      };
+                    };
+                  };
+                };
+              };
+            };
+          };
+        };
+      }
+    )?.bazaar?.schema?.properties?.input?.properties?.body?.properties?.params
+      ?.properties?.name?.enum;
+    expect(nameEnum?.length).toBe(8);
+    const verifyDescription =
+      verifyBody?.body.paymentPayload?.resource?.description ?? "";
+    const settleDescription =
+      settleBody?.body.paymentPayload?.resource?.description ?? "";
+    expect(verifyDescription.length).toBe(
+      FACILITATOR_RESOURCE_DESCRIPTION_MAX_CHARS,
+    );
+    expect(settleDescription.length).toBe(
+      FACILITATOR_RESOURCE_DESCRIPTION_MAX_CHARS,
+    );
+    expect(challengeDescription.startsWith(verifyDescription)).toBe(true);
+    expect(challengeDescription.startsWith(settleDescription)).toBe(true);
+    expect(verifyDescription).not.toBe(challengeDescription);
 
     const otherTool = await SELF.fetch(
       "https://worker.test/v1/paid/mcp/btc-insights",

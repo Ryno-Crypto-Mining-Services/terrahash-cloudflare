@@ -24,6 +24,8 @@ import type {
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { bazaarResourceServerExtension } from "@x402/extensions/bazaar";
 import { logBazaarExtension } from "./bazaar-extension-log";
+import { installCdpFacilitatorErrorLogging } from "./cdp-facilitator-error";
+import { paymentPayloadForCdpFacilitator } from "./cdp-facilitator-payload";
 import {
   paidMcpBareHttpServerDescription,
   paidMcpBtcInsightsBareHttpBazaarExtensions,
@@ -61,6 +63,8 @@ type SessionServerCache = {
 };
 
 let sessionServerCache: SessionServerCache | null = null;
+
+installCdpFacilitatorErrorLogging();
 
 function configFingerprint(config: CdpRuntimeConfig): string {
   return [
@@ -1015,7 +1019,7 @@ export function createCdpSessionPaymentGate(
     let verifyResult: VerifyResponse;
     try {
       verifyResult = await server.verifyPayment(
-        paymentPayload,
+        paymentPayloadForCdpFacilitator(paymentPayload),
         matched,
         declaredBazaarExtensions(
           row,
@@ -1096,7 +1100,7 @@ export function createCdpSessionPaymentGate(
       let settle: SettleResponse;
       try {
         settle = await server.settlePayment(
-          paymentPayload,
+          paymentPayloadForCdpFacilitator(paymentPayload),
           matched,
           declaredBazaarExtensions(
             row,

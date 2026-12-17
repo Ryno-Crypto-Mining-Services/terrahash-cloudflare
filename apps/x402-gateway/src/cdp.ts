@@ -21,6 +21,7 @@ import { createFacilitatorConfig } from "@coinbase/x402";
 import { HTTPFacilitatorClient, x402ResourceServer } from "@x402/core/server";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { paymentMiddleware } from "@x402/hono";
+import { installCdpFacilitatorErrorLogging } from "./cdp-facilitator-error";
 import {
   buildPaidPingRouteConfig,
   buildPaidProductRouteConfig,
@@ -62,6 +63,8 @@ type PaidAppCache = {
 };
 
 let paidAppCache: PaidAppCache | null = null;
+
+installCdpFacilitatorErrorLogging();
 
 /**
  * Both flags required before the product route may settle-register.

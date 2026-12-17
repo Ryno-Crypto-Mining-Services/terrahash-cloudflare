@@ -391,6 +391,26 @@ if (config.env?.production?.name !== "terrahash-x402-gateway-production") {
   );
 }
 
+function assertInvocationLogsOff(label, observability) {
+  const logs = observability?.logs;
+  if (
+    logs?.enabled !== true ||
+    logs?.persist !== true ||
+    logs?.invocation_logs !== false
+  ) {
+    throw new Error(
+      `${label} must persist console logs (logs.enabled and logs.persist) with invocation_logs=false so Workers Logs do not store Payment-Signature or X-Payment.`,
+    );
+  }
+}
+
+assertInvocationLogsOff("x402 default", config.observability);
+assertInvocationLogsOff("x402 staging", config.env?.staging?.observability);
+assertInvocationLogsOff(
+  "x402 production",
+  config.env?.production?.observability,
+);
+
 const srcDir = new URL("../apps/x402-gateway/src/", import.meta.url);
 const srcFiles = (await readdir(srcDir)).filter((name) => name.endsWith(".ts"));
 const sources = new Map();
