@@ -500,7 +500,7 @@ function createShimNamespace(): import("../src/durable-session-store").SessionLe
 }
 
 describe("fail-closed durable vs free methods", () => {
-  it("paid open fails closed; free method still forwards", async () => {
+  it("paid open ignores ledger throw; free method still forwards", async () => {
     resetFreeRateWindowForTests();
     const failStore = new FailClosedSessionStore("test unreachable");
     const rows = [enabledRow()];
@@ -527,32 +527,32 @@ describe("fail-closed durable vs free methods", () => {
     );
     expect(free?.status).toBe(200);
 
-    await expect(
-      handlePaidSessionRequest(
-        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "Mcp-Method": "tools/call",
-            "X-Mock-Payment":
-              "eip155:84532:0xabc|tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-fail",
-          },
-          body: rpc("tools/call"),
-        }),
-        "rid-paid",
-        {
-          rows,
-          store: failStore,
-          forwarder: mockForwarder(),
-          idpFor: () => mockIdp(),
-          paymentGate: createHeaderMockPaymentGate(),
-          sessionSigningKey: SIGNING_KEY,
+    const paid = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-fail",
         },
-      ),
-    ).rejects.toBeInstanceOf(SessionStoreUnavailableError);
+        body: rpc("tools/call"),
+      }),
+      "rid-paid",
+      {
+        rows,
+        store: failStore,
+        forwarder: mockForwarder(),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
+    );
+    expect(paid?.status).toBe(200);
+    expect(paid?.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
   });
 
-  it("paid session open works with durable shim store", async () => {
+  it("paid tools/call works with durable shim store without ledger debit", async () => {
     const store = createInMemoryDurableSessionStore();
     const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
@@ -561,7 +561,7 @@ describe("fail-closed durable vs free methods", () => {
           "content-type": "application/json",
           "Mcp-Method": "tools/call",
           "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|idem-ok",
+            "eip155:84532:0xabc|tx:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|idem-ok",
         },
         body: rpc("tools/call"),
       }),
@@ -576,6 +576,7 @@ describe("fail-closed durable vs free methods", () => {
       },
     );
     expect(res?.status).toBe(200);
+    expect(res?.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
     const byIdem = await store.getByIdempotency(
       "idem-ok",
       "eip155:84532:0xabc",
@@ -583,7 +584,7 @@ describe("fail-closed durable vs free methods", () => {
       "dummy-fixture",
       "$0.01",
     );
-    expect(byIdem?.callCount).toBe(1);
+    expect(byIdem).toBeNull();
   });
 });
 

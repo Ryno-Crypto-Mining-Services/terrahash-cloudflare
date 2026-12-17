@@ -75,17 +75,24 @@ export const PAID_PRODUCT_DESCRIPTION =
   "TerraHash Bitcoin network overview snapshot via x402 exact USDC. Bounded rights-cleared read-only metrics with provenance fields.";
 
 /**
- * Paid MCP session sale (`POST /v1/paid/mcp/btc-insights`).
+ * Price sentence prefixed on 402 accepts and bazaar descriptions so buyers
+ * and CDP content-policy see `$0.005` per call with no session bundle.
+ */
+export const PAID_MCP_PER_CALL_PRICE_SENTENCE =
+  "$0.005 USDC per tool call. Each tools/call requires its own payment.";
+
+/**
+ * Paid MCP per-call sale (`POST /v1/paid/mcp/btc-insights`).
  * A request with no `?tool=` declares an HTTP POST JSON Bazaar entry on
- * the bare session URL (the shape Agentic Market probes). A request with
+ * the bare URL (the shape Agentic Market probes). A request with
  * `?tool=<toolName>` declares the MCP extension for that tool. The query
  * is on the request line, so the Worker and the CDP indexer both see it.
- * The live transport stays POST on the session path; `initialize` and
+ * The live transport stays POST on that path; `initialize` and
  * `tools/list` still answer on the bare path.
  */
 export function paidMcpBtcInsightsDescription(): string {
   return (
-    "$0.01 USDC buys a 1-hour session of 10 tool calls ($0.001 per successful call). " +
+    `${PAID_MCP_PER_CALL_PRICE_SENTENCE} ` +
     `${paidMcpMeteringSentence()} ` +
     "Free tools/list on this path publishes every allowlisted input schema."
   );
@@ -95,7 +102,7 @@ export function paidMcpBtcInsightsDescription(): string {
 export const PAID_MCP_BTC_INSIGHTS_DESCRIPTION =
   paidMcpBtcInsightsDescription();
 
-/** 402 JSON / PAYMENT-REQUIRED description for a paid session row. */
+/** 402 JSON / PAYMENT-REQUIRED description for a paid MCP row. */
 export function paidRouteSessionDescription(row: {
   kind: string;
   slug: string;
@@ -103,7 +110,7 @@ export function paidRouteSessionDescription(row: {
   if (row.kind === "mcp" && row.slug === "btc-insights") {
     return paidMcpBtcInsightsDescription();
   }
-  return `Session access to ${row.kind}/${row.slug}`;
+  return `Per-call access to ${row.kind}/${row.slug}. Each tools/call requires its own payment.`;
 }
 
 /**
@@ -421,14 +428,12 @@ export function paidMcpBazaarCatalogDescription(tool: {
 /**
  * `resource.description` on a per-tool MCP 402. Buyers echo this into
  * `paymentPayload.resource`; CDP content-policy screens it with bazaar
- * metadata. Use the same non-imperative catalog prose as
- * `info.input.description` — not the session metering paragraph in
- * {@link paidMcpBtcInsightsDescription}.
+ * metadata. Prefixes the per-call price sentence onto catalog prose.
  */
 export function paidMcpChallengeResourceDescription(
   toolName?: string | null,
 ): string {
-  return paidMcpBazaarCatalogDescription(resolveBazaarTool(toolName));
+  return `${PAID_MCP_PER_CALL_PRICE_SENTENCE} ${paidMcpBazaarCatalogDescription(resolveBazaarTool(toolName))}`;
 }
 
 function resolveBazaarTool(toolName?: string | null) {
@@ -667,6 +672,7 @@ export function paidMcpBareHttpServerDescription(
     return `${name}: ${prose}`;
   });
   const description =
+    `${PAID_MCP_PER_CALL_PRICE_SENTENCE} ` +
     "BTC Insights paid MCP server. params.name is one allowlisted paid tool and params.arguments are tool-specific. " +
     parts.join(" ");
   if (
@@ -800,7 +806,7 @@ export function paidMcpBtcInsightsBazaarExtensions(toolName?: string | null) {
   const tool = resolveBazaarTool(toolName);
   return declareDiscoveryExtension({
     toolName: tool.name,
-    description: paidMcpBazaarCatalogDescription(tool),
+    description: paidMcpChallengeResourceDescription(tool.name),
     transport: "streamable-http",
     inputSchema: cloneJson(tool.inputSchema),
     example: cloneJson(tool.example),

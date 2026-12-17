@@ -29,8 +29,8 @@ admin diagnostics. They are not the customer front door.
 | Paid MCP path | `POST https://x402.rynocrypto.com/v1/paid/mcp/btc-insights` |
 | Unpaid challenge | HTTP **402** + Exact payment required |
 | Network | `eip155:8453` (Base mainnet) |
-| Amount | `10000` atomic USDC (**$0.01**) for a 1-hour session of 10 `tools/call` (**$0.001** per call) |
-| Session token | Worker response header `X-TerraHash-Session-Token` (signed); send on later calls |
+| Amount | `5000` atomic USDC (**$0.005**) per `tools/call` |
+| Session token | Not used (ignored if sent) |
 | Free methods | `initialize`, `tools/list`, `ping` (answered by the gateway) |
 | Paid methods | `tools/call` only |
 | Clients | Stock streamable-HTTP MCP (`Accept: application/json, text/event-stream`) |

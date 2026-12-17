@@ -1,12 +1,18 @@
 /**
  * Session ledger Durable Object (production binding `SESSION_LEDGER`).
  *
+ * Deprecated for the paid request path: per-call Exact settle no longer
+ * debits this ledger (no session grants, call caps, or store increments on
+ * tools/call). Keep this class and the `session-ledger-v1` migration for
+ * binding compatibility and any residual durable helpers/tests — do not
+ * remove.
+ *
  * Extends `cloudflare:workers` DurableObject and calls `super(ctx, env)` so
  * the SQLite-backed class matches the current runtime contract. Unit tests
  * alias that module to a Node stub (see vitest unit project).
  *
- * Production wrangler pins SESSION_LEDGER + X402_SESSION_STORE_BACKEND=durable.
- * Local/staging stay memory. Missing binding or RPC still fail-closes.
+ * Production wrangler may still pin SESSION_LEDGER +
+ * X402_SESSION_STORE_BACKEND=durable. Local/staging stay memory.
  *
  * AppSec (PR #53):
  * - L1: persisted grants never include Layer B bearer JWTs; expired rows are

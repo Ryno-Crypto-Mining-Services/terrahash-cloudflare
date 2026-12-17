@@ -97,14 +97,13 @@ from that page (or loopback for local demos).
 | Autopilot MCP `network_market_brief` | Not published |
 | Autopilot A2A `message/send` and `tasks/get` | Not published |
 | Free registry BTC Insights MCP | No x402 charge on the registry path |
-| Paid MCP `POST /v1/paid/mcp/btc-insights` (production) | Exact **10000** atomic USDC (**$0.01**) on `eip155:8453` buys a 1-hour session of 10 `tools/call` (**$0.001** per call); payTo ending `CaC4` |
-| Same path on the Agentic Market listing | Average **$0.01** per request, as published at <https://agentic.market/services/x402-rynocrypto-com> |
+| Paid MCP `POST /v1/paid/mcp/btc-insights` (production) | Exact **5000** atomic USDC (**$0.005**) on `eip155:8453` per `tools/call`; payTo ending `CaC4` |
+| Same path on the Agentic Market listing | Gateway price is **$0.005** per call; external listing can lag — see <https://agentic.market/services/x402-rynocrypto-com> |
 
 `initialize`, `tools/list`, and `ping` are free (gateway). Only `tools/call`
-is paid. After payment, the Worker returns a signed session token in
-`X-TerraHash-Session-Token`; send that header on later calls. Stock
-streamable-HTTP MCP clients (`Accept: application/json, text/event-stream`)
-are supported.
+is paid. Each call needs its own payment; do not send
+`X-TerraHash-Session-Token` (ignored if present). Stock streamable-HTTP MCP
+clients (`Accept: application/json, text/event-stream`) are supported.
 
 Product HTTP unpaid challenges use **10000** atomic (**$0.01**). That is a
 separate path and is not the open-for-business definition for this plugin.

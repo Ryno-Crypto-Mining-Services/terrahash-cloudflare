@@ -21,6 +21,7 @@ import {
   createHeaderMockPaymentGate,
   handlePaidSessionRequest,
   resetFreeRateWindowForTests,
+  resetOpeningHopInflightForTests,
 } from "../src/session-handler";
 import { InMemorySessionStore, type SessionStore } from "../src/session-store";
 import {
@@ -530,7 +531,7 @@ describe("AppSec PR #82 Lead 4 — reserve + release on upstream failure", () =>
           "content-type": "application/json",
           "Mcp-Method": "tools/call",
           "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-lead4-ok",
+            "eip155:84532:0xabc|tx:0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-lead4-ok",
         },
         body: JSON.stringify({
           jsonrpc: "2.0",
@@ -551,6 +552,8 @@ describe("AppSec PR #82 Lead 4 — reserve + release on upstream failure", () =>
     );
 
     expect(res?.status).toBe(200);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(res?.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
     const grant = await store.getByIdempotency(
       "idem-lead4-ok",
       "eip155:84532:0xabc",
@@ -558,33 +561,33 @@ describe("AppSec PR #82 Lead 4 — reserve + release on upstream failure", () =>
       "dummy-fixture",
       "$0.01",
     );
-    expect(grant!.callCount).toBe(1);
+    expect(grant).toBeNull();
   });
 });
 
-describe("AppSec PR #82 Lead A — reserve before forward (no over-serve)", () => {
+describe("AppSec PR #82 Lead A — coalesce prevents dual forward", () => {
   beforeEach(() => {
     resetFreeRateWindowForTests();
+    resetOpeningHopInflightForTests();
   });
 
-  it("second overlapping call at callCap 1 gets 402; only one paid forward", async () => {
+  it("concurrent same-digest coalesce: one forward; waiter gets payment_already_used", async () => {
     const store = new InMemorySessionStore();
     let entered = 0;
     let releaseGate!: () => void;
     const gate = new Promise<void>((resolve) => {
       releaseGate = resolve;
     });
+    let enteredForward!: () => void;
+    const sawForward = new Promise<void>((resolve) => {
+      enteredForward = resolve;
+    });
 
     const forwarder: UpstreamForwarder = {
       forward: async () => {
         entered += 1;
-        if (entered === 1) {
-          // Hold the first reserved forward until the second attempt races.
-          await new Promise((r) => setTimeout(r, 30));
-          releaseGate();
-        } else {
-          await gate;
-        }
+        enteredForward();
+        await gate;
         return new Response(
           JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }),
           { status: 200, headers: { "content-type": "application/json" } },
@@ -592,56 +595,24 @@ describe("AppSec PR #82 Lead A — reserve before forward (no over-serve)", () =
       },
     };
 
-    const open = await handlePaidSessionRequest(
-      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "Mcp-Method": "tools/call",
-          "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-a",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
-        }),
-      }),
-      "rid-a-open",
-      {
-        rows: [enabledRow({ sessionCallCap: 1 })],
-        store,
-        forwarder: okForwarder(),
-        idpFor: () => mockIdp(),
-        paymentGate: createHeaderMockPaymentGate(),
-        sessionSigningKey: SIGNING_KEY,
-      },
-    );
-    expect(open?.status).toBe(200);
-    const token = open?.headers.get(SESSION_TOKEN_HEADER);
-    expect(token).toBeTruthy();
-
-    // Open already reserved the only unit. Reset to model two concurrent
-    // first reuses racing on a fresh grant (callCap 1, callCount 0).
-    const grant = await store.getByIdempotency(
-      "idem-a",
-      "eip155:84532:0xabc",
-      "mcp",
-      "dummy-fixture",
-      "$0.01",
-    );
-    grant!.callCount = 0;
-    grant!.recentCallAtMs = [];
-
-    const reuse = (requestId: string) =>
+    const payment =
+      "eip155:84532:0xabc|tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-a";
+    const deps = {
+      rows: [enabledRow({ sessionCallCap: 1 })],
+      store,
+      forwarder,
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const open = (requestId: string) =>
       handlePaidSessionRequest(
         new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
           method: "POST",
           headers: {
             "content-type": "application/json",
             "Mcp-Method": "tools/call",
-            [SESSION_TOKEN_HEADER]: token!,
+            "X-Mock-Payment": payment,
           },
           body: JSON.stringify({
             jsonrpc: "2.0",
@@ -651,32 +622,21 @@ describe("AppSec PR #82 Lead A — reserve before forward (no over-serve)", () =
           }),
         }),
         requestId,
-        {
-          rows: [enabledRow({ sessionCallCap: 1 })],
-          store,
-          forwarder,
-          idpFor: () => mockIdp(),
-          paymentGate: createHeaderMockPaymentGate(),
-          sessionSigningKey: SIGNING_KEY,
-        },
+        deps,
       );
 
-    // Distinct requestIds — reservation idempotency is per-request, not shared.
-    const [r1, r2] = await Promise.all([
-      reuse("rid-a-race-1"),
-      reuse("rid-a-race-2"),
-    ]);
-    const statuses = [r1?.status, r2?.status].sort();
-    expect(statuses).toEqual([200, 402]);
+    const first = open("rid-a-1");
+    await sawForward;
+    const second = open("rid-a-2");
+    await new Promise((r) => setTimeout(r, 10));
     expect(entered).toBe(1);
-    const after = await store.getByIdempotency(
-      "idem-a",
-      "eip155:84532:0xabc",
-      "mcp",
-      "dummy-fixture",
-      "$0.01",
-    );
-    expect(after!.callCount).toBe(1);
+    releaseGate();
+    const responses = await Promise.all([first, second]);
+    expect(entered).toBe(1);
+    const statuses = responses.map((r) => r!.status).sort();
+    expect(statuses).toEqual([200, 402]);
+    const winner = responses.find((r) => r!.status === 200)!;
+    expect(winner.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
   });
 });
 
@@ -685,31 +645,31 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
     resetFreeRateWindowForTests();
   });
 
-  it("SessionStoreUnavailableError on reserve does not forward; callCount stays 0", async () => {
-    const inner = new InMemorySessionStore();
-    let failIncrement = true;
-    let forwarded = 0;
-    const store: SessionStore = {
-      getByJti: (jti) => inner.getByJti(jti),
-      getByIdempotency: (...args) => inner.getByIdempotency(...args),
-      put: (input) => inner.put(input),
-      revoke: (jti) => inner.revoke(jti),
-      release: (jti, reservedAtMs, reservationId) =>
-        inner.release(jti, reservedAtMs, reservationId),
-      clearReservation: (jti, reservationId) =>
-        inner.clearReservation(jti, reservationId),
-      increment: async (jti, nowMs, reservationId) => {
-        if (failIncrement) {
-          failIncrement = false;
-          throw new SessionStoreUnavailableError("ledger down");
-        }
-        return inner.increment(jti, nowMs, reservationId);
+  it("ledger throw does not 503 paid open; free methods still work", async () => {
+    const boomStore: SessionStore = {
+      getByJti: async () => {
+        throw new SessionStoreUnavailableError("ledger down");
+      },
+      getByIdempotency: async () => {
+        throw new SessionStoreUnavailableError("ledger down");
+      },
+      put: async () => {
+        throw new SessionStoreUnavailableError("ledger down");
+      },
+      revoke: async () => {
+        throw new SessionStoreUnavailableError("ledger down");
+      },
+      release: async () => {
+        throw new SessionStoreUnavailableError("ledger down");
+      },
+      clearReservation: async () => {
+        throw new SessionStoreUnavailableError("ledger down");
+      },
+      increment: async () => {
+        throw new SessionStoreUnavailableError("ledger down");
       },
     };
-
-    // Q5: registry hop runs before settle/increment. Ledger throw on the
-    // post-delivery increment must withhold the uncounted body (AppSec #98
-    // medium) while keeping the grant/session so replay can charge correctly.
+    let forwarded = 0;
     const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
@@ -729,20 +689,13 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
       "rid-b",
       {
         rows: [enabledRow()],
-        store,
+        store: boomStore,
         forwarder: {
           forward: async () => {
             forwarded += 1;
             return new Response(
-              JSON.stringify({
-                jsonrpc: "2.0",
-                id: 1,
-                result: { must_not_leak: true },
-              }),
-              {
-                status: 200,
-                headers: { "content-type": "application/json" },
-              },
+              JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }),
+              { status: 200, headers: { "content-type": "application/json" } },
             );
           },
         },
@@ -751,61 +704,41 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
         sessionSigningKey: SIGNING_KEY,
       },
     );
-    expect(res?.status).toBe(503);
-    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
-    const withheld = (await res!.json()) as {
-      error?: string;
-      result?: { must_not_leak?: boolean };
-    };
-    expect(withheld.error).toBe("session_ledger_unavailable");
-    expect(withheld.result?.must_not_leak).toBeUndefined();
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
     expect(forwarded).toBe(1);
 
-    const grant = await store.getByIdempotency(
-      "idem-b",
-      "eip155:84532:0xabc",
-      "mcp",
-      "dummy-fixture",
-      "$0.01",
-    );
-    expect(grant).toBeTruthy();
-    expect(grant!.callCount).toBe(0);
-
-    const retry = await handlePaidSessionRequest(
+    const free = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "Mcp-Method": "tools/call",
-          "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|idem-b",
+          "Mcp-Method": "initialize",
         },
         body: JSON.stringify({
           jsonrpc: "2.0",
           id: 1,
-          method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "t", version: "1" },
+          },
         }),
       }),
-      "rid-b-retry",
+      "rid-b-free",
       {
         rows: [enabledRow()],
-        store,
-        forwarder: okForwarder(),
+        store: boomStore,
+        forwarder: {
+          forward: async () => new Response("{}", { status: 200 }),
+        },
         idpFor: () => mockIdp(),
         paymentGate: createHeaderMockPaymentGate(),
         sessionSigningKey: SIGNING_KEY,
       },
     );
-    expect(retry?.status).toBe(200);
-    const after = await store.getByIdempotency(
-      "idem-b",
-      "eip155:84532:0xabc",
-      "mcp",
-      "dummy-fixture",
-      "$0.01",
-    );
-    expect(after!.callCount).toBe(1);
+    expect(free?.status).toBe(200);
   });
 });
 

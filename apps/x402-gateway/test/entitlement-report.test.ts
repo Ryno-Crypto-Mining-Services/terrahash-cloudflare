@@ -756,7 +756,7 @@ describe("Gate 2 MCP session entitlement report", () => {
       kind: "mcp",
       slug: "btc-insights",
       status: "ok",
-      session: true,
+      session: false,
     });
     expect(
       mcpSessionDeliverable({ slug: "btc-insights", kind: "mcp" }),
@@ -768,7 +768,7 @@ describe("Gate 2 MCP session entitlement report", () => {
       kind: "agent",
       slug: "dummy-fixture",
       status: "ok",
-      session: true,
+      session: false,
     });
   });
 
@@ -788,7 +788,7 @@ describe("Gate 2 MCP session entitlement report", () => {
         expect(options?.deliverable).toMatchObject({
           resource: "mcp.session.btc-insights",
           kind: "mcp",
-          session: true,
+          session: false,
         });
         return {
           kind: "granted",

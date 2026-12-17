@@ -71,14 +71,13 @@ loopback for local demos).
 ## Production paid MCP challenge (reference)
 
 When a host hits production paid MCP without payment, expect HTTP **402**
-Exact on `eip155:8453` for **10000** atomic USDC (**$0.01**) at
-`POST https://x402.rynocrypto.com/v1/paid/mcp/btc-insights`. That amount buys
-a 1-hour session of 10 `tools/call` (**$0.001** per call). `initialize`,
-`tools/list`, and `ping` are free; only `tools/call` is paid. After payment,
-send `X-TerraHash-Session-Token` from the Worker response on later calls.
-Paid calls must use a real allowlisted `tools/call` with `params.name` (for
-example `get_network_hashrate`). This client still stops on 402; it does not
-settle.
+Exact on `eip155:8453` for **5000** atomic USDC (**$0.005**) per call at
+`POST https://x402.rynocrypto.com/v1/paid/mcp/btc-insights`. Each
+`tools/call` needs its own payment. `initialize`, `tools/list`, and `ping`
+are free; only `tools/call` is paid. Do not send `X-TerraHash-Session-Token`
+(ignored if present). Paid calls must use a real allowlisted `tools/call`
+with `params.name` (for example `get_network_hashrate`). This client still
+stops on 402; it does not settle.
 
 ### Cursor
 

@@ -154,7 +154,7 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
           Accept: "application/json",
           "Mcp-Method": "tools/call",
           "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-json-paid",
+            "eip155:84532:0xabc|tx:0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-json-paid",
         },
         body: rpc("tools/call"),
       }),
@@ -169,7 +169,8 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
       },
     );
     expect(res?.status).toBe(200);
-    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(res?.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
     const body = (await res?.json()) as { result?: { source?: string } };
     expect(body.result?.source).toBe("json");
   });
@@ -187,7 +188,7 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
           Accept: "application/json",
           "Mcp-Method": "tools/call",
           "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-sse-paid-single",
+            "eip155:84532:0xabc|tx:0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-sse-paid-single",
         },
         body: rpc("tools/call"),
       }),
@@ -206,7 +207,8 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
     const ct = res?.headers.get("content-type") ?? "";
     expect(ct.includes("text/event-stream")).toBe(false);
     expect(ct.includes("application/json")).toBe(true);
-    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(res?.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
     const body = (await res?.json()) as {
       jsonrpc?: string;
       result?: { ok?: boolean };
@@ -226,7 +228,7 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
           Accept: "application/json",
           "Mcp-Method": "tools/call",
           "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-sse-paid",
+            "eip155:84532:0xabc|tx:0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-sse-paid",
         },
         body: rpc("tools/call"),
       }),
@@ -245,7 +247,7 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
     const ct = res?.headers.get("content-type") ?? "";
     expect(ct.includes("text/event-stream")).toBe(false);
     expect(ct.includes("application/json")).toBe(true);
-    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
     const body = (await res?.json()) as {
       error?: string;
       session_issued?: boolean;
@@ -253,7 +255,7 @@ describe("PR #81 Lead 1 — streaming policy bypass", () => {
       reason?: string;
     };
     expect(body.error).toBe("upstream_error");
-    expect(body.session_issued).toBe(true);
+    expect(body.session_issued).toBeFalsy();
     expect(body.upstream_stage).toBe("upstream_sse_policy");
     expect(body.reason).toBe("sse_multi_event");
   });
@@ -352,27 +354,16 @@ describe("PR #81 Lead 2 — upstream_status disclosure", () => {
   }
 
   for (const status of [401, 403] as const) {
-    it(`session reuse maps registry ${status} to 424 with session_issued`, async () => {
+    it(`paid hop maps registry ${status} to 424 without settle`, async () => {
       const store = new InMemorySessionStore();
-      let upstreamCalls = 0;
       const forwarder = mockForwarder(() => {
-        upstreamCalls += 1;
-        if (upstreamCalls === 1) {
-          return new Response(
-            JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }),
-            {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            },
-          );
-        }
         return new Response(JSON.stringify({ error: "denied" }), {
           status,
           headers: { "content-type": "application/json" },
         });
       });
 
-      const open = await handlePaidSessionRequest(
+      const denied = await handlePaidSessionRequest(
         new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
           method: "POST",
           headers: {
@@ -393,37 +384,11 @@ describe("PR #81 Lead 2 — upstream_status disclosure", () => {
           sessionSigningKey: SIGNING_KEY,
         },
       );
-      expect(open?.status).toBe(200);
-      const token = open?.headers.get(SESSION_TOKEN_HEADER);
-      expect(token).toBeTruthy();
-
-      const reuse = await handlePaidSessionRequest(
-        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            Accept: "application/json",
-            "Mcp-Method": "tools/call",
-            [SESSION_TOKEN_HEADER]: token!,
-          },
-          body: rpc("tools/call"),
-        }),
-        `rid-reuse-${status}`,
-        {
-          rows: [enabledRow()],
-          store,
-          forwarder,
-          idpFor: () => mockIdp(),
-          paymentGate: createHeaderMockPaymentGate(),
-          sessionSigningKey: SIGNING_KEY,
-        },
-      );
-
-      expect(reuse?.status).toBe(424);
-      expect(reuse?.headers.get(SESSION_TOKEN_HEADER)).toBe(token);
-      const body = (await reuse?.json()) as Record<string, unknown>;
+      expect(denied?.status).toBe(424);
+      expect(denied?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+      const body = (await denied?.json()) as Record<string, unknown>;
       expect(body.error).toBe("registry_forbidden");
-      expect(body.session_issued).toBe(true);
+      expect(body.session_issued).toBeFalsy();
       expect(body.upstream_status).toBeUndefined();
     });
   }

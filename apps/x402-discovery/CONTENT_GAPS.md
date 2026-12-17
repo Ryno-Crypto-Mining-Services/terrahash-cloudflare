@@ -14,10 +14,10 @@ Unknown or deliberately omitted values. Do not invent replacements.
 - **MCP server-card:** No single official registry schema was pinned in-repo. Card shape follows public x402 discovery IA (e.g. clashofcoins server-card fields) plus verified endpoint/transport. Flagged in card `specPins`.
 - **A2A agent-card:** Uses `protocolVersion: "0.2.6"` aligned with public discovery examples. Not a claim that Autopilot A2A wire is implemented (it is not).
 
-## Pricing / session packaging
+## Pricing / per-call packaging
 
-- Per-call Exact terms (`10000` atomic USDC / `$0.01`, `eip155:8453`, payTo ending `CaC4`) are verified from production 402 + gateway code.
-- Session wording on the 402 description (“1-hour session of 10 tool calls”) is documented as current challenge text; broader session/bundle product packaging may still change — do not invent new SKUs.
+- Per-call Exact terms (`5000` atomic USDC / `$0.005`, `eip155:8453`, payTo ending `CaC4`) are verified from gateway code + 402 accepts.
+- Each `tools/call` requires its own payment; no session token or call bundle — do not invent new SKUs.
 
 ## Content TODOs
 

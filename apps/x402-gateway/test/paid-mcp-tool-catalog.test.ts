@@ -22,6 +22,7 @@ import {
   paymentResourceIsSessionToolUrl,
 } from "../src/cdp-session-gate";
 import {
+  PAID_MCP_PER_CALL_PRICE_SENTENCE,
   paidMcpBazaarCatalogDescription,
   paidMcpBtcInsightsBazaarExtensions,
   paidMcpToolResourceUrl,
@@ -66,7 +67,7 @@ import {
 
 const SIGNING_KEY = "test-session-signing-key-not-a-secret-for-ci";
 const PAYER = "eip155:84532:0x1111111111111111111111111111111111111111";
-const TX = `tx:${"ab".repeat(32)}`;
+const TX = `tx:0x${"ab".repeat(32)}`;
 const here = dirname(fileURLToPath(import.meta.url));
 
 const NO_ARG_TOOLS = [
@@ -433,7 +434,9 @@ describe("btc-insights synced catalog", () => {
       expect(Object.keys(input).sort()).toEqual(allowedInputKeys);
       expect(input.type).toBe("mcp");
       expect(input.toolName).toBe(tool.name);
-      expect(input.description).toBe(paidMcpBazaarCatalogDescription(tool));
+      expect(input.description).toBe(
+        `${PAID_MCP_PER_CALL_PRICE_SENTENCE} ${paidMcpBazaarCatalogDescription(tool)}`,
+      );
       expect(String(input.description).startsWith("Use when")).toBe(false);
       for (const other of BTC_INSIGHTS_TOOLS) {
         if (other.name === tool.name) {
@@ -546,7 +549,7 @@ describe("btc-insights synced catalog", () => {
     expect(h.settles).toBe(0);
   });
 
-  it("rejects invalid arguments before payment on opening and session paths", async () => {
+  it("rejects invalid arguments before payment on opening and paid paths", async () => {
     const h = harness();
     const opening = await h.call(
       "get_braiins_spot_bars",
@@ -570,18 +573,16 @@ describe("btc-insights synced catalog", () => {
       payHeader("pay-open-ok"),
     );
     expect(opened.status).toBe(200);
-    const grant = await h.grantFor(opened);
-    expect(grant.callCount).toBe(1);
-    const token = opened.headers.get(SESSION_TOKEN_HEADER)!;
-    const sessionBad = await h.call(
+    expect(opened.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(opened.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
+    expect(h.settles).toBe(1);
+
+    const paidBad = await h.call(
       "get_braiins_spot_bars",
       { interval: 1 },
-      { [SESSION_TOKEN_HEADER]: token },
+      payHeader("pay-bad-paid"),
     );
-    expect(sessionBad.status).toBe(400);
-    const after = await h.store.getByJti(grant.jti);
-    expect(after?.callCount).toBe(1);
-    expect(after?.recentCallAtMs).toEqual(grant.recentCallAtMs);
+    expect(paidBad.status).toBe(400);
     expect(h.settles).toBe(1);
   });
 
@@ -849,309 +850,103 @@ describe("btc-insights synced catalog", () => {
     expect(h.settles).toBe(1);
   });
 
-  it("replays a paid grant when the signature resource is the advertised mcp tool URL", async () => {
-    const row = btcRow({ sessionRateLimit: 100 });
-    const store = new InMemorySessionStore();
-    const payerAddr = "0x1111111111111111111111111111111111111111";
-    const paymentPayload = {
-      x402Version: 2,
-      resource: { url: "mcp://tool/get_network_overview" },
-      accepted: {
-        scheme: "exact",
-        network: row.network,
-        amount: "10000",
-      },
-      payload: {
-        signature: "0x",
-        authorization: {
-          from: payerAddr,
-          to: "0x00000000000000000000000000000000000000aa",
-          value: "10000",
-          validAfter: "0",
-          validBefore: "9999999999",
-          nonce: "0xmcpreplay01",
-        },
-      },
-    } as unknown as PaymentPayload;
-    const idem = await paymentPayloadIdempotencyKey(paymentPayload);
-    await store.put({
-      jti: "jti-mcp-replay",
-      token: "",
-      settleRef: TX,
-      payer: `${row.network}:${payerAddr}`,
-      slug: "btc-insights",
-      kind: "mcp",
-      price: row.price,
-      idempotencyKey: idem,
-      expiresAtMs: Date.now() + 60_000,
-      callCap: 10,
-      rateLimit: 100,
-      grantId: "g-mcp-replay",
-    });
-    const inner = createHeaderMockPaymentGate();
-    let verifies = 0;
-    const gate = {
-      ...inner,
-      verifyOpeningPayment: async (
-        input: Parameters<typeof inner.verifyOpeningPayment>[0],
-      ) => {
-        verifies += 1;
-        return inner.verifyOpeningPayment(input);
-      },
-    };
-    let forwards = 0;
-    const forwarder: UpstreamForwarder = {
-      forward: async () => {
-        forwards += 1;
-        return jsonUpstream(successResult());
-      },
-    };
-    const deps = {
-      rows: [row],
-      store,
-      forwarder,
-      idpFor: () => mockIdp(),
-      paymentGate: gate,
-      sessionSigningKey: SIGNING_KEY,
-      allowFreeForward: false,
-    };
-    const signature = encodePaymentSignatureHeader(paymentPayload as never);
-    const unknownTool = {
-      ...paymentPayload,
-      resource: { url: "mcp://tool/not_a_tool" },
-    } as unknown as PaymentPayload;
-    const rejected = await handlePaidSessionRequest(
-      requestFor(callBody("get_network_overview", {}), {
-        "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(unknownTool as never),
-      }),
-      "rid-mcp-replay-reject",
-      deps,
+  it("same mock payment digest is payment_already_used; new payment settles again", async () => {
+    resetOpeningHopInflightForTests();
+    const h = harness({ sessionRateLimit: 100 });
+    const first = await h.call(
+      "get_network_overview",
+      {},
+      payHeader("pay-digest-1"),
     );
-    expect(rejected?.status).toBe(402);
-    expect(verifies).toBe(1);
-    expect(forwards).toBe(0);
-    expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(0);
+    expect(first.status).toBe(200);
+    expect(first.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(first.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
+    expect(h.settles).toBe(1);
+    expect(h.forwards).toBe(1);
 
-    const otherTool = await handlePaidSessionRequest(
-      requestFor(callBody("get_pool_hashrate", { currency_type: "BTC" }), {
-        "PAYMENT-SIGNATURE": signature,
-      }),
-      "rid-mcp-replay-other-tool",
-      deps,
+    const replay = await h.call(
+      "get_network_overview",
+      {},
+      payHeader("pay-digest-1"),
     );
-    expect(otherTool?.status).toBe(402);
-    expect(verifies).toBe(2);
-    expect(forwards).toBe(0);
-    expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(0);
+    expect(replay.status).toBe(402);
+    const body = (await replay.json()) as { reason?: string };
+    expect(body.reason).toBe("payment_already_used");
+    expect(h.settles).toBe(1);
+    expect(h.forwards).toBe(1);
 
-    const httpPayload = {
-      ...paymentPayload,
-      resource: { url: "https://worker.test/v1/paid/mcp/btc-insights" },
-    } as unknown as PaymentPayload;
-    const httpReplay = await handlePaidSessionRequest(
-      requestFor(callBody("get_pool_hashrate", { currency_type: "BTC" }), {
-        "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(httpPayload as never),
-      }),
-      "rid-mcp-replay-http",
-      deps,
+    const otherTool = await h.call(
+      "get_pool_hashrate",
+      { currency_type: "BTC" },
+      payHeader("pay-digest-1"),
     );
-    expect(httpReplay?.status).toBe(200);
-    expect(verifies).toBe(2);
-    expect(forwards).toBe(1);
-    expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(1);
+    expect(otherTool.status).toBe(402);
+    expect(h.forwards).toBe(1);
 
-    const replayed = await handlePaidSessionRequest(
-      requestFor(callBody("get_network_overview", {}), {
-        "PAYMENT-SIGNATURE": signature,
-      }),
-      "rid-mcp-replay",
-      deps,
+    const fresh = await h.call(
+      "get_pool_hashrate",
+      { currency_type: "BTC" },
+      payHeader("pay-digest-2"),
     );
-    expect(replayed?.status).toBe(200);
-    expect(verifies).toBe(2);
-    expect(forwards).toBe(2);
-    expect(replayed?.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
-    expect((await store.getByJti("jti-mcp-replay"))?.callCount).toBe(2);
+    expect(fresh.status).toBe(200);
+    expect(fresh.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(h.settles).toBe(2);
+    expect(h.forwards).toBe(2);
   });
 
-  it("replays a paid grant only for the tool named in the https fragment", async () => {
-    const row = btcRow({ sessionRateLimit: 100 });
-    const store = new InMemorySessionStore();
-    const payerAddr = "0x1111111111111111111111111111111111111111";
-    const sessionUrl = "https://worker.test/v1/paid/mcp/btc-insights";
-    const paymentPayload = {
-      x402Version: 2,
-      resource: { url: `${sessionUrl}#get_network_overview` },
-      accepted: {
-        scheme: "exact",
-        network: row.network,
-        amount: "10000",
-      },
-      payload: {
-        signature: "0x",
-        authorization: {
-          from: payerAddr,
-          to: "0x00000000000000000000000000000000000000aa",
-          value: "10000",
-          validAfter: "0",
-          validBefore: "9999999999",
-          nonce: "0xhttpsfrag01",
-        },
-      },
-    } as unknown as PaymentPayload;
-    const idem = await paymentPayloadIdempotencyKey(paymentPayload);
-    await store.put({
-      jti: "jti-https-frag",
-      token: "",
-      settleRef: TX,
-      payer: `${row.network}:${payerAddr}`,
-      slug: "btc-insights",
-      kind: "mcp",
-      price: row.price,
-      idempotencyKey: idem,
-      expiresAtMs: Date.now() + 60_000,
-      callCap: 10,
-      rateLimit: 100,
-      grantId: "g-https-frag",
-    });
-    const inner = createHeaderMockPaymentGate();
-    let verifies = 0;
-    const gate = {
-      ...inner,
-      verifyOpeningPayment: async (
-        input: Parameters<typeof inner.verifyOpeningPayment>[0],
-      ) => {
-        verifies += 1;
-        return inner.verifyOpeningPayment(input);
-      },
-    };
-    let forwards = 0;
-    const forwarder: UpstreamForwarder = {
-      forward: async () => {
-        forwards += 1;
-        return jsonUpstream(successResult());
-      },
-    };
-    const deps = {
-      rows: [row],
-      store,
-      forwarder,
-      idpFor: () => mockIdp(),
-      paymentGate: gate,
-      sessionSigningKey: SIGNING_KEY,
-      allowFreeForward: false,
-    };
-    const signature = encodePaymentSignatureHeader(paymentPayload as never);
-    const otherTool = await handlePaidSessionRequest(
-      requestFor(callBody("get_pool_hashrate", { currency_type: "BTC" }), {
-        "PAYMENT-SIGNATURE": signature,
-      }),
-      "rid-https-frag-other",
-      deps,
+  it("token-only tools/call is 402 on the per-call path", async () => {
+    resetOpeningHopInflightForTests();
+    const h = harness({ sessionRateLimit: 100 });
+    const opened = await h.call(
+      "get_network_overview",
+      {},
+      payHeader("pay-token-only"),
     );
-    expect(otherTool?.status).toBe(402);
-    expect(verifies).toBe(1);
-    expect(forwards).toBe(0);
-    expect((await store.getByJti("jti-https-frag"))?.callCount).toBe(0);
+    expect(opened.status).toBe(200);
+    expect(opened.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
 
-    const sameTool = await handlePaidSessionRequest(
-      requestFor(callBody("get_network_overview", {}), {
-        "PAYMENT-SIGNATURE": signature,
-      }),
-      "rid-https-frag-same",
-      deps,
+    const tokenOnly = await h.call(
+      "get_network_overview",
+      {},
+      { [SESSION_TOKEN_HEADER]: "ignored-session-token" },
     );
-    expect(sameTool?.status).toBe(200);
-    expect(verifies).toBe(1);
-    expect(forwards).toBe(1);
-    expect((await store.getByJti("jti-https-frag"))?.callCount).toBe(1);
+    expect(tokenOnly.status).toBe(402);
+    expect(h.settles).toBe(1);
+    expect(h.forwards).toBe(1);
   });
 
-  it("rejects replaying a ?tool= payment against a different tool", async () => {
-    const row = btcRow({ sessionRateLimit: 100 });
-    const store = new InMemorySessionStore();
-    const payerAddr = "0x1111111111111111111111111111111111111111";
-    const sessionUrl = "https://worker.test/v1/paid/mcp/btc-insights";
-    const paymentPayload = {
-      x402Version: 2,
-      resource: { url: `${sessionUrl}?tool=get_network_overview` },
-      accepted: {
-        scheme: "exact",
-        network: row.network,
-        amount: "10000",
-      },
-      payload: {
-        signature: "0x",
-        authorization: {
-          from: payerAddr,
-          to: "0x00000000000000000000000000000000000000aa",
-          value: "10000",
-          validAfter: "0",
-          validBefore: "9999999999",
-          nonce: "0xquerytool01",
-        },
-      },
-    } as unknown as PaymentPayload;
-    const idem = await paymentPayloadIdempotencyKey(paymentPayload);
-    await store.put({
-      jti: "jti-query-tool",
-      token: "",
-      settleRef: TX,
-      payer: `${row.network}:${payerAddr}`,
-      slug: "btc-insights",
-      kind: "mcp",
-      price: row.price,
-      idempotencyKey: idem,
-      expiresAtMs: Date.now() + 60_000,
-      callCap: 10,
-      rateLimit: 100,
-      grantId: "g-query-tool",
-    });
-    const inner = createHeaderMockPaymentGate();
-    const gate = {
-      ...inner,
-      verifyOpeningPayment: async (
-        input: Parameters<typeof inner.verifyOpeningPayment>[0],
-      ) => inner.verifyOpeningPayment(input),
-    };
+  it("rejects ?tool= mismatch before payment", async () => {
     let forwards = 0;
-    const forwarder: UpstreamForwarder = {
-      forward: async () => {
-        forwards += 1;
-        return jsonUpstream(successResult());
+    const mismatched = await handlePaidSessionRequest(
+      new Request(
+        "https://worker.test/v1/paid/mcp/btc-insights?tool=get_pool_hashrate",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+          },
+          body: callBody("get_network_overview", {}),
+        },
+      ),
+      "rid-query-mismatch",
+      {
+        rows: [btcRow()],
+        store: new InMemorySessionStore(),
+        forwarder: {
+          forward: async () => {
+            forwards += 1;
+            return jsonUpstream(successResult());
+          },
+        },
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+        allowFreeForward: false,
       },
-    };
-    const deps = {
-      rows: [row],
-      store,
-      forwarder,
-      idpFor: () => mockIdp(),
-      paymentGate: gate,
-      sessionSigningKey: SIGNING_KEY,
-      allowFreeForward: false,
-    };
-    const signature = encodePaymentSignatureHeader(paymentPayload as never);
-    const otherTool = await handlePaidSessionRequest(
-      requestFor(callBody("get_pool_hashrate", { currency_type: "BTC" }), {
-        "PAYMENT-SIGNATURE": signature,
-      }),
-      "rid-query-other",
-      deps,
     );
-    expect(otherTool?.status).toBe(402);
+    expect(mismatched?.status).toBe(400);
     expect(forwards).toBe(0);
-    expect((await store.getByJti("jti-query-tool"))?.callCount).toBe(0);
-
-    const sameTool = await handlePaidSessionRequest(
-      requestFor(callBody("get_network_overview", {}), {
-        "PAYMENT-SIGNATURE": signature,
-      }),
-      "rid-query-same",
-      deps,
-    );
-    expect(sameTool?.status).toBe(200);
-    expect(forwards).toBe(1);
-    expect((await store.getByJti("jti-query-tool"))?.callCount).toBe(1);
   });
 });
 
@@ -1212,7 +1007,8 @@ describe("tool error metering", () => {
     ).toBeNull();
   });
 
-  it("does not charge opening validation or unavailable errors and does charge success", async () => {
+  it("does not settle opening validation or unavailable errors and does settle success", async () => {
+    resetOpeningHopInflightForTests();
     const h = harness();
     h.setUpstream(validationError());
     const validation = await h.call(
@@ -1245,141 +1041,69 @@ describe("tool error metering", () => {
     );
     expect(success.status).toBe(200);
     expect(h.settles).toBe(1);
-    const grant = await h.grantFor(success);
-    expect(grant.callCount).toBe(1);
-    expect(success.headers.get(SESSION_CALLS_REMAINING_HEADER)).toBe("9");
+    expect(success.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(success.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
   });
 
-  it("does not charge session validation or unavailable errors and does charge success", async () => {
+  it("unlimited refundable tool errors do not settle; each success settles", async () => {
+    resetOpeningHopInflightForTests();
     const h = harness();
-    const opened = await h.call(
-      "get_network_overview",
-      {},
-      payHeader("pay-session"),
-    );
-    const token = opened.headers.get(SESSION_TOKEN_HEADER)!;
-    const headers = { [SESSION_TOKEN_HEADER]: token };
-    const before = await h.grantFor(opened);
-
     h.setUpstream(validationError());
-    const validation = await h.call(
-      "get_braiins_spot_bars",
-      toolByName("get_braiins_spot_bars").example,
-      headers,
-    );
-    expect(validation.status).toBe(200);
-    expect(validation.headers.get(SESSION_CALLS_REMAINING_HEADER)).toBe("9");
-    let grant = await h.store.getByJti(before.jti);
-    expect(grant?.callCount).toBe(1);
-    expect(grant?.recentCallAtMs.length).toBe(2);
-    expect(grant?.unchargedFailureCount).toBe(1);
-
-    h.setUpstream(unavailableError());
-    const unavailable = await h.call("get_network_overview", {}, headers);
-    expect(unavailable.status).toBe(200);
-    grant = await h.store.getByJti(before.jti);
-    expect(grant?.callCount).toBe(1);
-    expect(grant?.unchargedFailureCount).toBe(2);
-    expect(grant?.recentCallAtMs.length).toBe(3);
-
-    h.setUpstream(successResult());
-    const success = await h.call("get_network_overview", {}, headers);
-    expect(success.status).toBe(200);
-    expect(success.headers.get(SESSION_CALLS_REMAINING_HEADER)).toBe("8");
-    grant = await h.store.getByJti(before.jti);
-    expect(grant?.callCount).toBe(2);
-    expect(grant?.unchargedFailureCount).toBe(2);
-
-    h.setUpstream({
-      jsonrpc: "2.0",
-      id: 1,
-      error: { code: -32603, message: "internal" },
-    });
-    const internal = await h.call("get_network_overview", {}, headers);
-    expect(internal.status).toBe(200);
-    grant = await h.store.getByJti(before.jti);
-    expect(grant?.callCount).toBe(3);
-    expect(h.settles).toBe(1);
-  });
-
-  it("charges refundable failures after the uncharged cap on both paths", async () => {
-    const opening = harness();
-    opening.setUpstream(validationError());
-    const example = toolByName("get_braiins_spot_bars").example;
-    for (let i = 0; i < UNCHARGED_FAILURE_CAP; i += 1) {
-      const response = await opening.call(
+    for (let i = 0; i < 12; i += 1) {
+      const response = await h.call(
         "get_braiins_spot_bars",
-        example,
-        payHeader("pay-cap"),
+        toolByName("get_braiins_spot_bars").example,
+        payHeader(`pay-unlim-${i}`),
       );
       expect(response.status).toBe(200);
     }
-    expect(opening.settles).toBe(0);
-    const charged = await opening.call(
-      "get_braiins_spot_bars",
-      example,
-      payHeader("pay-cap"),
-    );
-    expect(charged.status).toBe(200);
-    expect(opening.settles).toBe(1);
-    const grant = await opening.grantFor(charged);
-    expect(grant.callCount).toBe(1);
-    expect(grant.unchargedFailureCount).toBe(UNCHARGED_FAILURE_CAP);
+    expect(h.settles).toBe(0);
 
-    const session = harness();
-    const opened = await session.call(
+    h.setUpstream(successResult());
+    const success = await h.call(
       "get_network_overview",
       {},
-      payHeader("pay-session-cap"),
+      payHeader("pay-unlim-ok"),
     );
-    const token = opened.headers.get(SESSION_TOKEN_HEADER)!;
-    const headers = { [SESSION_TOKEN_HEADER]: token };
-    session.setUpstream(unavailableError());
-    for (let i = 0; i < UNCHARGED_FAILURE_CAP; i += 1) {
-      const response = await session.call("get_network_overview", {}, headers);
-      expect(response.status).toBe(200);
-      expect(response.headers.get(SESSION_CALLS_REMAINING_HEADER)).toBe("9");
-    }
-    const over = await session.call("get_network_overview", {}, headers);
-    expect(over.status).toBe(200);
-    expect(over.headers.get(SESSION_CALLS_REMAINING_HEADER)).toBe("8");
-    const after = await session.store.getByJti(
-      (await session.grantFor(opened)).jti,
-    );
-    expect(after?.callCount).toBe(2);
-    expect(after?.unchargedFailureCount).toBe(UNCHARGED_FAILURE_CAP);
-    expect(after?.recentCallAtMs.length).toBe(UNCHARGED_FAILURE_CAP + 2);
+    expect(success.status).toBe(200);
+    expect(h.settles).toBe(1);
+    expect(success.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
   });
 
-  it("keeps ten successful calls when invalid arguments are interleaved", async () => {
+  it("same paydigest after settle is payment_already_used; new payment works", async () => {
+    resetOpeningHopInflightForTests();
     const h = harness({ sessionRateLimit: 10, sessionCallCap: 10 });
     const opened = await h.call(
       "get_network_overview",
       {},
       payHeader("pay-interleave"),
     );
-    const token = opened.headers.get(SESSION_TOKEN_HEADER)!;
-    const headers = { [SESSION_TOKEN_HEADER]: token };
-    for (let i = 0; i < 9; i += 1) {
-      const bad = await h.call(
-        "get_braiins_spot_bars",
-        { interval: "NOPE" },
-        headers,
-      );
-      expect(bad.status).toBe(400);
-      const ok = await h.call("get_network_overview", {}, headers);
-      expect(ok.status).toBe(200);
-    }
-    const capped = await h.call("get_network_overview", {}, headers);
-    expect(capped.status).toBe(402);
-    const body = (await capped.json()) as { reason?: string };
-    expect(body.reason).toBe("session_call_cap_reached");
-    const grant = await h.grantFor(opened);
-    expect(grant.callCount).toBe(10);
+    expect(opened.status).toBe(200);
+    expect(opened.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(h.settles).toBe(1);
+
+    const replay = await h.call(
+      "get_network_overview",
+      {},
+      payHeader("pay-interleave"),
+    );
+    expect(replay.status).toBe(402);
+    const body = (await replay.json()) as { reason?: string };
+    expect(body.reason).toBe("payment_already_used");
+    expect(h.settles).toBe(1);
+
+    const fresh = await h.call(
+      "get_network_overview",
+      {},
+      payHeader("pay-interleave-2"),
+    );
+    expect(fresh.status).toBe(200);
+    expect(h.settles).toBe(2);
   });
 
   it("charges refundable errors when CHARGE_ANY_DISPATCHED_CALL is on", async () => {
     setToolMeteringForTests({ chargeAnyDispatchedCall: true });
+    resetOpeningHopInflightForTests();
     const h = harness();
     h.setUpstream(validationError());
     const opening = await h.call(
@@ -1389,19 +1113,23 @@ describe("tool error metering", () => {
     );
     expect(opening.status).toBe(200);
     expect(h.settles).toBe(1);
-    const grant = await h.grantFor(opening);
-    expect(grant.callCount).toBe(1);
-    const token = opening.headers.get(SESSION_TOKEN_HEADER)!;
-    const session = await h.call(
+    expect(opening.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+
+    const same = await h.call(
       "get_network_overview",
       {},
-      {
-        [SESSION_TOKEN_HEADER]: token,
-      },
+      payHeader("pay-charge-any"),
     );
-    expect(session.status).toBe(200);
-    const after = await h.store.getByJti(grant.jti);
-    expect(after?.callCount).toBe(2);
-    expect(after?.unchargedFailureCount ?? 0).toBe(0);
+    expect(same.status).toBe(402);
+    const body = (await same.json()) as { reason?: string };
+    expect(body.reason).toBe("payment_already_used");
+
+    const next = await h.call(
+      "get_network_overview",
+      {},
+      payHeader("pay-charge-any-2"),
+    );
+    expect(next.status).toBe(200);
+    expect(h.settles).toBe(2);
   });
 });

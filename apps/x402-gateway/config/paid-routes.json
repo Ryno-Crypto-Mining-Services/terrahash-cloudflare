@@ -2,7 +2,7 @@
   {
     "slug": "btc-insights",
     "kind": "mcp",
-    "price": "$0.01",
+    "price": "$0.005",
     "network": "eip155:84532",
     "enabled": false,
     "gatewayPath": "/registry/btc-insights/",

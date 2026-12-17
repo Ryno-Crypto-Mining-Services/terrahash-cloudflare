@@ -29,6 +29,7 @@ import {
   createHeaderMockPaymentGate,
   handlePaidSessionRequest,
   resetFreeRateWindowForTests,
+  resetOpeningHopInflightForTests,
 } from "../src/session-handler";
 import { InMemorySessionStore, type SessionStore } from "../src/session-store";
 import {
@@ -36,6 +37,7 @@ import {
   MCP_PROTOCOL_VERSION,
 } from "../src/upstream/mcp-session";
 import { RegistryGatewayForwarder } from "../src/upstream/registryGateway";
+import { SESSION_TOKEN_HEADER } from "../src/upstream/headers";
 import {
   markPaidHopDispatched,
   markPaidHopDispatchedError,
@@ -605,276 +607,25 @@ describe("AppSec PR #82 post-merge N4 — unique reservation stamps", () => {
 describe("AppSec PR #83 N-1 — ledger stall orphan release via waitUntil", () => {
   beforeEach(() => {
     resetFreeRateWindowForTests();
+    resetOpeningHopInflightForTests();
   });
 
-  it("commits then throws → scheduleBackground release by reservationId", async () => {
+  it("per-call path ignores session token and does not debit ledger", async () => {
+    resetOpeningHopInflightForTests();
+    let increments = 0;
     const inner = new InMemorySessionStore();
-    const seenIds: string[] = [];
-    let releaseGate!: () => void;
-    const releaseBlocked = new Promise<void>((resolve) => {
-      releaseGate = resolve;
-    });
-    let failNextIncrement = false;
     const store: SessionStore = {
       getByJti: (jti) => inner.getByJti(jti),
       getByIdempotency: (...args) => inner.getByIdempotency(...args),
       put: (input) => inner.put(input),
       revoke: (jti) => inner.revoke(jti),
-      release: async (jti, reservedAtMs, reservationId) => {
-        await releaseBlocked;
-        return inner.release(jti, reservedAtMs, reservationId);
-      },
-      clearReservation: (jti, reservationId) =>
-        inner.clearReservation(jti, reservationId),
-      increment: async (jti, nowMs, reservationId) => {
-        if (reservationId) {
-          seenIds.push(reservationId);
-        }
-        const result = await inner.increment(jti, nowMs, reservationId);
-        if (failNextIncrement) {
-          throw new SessionStoreUnavailableError("ledger stall >10s");
-        }
-        return result;
+      release: (...args) => inner.release(...args),
+      clearReservation: (...args) => inner.clearReservation(...args),
+      increment: async (...args) => {
+        increments += 1;
+        return inner.increment(...args);
       },
     };
-
-    // Q5: open succeeds (verify→registry→settle); stall on session-reuse reserve.
-    const open = await handlePaidSessionRequest(
-      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "Mcp-Method": "tools/call",
-          "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|idem-n1",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
-        }),
-      }),
-      "rid-n1-open",
-      {
-        rows: [enabledRow({ sessionCallCap: 3 })],
-        store,
-        forwarder: {
-          forward: async () =>
-            new Response("{}", {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            }),
-        },
-        idpFor: () => mockIdp(),
-        paymentGate: createHeaderMockPaymentGate(),
-        sessionSigningKey: SIGNING_KEY,
-      },
-    );
-    expect(open?.status).toBe(200);
-    const session = open!.headers.get("X-TerraHash-Session-Token")!;
-    failNextIncrement = true;
-    seenIds.length = 0;
-
-    const background: Promise<unknown>[] = [];
-    let threw: unknown;
-    try {
-      await handlePaidSessionRequest(
-        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "Mcp-Method": "tools/call",
-            "X-TerraHash-Session-Token": session,
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 2,
-            method: "tools/call",
-            params: { name: "get_network_overview", arguments: {} },
-          }),
-        }),
-        "rid-n1-client",
-        {
-          rows: [enabledRow({ sessionCallCap: 3 })],
-          store,
-          forwarder: {
-            forward: async () => {
-              throw new Error("must not forward");
-            },
-          },
-          idpFor: () => mockIdp(),
-          paymentGate: createHeaderMockPaymentGate(),
-          sessionSigningKey: SIGNING_KEY,
-          scheduleBackground: (work) => {
-            background.push(work);
-          },
-        },
-      );
-    } catch (err) {
-      threw = err;
-    }
-
-    expect(threw).toBeInstanceOf(SessionStoreUnavailableError);
-    expect(seenIds).toHaveLength(1);
-    expect(seenIds[0]).not.toBe("rid-n1-client");
-    expect(background).toHaveLength(1);
-
-    const mid = await store.getByIdempotency(
-      "idem-n1",
-      "eip155:84532:0xabc",
-      "mcp",
-      "dummy-fixture",
-      "$0.01",
-    );
-    expect(mid!.callCount).toBe(2);
-
-    releaseGate();
-    await background[0];
-    const after = await store.getByIdempotency(
-      "idem-n1",
-      "eip155:84532:0xabc",
-      "mcp",
-      "dummy-fixture",
-      "$0.01",
-    );
-    expect(after!.callCount).toBe(1);
-    expect(after!.openReservations?.[seenIds[0]!] ?? undefined).toBeUndefined();
-  });
-
-  it("awaits orphan release when scheduleBackground is absent", async () => {
-    const inner = new InMemorySessionStore();
-    let failNextIncrement = false;
-    const store: SessionStore = {
-      getByJti: (jti) => inner.getByJti(jti),
-      getByIdempotency: (...args) => inner.getByIdempotency(...args),
-      put: (input) => inner.put(input),
-      revoke: (jti) => inner.revoke(jti),
-      release: (jti, reservedAtMs, reservationId) =>
-        inner.release(jti, reservedAtMs, reservationId),
-      clearReservation: (jti, reservationId) =>
-        inner.clearReservation(jti, reservationId),
-      increment: async (jti, nowMs, reservationId) => {
-        const result = await inner.increment(jti, nowMs, reservationId);
-        if (failNextIncrement) {
-          throw new SessionStoreUnavailableError("ledger stall no waitUntil");
-        }
-        return result;
-      },
-    };
-
-    const open = await handlePaidSessionRequest(
-      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "Mcp-Method": "tools/call",
-          "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-n1b",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
-        }),
-      }),
-      "rid-n1b-open",
-      {
-        rows: [enabledRow({ sessionCallCap: 3 })],
-        store,
-        forwarder: {
-          forward: async () =>
-            new Response("{}", {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            }),
-        },
-        idpFor: () => mockIdp(),
-        paymentGate: createHeaderMockPaymentGate(),
-        sessionSigningKey: SIGNING_KEY,
-      },
-    );
-    expect(open?.status).toBe(200);
-    const session = open!.headers.get("X-TerraHash-Session-Token")!;
-    failNextIncrement = true;
-
-    await expect(
-      handlePaidSessionRequest(
-        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "Mcp-Method": "tools/call",
-            "X-TerraHash-Session-Token": session,
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 2,
-            method: "tools/call",
-            params: { name: "get_network_overview", arguments: {} },
-          }),
-        }),
-        "rid-n1b",
-        {
-          rows: [enabledRow({ sessionCallCap: 3 })],
-          store,
-          forwarder: {
-            forward: async () => {
-              throw new Error("must not forward");
-            },
-          },
-          idpFor: () => mockIdp(),
-          paymentGate: createHeaderMockPaymentGate(),
-          sessionSigningKey: SIGNING_KEY,
-        },
-      ),
-    ).rejects.toBeInstanceOf(SessionStoreUnavailableError);
-
-    const after = await store.getByIdempotency(
-      "idem-n1b",
-      "eip155:84532:0xabc",
-      "mcp",
-      "dummy-fixture",
-      "$0.01",
-    );
-    expect(after!.callCount).toBe(1);
-  });
-});
-
-describe("AppSec PR #83 N-2 — silent refund failures get one retry", () => {
-  beforeEach(() => {
-    resetFreeRateWindowForTests();
-  });
-
-  it("release failure then success restores callCount", async () => {
-    const inner = new InMemorySessionStore();
-    let releaseAttempts = 0;
-    const store: SessionStore = {
-      getByJti: (jti) => inner.getByJti(jti),
-      getByIdempotency: (...args) => inner.getByIdempotency(...args),
-      put: (input) => inner.put(input),
-      revoke: (jti) => inner.revoke(jti),
-      clearReservation: (jti, reservationId) =>
-        inner.clearReservation(jti, reservationId),
-      increment: (jti, nowMs, reservationId) =>
-        inner.increment(jti, nowMs, reservationId),
-      release: async (jti, reservedAtMs, reservationId) => {
-        releaseAttempts += 1;
-        if (releaseAttempts === 1) {
-          throw new Error("ledger blip");
-        }
-        return inner.release(jti, reservedAtMs, reservationId);
-      },
-    };
-
-    // Bare forwarder throws unmarked → release path (N-2 retry).
-    const syncFailForwarder = {
-      forward: async () => {
-        throw new DOMException("The operation was aborted.", "AbortError");
-      },
-    };
-
     const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
@@ -882,7 +633,8 @@ describe("AppSec PR #83 N-2 — silent refund failures get one retry", () => {
           "content-type": "application/json",
           "Mcp-Method": "tools/call",
           "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-n2",
+            "eip155:84532:0xabc|tx:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|idem-n1",
+          [SESSION_TOKEN_HEADER]: "ignored",
         },
         body: JSON.stringify({
           jsonrpc: "2.0",
@@ -891,156 +643,14 @@ describe("AppSec PR #83 N-2 — silent refund failures get one retry", () => {
           params: { name: "get_network_overview", arguments: {} },
         }),
       }),
-      "rid-n2",
+      "rid-n1",
       {
-        rows: [enabledRow({ sessionCallCap: 3 })],
-        store,
-        forwarder: syncFailForwarder,
-        idpFor: () => mockIdp(),
-        paymentGate: createHeaderMockPaymentGate(),
-        sessionSigningKey: SIGNING_KEY,
-      },
-    );
-
-    // Q5: forward abort is pre-settle — no grant and no release path.
-    expect(res!.status).toBe(502);
-    expect(res!.headers.get("X-TerraHash-Session-Token")).toBeNull();
-    expect(releaseAttempts).toBe(0);
-    const grant = await store.getByIdempotency(
-      "idem-n2",
-      "eip155:84532:0xabc",
-      "mcp",
-      "dummy-fixture",
-      "$0.01",
-    );
-    expect(grant).toBeNull();
-  });
-});
-
-describe("AppSec PR #83 N-3 — reservationId cannot skip cap/rate after finish", () => {
-  it("clearReservation then same id burns a second unit", () => {
-    const base = {
-      jti: "j",
-      token: "",
-      settleRef: "tx",
-      payer: "p",
-      slug: "s",
-      kind: "mcp" as const,
-      price: "$0.01",
-      idempotencyKey: "i",
-      expiresAtMs: Date.now() + 60_000,
-      callCap: 2,
-      callCount: 0,
-      rateLimit: 10,
-      recentCallAtMs: [] as number[],
-      revoked: false,
-      grantId: "g",
-    };
-    const now = 1_700_000_100_000;
-    const first = applySessionIncrement(base, now, "rid-reuse");
-    expect(first.ok).toBe(true);
-    if (!first.ok) {
-      throw new Error("expected ok");
-    }
-    expect(first.grant.callCount).toBe(1);
-
-    // Without clear: idempotent reuse would skip cap.
-    const sticky = applySessionIncrement(first.grant, now + 1, "rid-reuse");
-    expect(sticky.ok).toBe(true);
-    if (!sticky.ok) {
-      throw new Error("expected ok");
-    }
-    expect(sticky.grant.callCount).toBe(1);
-
-    const cleared = applySessionClearReservation(first.grant, "rid-reuse");
-    expect(cleared.ok).toBe(true);
-    if (!cleared.ok) {
-      throw new Error("expected ok");
-    }
-    const second = applySessionIncrement(cleared.grant, now + 2, "rid-reuse");
-    expect(second.ok).toBe(true);
-    if (!second.ok) {
-      throw new Error("expected ok");
-    }
-    expect(second.grant.callCount).toBe(2);
-  });
-
-  it("open reservation TTL expires so stale ids cannot skip rate/cap", () => {
-    const now = 1_700_000_200_000;
-    const grant = {
-      jti: "j",
-      token: "",
-      settleRef: "tx",
-      payer: "p",
-      slug: "s",
-      kind: "mcp" as const,
-      price: "$0.01",
-      idempotencyKey: "i",
-      expiresAtMs: now + 60_000,
-      callCap: 1,
-      callCount: 1,
-      rateLimit: 10,
-      recentCallAtMs: [now - OPEN_RESERVATION_TTL_MS - 1],
-      openReservations: {
-        "rid-stale": now - OPEN_RESERVATION_TTL_MS - 1,
-      },
-      revoked: false,
-      grantId: "g",
-    };
-    // Cap already hit; stale open id must not short-circuit to ok.
-    const blocked = applySessionIncrement(grant, now, "rid-stale");
-    expect(blocked.ok).toBe(false);
-    if (blocked.ok) {
-      throw new Error("expected cap");
-    }
-    expect(blocked.reason).toBe("cap");
-  });
-
-  it("handler uses server-generated reservationId (not client requestId)", async () => {
-    resetFreeRateWindowForTests();
-    const inner = new InMemorySessionStore();
-    const seen: string[] = [];
-    const store: SessionStore = {
-      getByJti: (jti) => inner.getByJti(jti),
-      getByIdempotency: (...args) => inner.getByIdempotency(...args),
-      put: (input) => inner.put(input),
-      revoke: (jti) => inner.revoke(jti),
-      release: (jti, reservedAtMs, reservationId) =>
-        inner.release(jti, reservedAtMs, reservationId),
-      clearReservation: (jti, reservationId) =>
-        inner.clearReservation(jti, reservationId),
-      increment: async (jti, nowMs, reservationId) => {
-        if (reservationId) {
-          seen.push(reservationId);
-        }
-        return inner.increment(jti, nowMs, reservationId);
-      },
-    };
-
-    const res = await handlePaidSessionRequest(
-      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "Mcp-Method": "tools/call",
-          "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-n3",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: "get_network_overview", arguments: {} },
-        }),
-      }),
-      "client-request-id-n3",
-      {
-        rows: [enabledRow({ sessionCallCap: 3 })],
+        rows: [enabledRow()],
         store,
         forwarder: {
           forward: async () =>
             new Response(
-              JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }),
+              JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }),
               {
                 status: 200,
                 headers: { "content-type": "application/json" },
@@ -1053,21 +663,113 @@ describe("AppSec PR #83 N-3 — reservationId cannot skip cap/rate after finish"
       },
     );
     expect(res?.status).toBe(200);
-    expect(seen).toHaveLength(1);
-    expect(seen[0]).not.toBe("client-request-id-n3");
-    expect(seen[0]).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-    );
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(increments).toBe(0);
+  });
 
-    const grant = await store.getByIdempotency(
-      "idem-n3",
-      "eip155:84532:0xabc",
-      "mcp",
-      "dummy-fixture",
-      "$0.01",
-    );
-    expect(grant!.callCount).toBe(1);
-    expect(grant!.openReservations?.[seen[0]!] ?? undefined).toBeUndefined();
+  it("same paydigest after settle is payment_already_used", async () => {
+    resetOpeningHopInflightForTests();
+    const deps = {
+      rows: [enabledRow()],
+      store: new InMemorySessionStore(),
+      forwarder: {
+        forward: async () =>
+          new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      },
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const payment =
+      "eip155:84532:0xabc|tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-n1b";
+    const open = (rid: string) =>
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment": payment,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "get_network_overview", arguments: {} },
+          }),
+        }),
+        rid,
+        deps,
+      );
+    expect((await open("rid-n1b"))?.status).toBe(200);
+    const replay = await open("rid-n1b-2");
+    expect(replay?.status).toBe(402);
+    const body = (await replay!.json()) as { reason?: string };
+    expect(body.reason).toBe("payment_already_used");
+  });
+
+  it("coalesce still prevents dual forward for same paydigest", async () => {
+    resetOpeningHopInflightForTests();
+    let forwards = 0;
+    let release!: () => void;
+    const hold = new Promise<void>((r) => {
+      release = r;
+    });
+    let saw!: () => void;
+    const sawP = new Promise<void>((r) => {
+      saw = r;
+    });
+    const payment =
+      "eip155:84532:0xabc|tx:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|idem-n3";
+    const deps = {
+      rows: [enabledRow()],
+      store: new InMemorySessionStore(),
+      forwarder: {
+        forward: async () => {
+          forwards += 1;
+          saw();
+          await hold;
+          return new Response(
+            JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        },
+      },
+      idpFor: () => mockIdp(),
+      paymentGate: createHeaderMockPaymentGate(),
+      sessionSigningKey: SIGNING_KEY,
+    };
+    const open = (rid: string) =>
+      handlePaidSessionRequest(
+        new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Mcp-Method": "tools/call",
+            "X-Mock-Payment": payment,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "get_network_overview", arguments: {} },
+          }),
+        }),
+        rid,
+        deps,
+      );
+    const a = open("rid-n3a");
+    await sawP;
+    const b = open("rid-n3b");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(forwards).toBe(1);
+    release();
+    const statuses = (await Promise.all([a, b])).map((r) => r!.status).sort();
+    expect(statuses).toEqual([200, 402]);
+    expect(forwards).toBe(1);
   });
 });
 

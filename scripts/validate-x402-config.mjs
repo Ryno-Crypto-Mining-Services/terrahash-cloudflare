@@ -285,7 +285,7 @@ if (staging.vars?.X402_PAID_MCP_BTC_INSIGHTS_ENABLED !== "true") {
 }
 if (staging.vars?.X402_PAID_MCP_SESSION_SETTLE_ENABLED !== "false") {
   throw new Error(
-    "x402 staging must keep X402_PAID_MCP_SESSION_SETTLE_ENABLED=false until Elvis arms Gate 2 settle. Exact SKU isolation: session price must differ from ping (X402_PRICE=$0.001) and from product ($0.01 when armed) — btc-insights is $0.01 today (docs/x402-gateway.md).",
+    "x402 staging must keep X402_PAID_MCP_SESSION_SETTLE_ENABLED=false until Elvis arms Gate 2 settle. Exact SKU isolation: paid MCP price must differ from ping (X402_PRICE=$0.001) and from product ($0.01 when armed) — btc-insights is $0.005 per tools/call (docs/x402-gateway.md).",
   );
 }
 
@@ -303,7 +303,7 @@ if (production.vars?.X402_NETWORK !== "eip155:8453") {
 }
 if (production.vars?.X402_PRICE !== "$0.001") {
   throw new Error(
-    "x402 production must pin X402_PRICE=$0.001 (ping Exact-distinct from $0.01 session).",
+    "x402 production must pin X402_PRICE=$0.001 (ping Exact-distinct from $0.005 paid MCP).",
   );
 }
 if (production.vars?.X402_MAINNET_OPT_IN !== "true") {
@@ -336,7 +336,7 @@ if (production.vars?.X402_ENTITLEMENT_REPORT_ENABLED !== "true") {
 }
 if (production.vars?.X402_SESSION_STORE_BACKEND !== "durable") {
   throw new Error(
-    "x402 production must pin X402_SESSION_STORE_BACKEND=durable (cross-isolate session ledger).",
+    "x402 production must pin X402_SESSION_STORE_BACKEND=durable (SESSION_LEDGER binding stays; request path does not debit).",
   );
 }
 const productionLedgerBindings = production.durable_objects?.bindings;
@@ -638,6 +638,15 @@ for (const [index, row] of paidRoutes.entries()) {
     if (!Number.isInteger(row[n]) || row[n] <= 0) {
       throw new Error(`paid-routes[${index}].${n} must be a positive integer`);
     }
+  }
+  if (
+    row.kind === "mcp" &&
+    row.slug === "btc-insights" &&
+    row.price !== "$0.005"
+  ) {
+    throw new Error(
+      `paid-routes[${index}] btc-insights must be Exact $0.005 per tools/call (got ${row.price}).`,
+    );
   }
 }
 

@@ -99,7 +99,7 @@ tracks Worker-local behavior.
 ## Listing Exact (paid MCP)
 
 `POST /v1/paid/mcp/btc-insights` unpaid 402 `accepts[0]`: scheme `exact`,
-network `eip155:8453` (mainnet overlay), amount **`10000`** (`$0.01` USDC,
+network `eip155:8453` (mainnet overlay), amount **`5000`** (`$0.005` USDC,
 6 decimals), asset Base USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`,
 existing payTo, `maxTimeoutSeconds` 300. Diagnostic ping stays `$0.001` so Exact
 SKUs do not collide when Path B is armed.
@@ -140,7 +140,8 @@ or `?challenge=mcp`. `PAYMENT-REQUIRED` stays on the header either way.
 A request that carries a payment header stays on **402**. See
 [`docs/x402-gateway.md`](./x402-gateway.md) for the opt-in and the
 default-off `X402_MCP_EVENT_STREAM_CHALLENGE_200` flag.
-A presented session token or payment signature still requires `params.name`.
+A presented payment signature still requires `params.name`. Session tokens
+are not credentials on this path.
 
 Unpaid **GET** and **HEAD** on that path return the same **402** challenge.
 Other methods stay **405** (`Allow: POST`). `initialize`,

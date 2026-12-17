@@ -12,6 +12,7 @@ import {
   createHeaderMockPaymentGate,
   handlePaidSessionRequest,
   resetFreeRateWindowForTests,
+  resetOpeningHopInflightForTests,
 } from "../src/session-handler";
 import { InMemorySessionStore } from "../src/session-store";
 import {
@@ -274,10 +275,11 @@ describe("L5 — per-caller free-method rate limit", () => {
 });
 
 describe("L6 — idempotency bound to price", () => {
-  it("same payer+idem across prices does not reuse grant", async () => {
+  it("same payer+idem across prices are distinct paydigests", async () => {
+    resetOpeningHopInflightForTests();
     const store = new InMemorySessionStore();
     const payment =
-      "eip155:84532:0xabc|tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-price";
+      "eip155:84532:0xabc|tx:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-price";
 
     const open = async (price: string) =>
       handlePaidSessionRequest(
@@ -303,36 +305,17 @@ describe("L6 — idempotency bound to price", () => {
 
     const cheap = await open("$0.01");
     expect(cheap?.status).toBe(200);
-    const cheapToken = cheap?.headers.get(SESSION_TOKEN_HEADER);
-    expect(cheapToken).toBeTruthy();
+    expect(cheap?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(cheap?.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
 
     const dear = await open("$0.02");
     expect(dear?.status).toBe(200);
-    const dearToken = dear?.headers.get(SESSION_TOKEN_HEADER);
-    expect(dearToken).toBeTruthy();
-    expect(dearToken).not.toBe(cheapToken);
+    expect(dear?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
 
-    // Same price replay still reuses the matching grant (same jti; JWT may
-    // re-sign with a fresh iat within the same second boundary).
+    // Same price + same digest is payment_already_used.
     const replay = await open("$0.01");
-    expect(replay?.status).toBe(200);
-    const replayToken = replay?.headers.get(SESSION_TOKEN_HEADER);
-    expect(replayToken).toBeTruthy();
-    const cheapClaims = await verifyLayerBJwt(cheapToken!, SIGNING_KEY, {
-      kind: "mcp",
-      slug: "dummy-fixture",
-      price: "$0.01",
-    });
-    const replayClaims = await verifyLayerBJwt(replayToken!, SIGNING_KEY, {
-      kind: "mcp",
-      slug: "dummy-fixture",
-      price: "$0.01",
-    });
-    expect(cheapClaims.ok).toBe(true);
-    expect(replayClaims.ok).toBe(true);
-    if (cheapClaims.ok && replayClaims.ok) {
-      expect(replayClaims.claims.jti).toBe(cheapClaims.claims.jti);
-      expect(replayClaims.claims.price).toBe("$0.01");
-    }
+    expect(replay?.status).toBe(402);
+    const body = (await replay?.json()) as { reason?: string };
+    expect(body.reason).toBe("payment_already_used");
   });
 });

@@ -10,7 +10,7 @@ export const PROMPT_HASH =
 export const PROMPT_BYTES = 643;
 export const SOURCE_HASHES = Object.freeze({
   "README.md":
-    "ae920bfe7b36ae5744c66fb21d53f9603df0a13338dba6ad7915c1cc3d3a2c44",
+    "8aeb5e28478745c5e2e26f27647cb807e062f46b581a3dcb98267cf77d095d14",
   "docs/chatgpt.md":
     "46ca8d059f6f7cb8f8603f70144f7ae777e7532479f09d1db1383c182e9e872b",
   "docs/endpoints.md":
@@ -24,13 +24,13 @@ export const SOURCE_HASHES = Object.freeze({
   "docs/openclaw.md":
     "fd6ed485b0e42c3a94dfaaabefb385f083d08a97fe857a1a9da9efda4f34645c",
   "docs/production-endpoints.md":
-    "229fa568fc6e60040022e45100df745b28eb10fd69fcd0e2e762e269a2b296cf",
+    "3c85cef2e9ff5e5cd36ca85d03a81b1261df255b4f2705cf1875d3c9b25f6da5",
   "docs/protocol-pins.md":
     "ea35128105139d7cc796ac1b84d17d28a977e49b264bd31b269214cb10773a52",
   "docs/security-and-provenance.md":
     "6fdd3a5a60280287a4a8dfb87047f3a4811f47b45743a65de858a801cbcc8103",
   "docs/x402-wallet.md":
-    "2ca93dbb8f85f31086bbade32e0dae31aafe01967b3e683db497536a2959cb5b",
+    "2e8662dfe3ed4e222f9958231a2b2c55c472cd687b34f2948881007f5e193d8f",
   "plugins/terrahash-autopilot/pyproject.toml":
     "2aec746232a22f0309be838da0dbde431e351ce0d137a1f4dc8ce27886e24ea9",
 });
@@ -352,7 +352,7 @@ ${table(
     ["Free registry BTC Insights MCP", "No x402 charge on the registry path"],
     [
       "Paid MCP POST /v1/paid/mcp/btc-insights",
-      "Exact 10000 atomic USDC ($0.01) on eip155:8453 (Base mainnet), payTo ending CaC4",
+      "Exact 5000 atomic USDC ($0.005) on eip155:8453 (Base mainnet) per tools/call, payTo ending CaC4",
     ],
   ],
 )}

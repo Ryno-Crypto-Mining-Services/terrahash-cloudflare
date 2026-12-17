@@ -7,12 +7,14 @@
  *
  * Deployable without settling. No homemade facilitator.
  *
- * MVP (ADR-x402-registry-gateway-mvp): may forward paid per-session MCP/agent
+ * MVP (ADR-x402-registry-gateway-mvp): may forward paid per-call MCP/agent
  * traffic to a single allowlisted REGISTRY_GATEWAY_BASE_URL after CDP verify
- * + Layer B session checks + Keycloak client_credentials (Layer A).
- * The Autopilot origin-base-url binding remains forbidden on this Worker (no
- * open paid-origin proxy / caller-supplied upstream host). IdP product is
- * Keycloak; realm/hostnames are bindings.
+ * + Keycloak client_credentials (Layer A). Each tools/call settles its own
+ * Exact payment ($0.005 / 5000 atomic when armed). SESSION_LEDGER may still
+ * resolve but is not debited on the request path; a missing binding must not
+ * fail a paid call. The Autopilot origin-base-url binding remains forbidden
+ * on this Worker (no open paid-origin proxy / caller-supplied upstream host).
+ * IdP product is Keycloak; realm/hostnames are bindings.
  */
 
 import { handleCdpRequest } from "./cdp";
@@ -187,9 +189,10 @@ async function handleFetch(
     }
   }
 
-  // Per-session MCP/agent sale (ADR). Stub settle → 404 on open; enabled
+  // Per-call MCP/agent sale (ADR). Stub settle → 404 on open; enabled
   // rows still 404 until CDP + Keycloak + session signing are armed in tests
-  // or a future founder-approved arm path.
+  // or a future founder-approved arm path. SESSION_LEDGER is resolved but
+  // not debited; missing binding must not fail a paid call.
   if (matchPaidSessionPath(url.pathname)) {
     const baseUrl = registryGatewayBaseUrl(env);
     const tokenUrl = keycloakTokenUrl(env);
@@ -248,8 +251,8 @@ async function handleFetch(
             }
           : {}),
       });
-      // Align overlaid row to Worker network; on mainnet pin session Exact to
-      // MAINNET_PAID_MCP_SESSION_PRICE ($0.01 / 10000 atomic). Ping must stay
+      // Align overlaid row to Worker network; on mainnet pin per-call Exact to
+      // MAINNET_PAID_MCP_SESSION_PRICE ($0.005 / 5000 atomic). Ping must stay
       // Exact-distinct ($0.001) when Path B is armed (Q4 C4 / Gate 2).
       const workerNetwork = resolveConfiguredNetwork(
         env,
