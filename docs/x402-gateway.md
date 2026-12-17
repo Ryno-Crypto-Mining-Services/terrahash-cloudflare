@@ -415,6 +415,9 @@ handoff still applies
    redaction list does not cover `Payment-Signature` or `X-Payment`.
    CDP `/verify` and `/settle` HTTP errors are logged as
    `event=facilitator_http_error` with status and a redacted body.
+   That log matches only `https://api.cdp.coinbase.com/platform/v2/x402/verify`
+   and `/settle`. It keeps allowlisted error fields from a declared body of
+   at most 4096 bytes and omits unstructured, oversized, or unread bodies.
    The bare-URL 402 keeps the full catalog description and `params.name`
    enum. The facilitator copy of `paymentPayload.resource.description` is
    capped at 500 characters, which is CDP's `x402V2PaymentPayload` limit.
