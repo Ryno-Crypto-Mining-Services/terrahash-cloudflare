@@ -44,7 +44,10 @@ export function paymentPayloadForCdpFacilitator(
     ...paymentPayload,
     resource: {
       ...resource,
-      description: description.slice(0, FACILITATOR_RESOURCE_DESCRIPTION_MAX_CHARS),
+      description: description.slice(
+        0,
+        FACILITATOR_RESOURCE_DESCRIPTION_MAX_CHARS,
+      ),
     },
   };
 }

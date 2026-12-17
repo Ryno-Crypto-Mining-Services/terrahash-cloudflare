@@ -930,8 +930,12 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
       verifyBody?.body.paymentPayload?.resource?.description ?? "";
     const settleDescription =
       settleBody?.body.paymentPayload?.resource?.description ?? "";
-    expect(verifyDescription.length).toBe(FACILITATOR_RESOURCE_DESCRIPTION_MAX_CHARS);
-    expect(settleDescription.length).toBe(FACILITATOR_RESOURCE_DESCRIPTION_MAX_CHARS);
+    expect(verifyDescription.length).toBe(
+      FACILITATOR_RESOURCE_DESCRIPTION_MAX_CHARS,
+    );
+    expect(settleDescription.length).toBe(
+      FACILITATOR_RESOURCE_DESCRIPTION_MAX_CHARS,
+    );
     expect(challengeDescription.startsWith(verifyDescription)).toBe(true);
     expect(challengeDescription.startsWith(settleDescription)).toBe(true);
     expect(verifyDescription).not.toBe(challengeDescription);
