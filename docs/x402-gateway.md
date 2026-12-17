@@ -316,10 +316,11 @@ replay after intake is healthy — no re-settle.
 returns `503 entitlement_ledger_unavailable` **without** delivering MCP
 (AppSec G6: do not advertise Layer B while Autopilot ledger rejected).
 That means a buyer can pay on-chain and still see 503 if Autopilot Exact
-SKU allowlists reject the evidence (e.g. session `10000` atomic while
-nexus only expected ping `1000`). Mitigations: (1) keep Autopilot
-`AUTOPILOT_CDP_EXPECTED_*` allowlists aligned with live Worker SKUs
-(comma-separated amounts/networks/pay_tos); (2) recover via paydigest
+SKU allowlists reject the evidence (e.g. per-call paid MCP `5000` atomic
+while nexus `AUTOPILOT_CDP_EXPECTED_AMOUNT` still allows only `1000,10000`).
+Mitigations: (1) keep Autopilot `AUTOPILOT_CDP_EXPECTED_*` allowlists
+aligned with live Worker SKUs (comma-separated amounts/networks/pay_tos;
+include `5000` when Path B quotes `$0.005`); (2) recover via paydigest
 replay once intake is healthy (no new EIP-3009); (3) **refund / free
 retry / credit is Elvis-only** — agents must not INITIATE a second pay
 or self-authorize make-good. Soft-issuing `session_issued` on entitlement

@@ -16,6 +16,8 @@ import {
 import {
   DEFAULT_PRODUCT_PRICE,
   entitlementReportEnabled,
+  MAINNET_PAID_MCP_SESSION_PRICE,
+  NETWORK_BASE_MAINNET,
   NETWORK_BASE_SEPOLIA,
   PAID_PING_PATH,
   PAID_PRODUCT_PATH,
@@ -41,12 +43,18 @@ import {
   sessionDeliverable,
   sessionResourceId,
 } from "../src/entitlement-report";
+import {
+  findPaidRoute,
+  validatePaidRoutes,
+  withPaidRouteEnvOverrides,
+} from "../src/paid-routes";
 import { usdMoneyToAtomicUsdc } from "../src/settle-evidence";
 import {
   digestPaymentPayloadMaterial,
   mapFacilitatorReceiptToSettleEvidence,
   resolveEvidenceAmount,
 } from "../src/settle-evidence-mapper";
+import paidRoutesJson from "../config/paid-routes.json";
 import gatewayPackage from "../package.json";
 
 /** Must match apps/x402-gateway dependency; bump only with intentional AppSec re-review. */
@@ -812,6 +820,86 @@ describe("Gate 2 MCP session entitlement report", () => {
     });
     expect(outcome.kind).toBe("granted");
     expect(outcome.reused).toBe(false);
+  });
+
+  it("ENG-101: entitlement report amount matches per-call 402 quote price (5000)", async () => {
+    // Same sources the Worker uses for unpaid 402 Exact on paid MCP:
+    // checked-in paid-routes row + mainnet overlay MAINNET_PAID_MCP_SESSION_PRICE.
+    const table = validatePaidRoutes(paidRoutesJson);
+    expect(table.ok).toBe(true);
+    if (!table.ok) {
+      return;
+    }
+    const quoteRow = findPaidRoute(
+      withPaidRouteEnvOverrides(table.rows, {
+        enableBtcInsights: true,
+        network: NETWORK_BASE_MAINNET,
+        sessionPrice: MAINNET_PAID_MCP_SESSION_PRICE,
+      }),
+      "mcp",
+      "btc-insights",
+    );
+    expect(quoteRow?.price).toBe(MAINNET_PAID_MCP_SESSION_PRICE);
+    expect(MAINNET_PAID_MCP_SESSION_PRICE).toBe("$0.005");
+    const quoteAtomic = usdMoneyToAtomicUsdc(quoteRow!.price);
+    expect(quoteAtomic).toBe("5000");
+    // Product Exact stays distinct — must not leak into paid MCP evidence.
+    expect(usdMoneyToAtomicUsdc(DEFAULT_PRODUCT_PRICE)).toBe("10000");
+    expect(quoteAtomic).not.toBe(usdMoneyToAtomicUsdc(DEFAULT_PRODUCT_PRICE));
+
+    const posted: Array<{ amount: string; priceSource: string }> = [];
+    const transport: EntitlementTransport = {
+      async postSettleEvidence(body) {
+        posted.push({ amount: body.amount, priceSource: quoteRow!.price });
+        return {
+          kind: "granted",
+          payment_id: `cdp:${body.network}:settle:${body.settle_id}`,
+          entitlement_id: "ent-per-call-amount",
+          reused: false,
+        };
+      },
+    };
+    const client = new EntitlementClient({ enabled: true, transport });
+
+    // receiptFromSessionSettleRef omits amount → mapper uses configured price
+    // (row.price / MAINNET_PAID_MCP_SESSION_PRICE), same as the 402 quote.
+    const reported = await reportSessionSettleEvidence({
+      client,
+      settleRef: `tx:${TX}`,
+      network: NETWORK_BASE_MAINNET,
+      price: quoteRow!.price,
+      payTo: PAY_TO,
+      resourceUrl: MCP_URL,
+      slug: "btc-insights",
+      kind: "mcp",
+      requestId: "req-eng-101-amount",
+    });
+    expect(reported.kind).toBe("granted");
+
+    const hook = createSessionGrantEntitlementReporter({
+      client,
+      reportExpected: true,
+      network: NETWORK_BASE_MAINNET,
+      payTo: PAY_TO,
+      resourceUrlFor: () => MCP_URL,
+    });
+    expect(
+      await hook({
+        settleRef: `tx:${TX}`,
+        payer: `eip155:8453:0xabc`,
+        slug: "btc-insights",
+        kind: "mcp",
+        price: quoteRow!.price,
+        jti: "jti-eng-101-amount",
+      }),
+    ).toEqual({ ok: true });
+
+    expect(posted).toHaveLength(2);
+    for (const entry of posted) {
+      expect(entry.amount).toBe("5000");
+      expect(entry.amount).toBe(quoteAtomic);
+      expect(entry.amount).not.toBe("10000");
+    }
   });
 
   it("onGrantCreated skips when reporter disabled; fail-closes on transport error", async () => {
