@@ -90,7 +90,7 @@ function mockServer(opts: {
   throwOnSettle?: boolean;
   settleDelayMs?: number;
   onSettle?: () => void;
-  onSettleExtensions?: (extensions: unknown) => void;
+  onSettleExtensions?: (extensions: unknown, payload: unknown) => void;
 }): x402ResourceServer {
   const requirements = (opts.requirements ?? [
     {
@@ -137,11 +137,11 @@ function mockServer(opts: {
       };
     },
     async settlePayment(
-      _payload: unknown,
+      payload: unknown,
       _requirements: unknown,
       extensions: unknown,
     ) {
-      opts.onSettleExtensions?.(extensions);
+      opts.onSettleExtensions?.(extensions, payload);
       opts.onSettle?.();
       if (opts.settleDelayMs) {
         await new Promise((resolve) => setTimeout(resolve, opts.settleDelayMs));
@@ -728,19 +728,26 @@ describe("createCdpSessionPaymentGate", () => {
       maxTimeoutSeconds: 300,
       extra: {},
     };
-    const settledTools: string[] = [];
+    const settled: Array<{ type?: string; toolName?: string; url?: string }> =
+      [];
     const gate = createCdpSessionPaymentGate({
       config,
       getServer: async () =>
         mockServer({
-          onSettleExtensions: (extensions) => {
+          onSettleExtensions: (extensions, payload) => {
             const bazaar = extensions as {
-              bazaar?: { info?: { input?: { toolName?: string } } };
+              bazaar?: {
+                info?: { input?: { type?: string; toolName?: string } };
+              };
             };
-            const name = bazaar.bazaar?.info?.input?.toolName;
-            if (name) {
-              settledTools.push(name);
-            }
+            const input = bazaar.bazaar?.info?.input;
+            const resource = (payload as { resource?: { url?: string } })
+              .resource;
+            settled.push({
+              type: input?.type,
+              toolName: input?.toolName,
+              url: resource?.url,
+            });
           },
         }),
     });
@@ -765,7 +772,13 @@ describe("createCdpSessionPaymentGate", () => {
       requestId: "rid-hashless-tool-settle",
     });
     expect(proof).not.toBeInstanceOf(Response);
-    expect(settledTools).toEqual(["get_network_overview"]);
+    expect(settled).toEqual([
+      {
+        type: "http",
+        toolName: undefined,
+        url: "https://worker.test/v1/paid/mcp/btc-insights",
+      },
+    ]);
 
     const base = paymentPayload(accepted);
     const fragmented = {
@@ -807,9 +820,17 @@ describe("createCdpSessionPaymentGate", () => {
       requestId: "rid-fragment-tool-settle",
     });
     expect(fragmentProof).not.toBeInstanceOf(Response);
-    expect(settledTools).toEqual([
-      "get_network_overview",
-      "get_network_overview",
+    expect(settled).toEqual([
+      {
+        type: "http",
+        toolName: undefined,
+        url: "https://worker.test/v1/paid/mcp/btc-insights",
+      },
+      {
+        type: "mcp",
+        toolName: "get_network_overview",
+        url: "https://worker.test/v1/paid/mcp/btc-insights#get_network_overview",
+      },
     ]);
   });
 

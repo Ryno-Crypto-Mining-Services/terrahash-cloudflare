@@ -25,10 +25,13 @@ import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { bazaarResourceServerExtension } from "@x402/extensions/bazaar";
 import { logBazaarExtension } from "./bazaar-extension-log";
 import {
+  PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
+  paidMcpBtcInsightsBareHttpBazaarExtensions,
   paidMcpBtcInsightsBazaarExtensions,
   paidMcpChallengeResourceDescription,
   paidMcpToolNameFromCatalogUrl,
   paidMcpToolNameFromResourceUrl,
+  paidMcpToolQuery,
   paidMcpToolResourceUrlForChallenge,
   paidRouteSessionDescription,
 } from "./discovery";
@@ -278,14 +281,66 @@ type EchoedPaymentRequired = {
 export const PAID_MCP_PAYMENT_REQUIRED_ERROR =
   "Payment required to access this tool";
 
+type BazaarCatalogForm = "http" | "mcp";
+
+/**
+ * Bare https session URL: no query and no fragment. `?tool=`, a legacy
+ * fragment, and `mcp://tool/` stay on the per-tool MCP catalog form.
+ */
+function paymentResourceIsBareHttpUrl(url: string): boolean {
+  if (paidMcpToolNameFromResourceUrl(url)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    return parsed.search === "" && parsed.hash === "";
+  } catch {
+    return false;
+  }
+}
+
+function paymentResourceUrl(payload: PaymentPayload): string | null {
+  const resource = payload.resource;
+  if (!resource || typeof resource !== "object") {
+    return null;
+  }
+  const url = (resource as { url?: unknown }).url;
+  if (typeof url !== "string" || !url.trim()) {
+    return null;
+  }
+  return url.trim();
+}
+
+/**
+ * Catalog form the facilitator should see for this payment. A bare-URL
+ * payment refreshes the HTTP entry. A per-tool payment keeps the MCP entry.
+ */
+function bazaarFormForPayment(payload: PaymentPayload): BazaarCatalogForm {
+  const url = paymentResourceUrl(payload);
+  if (url && paymentResourceIsBareHttpUrl(url)) {
+    return "http";
+  }
+  return "mcp";
+}
+
 function declaredBazaarExtensions(
   row: PaidRouteRow,
-  toolName?: string | null,
+  toolName: string | null | undefined,
+  form: BazaarCatalogForm,
 ): Record<string, unknown> | undefined {
   if (!isBtcInsightsRow(row)) {
     return undefined;
   }
-  return paidMcpBtcInsightsBazaarExtensions(toolName);
+  switch (form) {
+    case "http":
+      return paidMcpBtcInsightsBareHttpBazaarExtensions();
+    case "mcp":
+      return paidMcpBtcInsightsBazaarExtensions(toolName);
+    default: {
+      const _exhaustive: never = form;
+      return _exhaustive;
+    }
+  }
 }
 
 function toolNameFromPaymentPayload(payload: PaymentPayload): string | null {
@@ -860,18 +915,28 @@ export function createCdpSessionPaymentGate(
     const signatureHeader = extractPaymentSignature(request);
     if (!signatureHeader) {
       const isBtcInsights = row.kind === "mcp" && row.slug === "btc-insights";
-      const bazaarExtensions = isBtcInsights
-        ? paidMcpBtcInsightsBazaarExtensions(toolName)
-        : undefined;
-      const challengeResourceUrl = isBtcInsights
-        ? paidMcpToolResourceUrlForChallenge(resourceUrl, toolName)
-        : resourceUrl;
+      // No `?tool=` (including `?challenge=mcp` alone) is the bare HTTP
+      // catalog entry. `?tool=` keeps the per-tool MCP entry. toolName on
+      // a bare POST is the tools/call being bought, not the catalog key.
+      const bareHttpCatalog =
+        isBtcInsights && !paidMcpToolQuery(request.url).present;
+      const bazaarExtensions = !isBtcInsights
+        ? undefined
+        : bareHttpCatalog
+          ? paidMcpBtcInsightsBareHttpBazaarExtensions()
+          : paidMcpBtcInsightsBazaarExtensions(toolName);
+      const challengeResourceUrl =
+        isBtcInsights && !bareHttpCatalog
+          ? paidMcpToolResourceUrlForChallenge(resourceUrl, toolName)
+          : resourceUrl;
       const paymentRequired = await server.createPaymentRequiredResponse(
         requirements,
         {
           url: challengeResourceUrl,
           description: isBtcInsights
-            ? paidMcpChallengeResourceDescription(toolName)
+            ? paidMcpChallengeResourceDescription(
+                bareHttpCatalog ? PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL : toolName,
+              )
             : paidRouteSessionDescription(row),
           mimeType: "application/json",
         },
@@ -952,7 +1017,11 @@ export function createCdpSessionPaymentGate(
       verifyResult = await server.verifyPayment(
         paymentPayload,
         matched,
-        declaredBazaarExtensions(row, toolName),
+        declaredBazaarExtensions(
+          row,
+          toolName,
+          bazaarFormForPayment(paymentPayload),
+        ),
         transportContext,
       );
     } catch {
@@ -1032,6 +1101,7 @@ export function createCdpSessionPaymentGate(
           declaredBazaarExtensions(
             row,
             settleBazaarToolName(verified, paymentPayload),
+            bazaarFormForPayment(paymentPayload),
           ),
           transportContext,
         );

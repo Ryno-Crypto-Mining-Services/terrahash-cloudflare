@@ -32,7 +32,31 @@ type HttpGetDiscoveryDeclaration = {
   output: { example: Record<string, unknown> };
 };
 
+/**
+ * HTTP POST JSON declaration. `method` is required at runtime (CDP and
+ * Agentic Market read `info.input.method`) even though
+ * `DeclareDiscoveryExtensionInput` drops it with DistributiveOmit.
+ */
+type HttpPostJsonDiscoveryDeclaration = {
+  method: "POST";
+  bodyType: "json";
+  input: Record<string, unknown>;
+  inputSchema: Record<string, unknown>;
+  output: {
+    example: Record<string, unknown>;
+    schema?: Record<string, unknown>;
+  };
+};
+
 function declareHttpGetDiscovery(config: HttpGetDiscoveryDeclaration) {
+  return declareDiscoveryExtension(
+    config as unknown as Parameters<typeof declareDiscoveryExtension>[0],
+  );
+}
+
+function declareHttpPostJsonDiscovery(
+  config: HttpPostJsonDiscoveryDeclaration,
+) {
   return declareDiscoveryExtension(
     config as unknown as Parameters<typeof declareDiscoveryExtension>[0],
   );
@@ -47,8 +71,9 @@ export const PAID_PRODUCT_DESCRIPTION =
 
 /**
  * Paid MCP session sale (`POST /v1/paid/mcp/btc-insights`).
- * Bazaar uses the MCP discovery extension from the synced tool artifact.
- * Catalog key is (`<session-url>?tool=<toolName>`, toolName). The query
+ * A request with no `?tool=` declares an HTTP POST JSON Bazaar entry on
+ * the bare session URL (the shape Agentic Market probes). A request with
+ * `?tool=<toolName>` declares the MCP extension for that tool. The query
  * is on the request line, so the Worker and the CDP indexer both see it.
  * The live transport stays POST on the session path; `initialize` and
  * `tools/list` still answer on the bare path.
@@ -418,9 +443,10 @@ function resolveBazaarTool(toolName?: string | null) {
 }
 
 /**
- * Resource URL advertised on the 402 for this tools/call.
- * Empty bodies fall back to the example tool. The session URL is the
- * request origin and route, not a hardcoded public hostname.
+ * Resource URL advertised on a per-tool (`?tool=`) 402.
+ * A missing tool name falls back to the example tool. The session URL is
+ * the request origin and route, not a hardcoded public hostname. Bare
+ * requests (no `?tool=`) advertise the session URL itself.
  */
 export function paidMcpToolResourceUrlForChallenge(
   sessionResourceUrl: string,
@@ -474,6 +500,191 @@ export function paidProductBazaarExtensions() {
     method: "GET",
     output: {
       example: { ...PAID_PRODUCT_OUTPUT_EXAMPLE },
+    },
+  });
+}
+
+/**
+ * Illustrative Luxor pool snapshot for the bare HTTP catalog example.
+ * Numbers are a fixed sample so the Bazaar output is a real tools/call
+ * result, not a live market quote and not the schema-minimum placeholders
+ * used by the per-tool MCP `info.output`.
+ */
+const PAID_MCP_BARE_HTTP_TOOL_RESULT = {
+  currency_type: "BTC",
+  hashrate_5m: 8.4e16,
+  hashrate_1h: 8.1e16,
+  hashrate_24h: 7.9e16,
+  active_workers_5m: 18420,
+  hashprice: 0.00000052,
+  minimum_payment_threshold: 0.001,
+  provenance: {
+    provider: "luxor",
+    source_endpoint: "/api/v1/pool/hashrate",
+    cache_hit: false,
+    stale: false,
+  },
+} as const;
+
+/**
+ * JSON-RPC success envelope advertised as `info.output.example` on the
+ * bare-URL HTTP entry. The probe POSTs {@link bareHttpToolsCallBody} and
+ * this is the shape of a paid tools/call result.
+ */
+export const PAID_MCP_BARE_HTTP_OUTPUT_EXAMPLE = {
+  jsonrpc: "2.0",
+  id: 1,
+  result: {
+    isError: false,
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify(PAID_MCP_BARE_HTTP_TOOL_RESULT),
+      },
+    ],
+    structuredContent: { ...PAID_MCP_BARE_HTTP_TOOL_RESULT },
+  },
+} as const;
+
+const PAID_MCP_BARE_HTTP_OUTPUT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["jsonrpc", "result"],
+  properties: {
+    jsonrpc: { type: "string", const: "2.0" },
+    id: {},
+    result: {
+      type: "object",
+      additionalProperties: false,
+      required: ["content", "isError", "structuredContent"],
+      properties: {
+        isError: { type: "boolean", const: false },
+        content: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["type", "text"],
+            properties: {
+              type: { type: "string", const: "text" },
+              text: { type: "string" },
+            },
+          },
+        },
+        structuredContent: {
+          type: "object",
+          additionalProperties: false,
+          required: [
+            "currency_type",
+            "hashrate_5m",
+            "hashrate_1h",
+            "hashrate_24h",
+            "active_workers_5m",
+            "hashprice",
+            "minimum_payment_threshold",
+            "provenance",
+          ],
+          properties: {
+            currency_type: { type: "string", const: "BTC" },
+            hashrate_5m: { type: "number" },
+            hashrate_1h: { type: "number" },
+            hashrate_24h: { type: "number" },
+            active_workers_5m: { type: "integer" },
+            hashprice: { type: "number" },
+            minimum_payment_threshold: { type: "number" },
+            provenance: {
+              type: "object",
+              additionalProperties: false,
+              required: ["provider", "source_endpoint"],
+              properties: {
+                provider: { type: "string" },
+                source_endpoint: { type: "string" },
+                cache_hit: { type: "boolean" },
+                stale: { type: "boolean" },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+function bareHttpToolsCallBody(tool: {
+  name: string;
+  example: Record<string, unknown>;
+}): Record<string, unknown> {
+  return {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: {
+      name: tool.name,
+      arguments: cloneJson(tool.example),
+    },
+  };
+}
+
+/**
+ * JSON Schema for the tools/call POST body. `arguments` is the synced
+ * artifact input schema (not a hand-written `{currency_type}` object).
+ */
+function bareHttpToolsCallSchema(tool: {
+  name: string;
+  inputSchema: Record<string, unknown>;
+}): Record<string, unknown> {
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["jsonrpc", "method", "params"],
+    properties: {
+      jsonrpc: { type: "string", const: "2.0" },
+      id: {},
+      method: { type: "string", const: "tools/call" },
+      params: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "arguments"],
+        properties: {
+          name: { type: "string", const: tool.name },
+          arguments: cloneJson(tool.inputSchema),
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Bare-URL Bazaar `extensions.bazaar` for unpaid 402 on paid MCP btc-insights
+ * when the request has no `?tool=`.
+ *
+ * HTTP POST JSON form from `declareDiscoveryExtension`: `info.input.type`
+ * is `http`, `method` is POST, `bodyType` is json, and `body` is a full
+ * JSON-RPC `tools/call` for the allowlisted example tool
+ * (`get_pool_hashrate` with `arguments.currency_type` `BTC`). That body is
+ * not the wizard's bare `{currency_type:"BTC"}` object. `extensions.bazaar.schema`
+ * is the schema `declareDiscoveryExtension` builds for that HTTP shape.
+ * `resource.url` stays the bare session URL; this object does not append
+ * `?tool=`.
+ */
+export function paidMcpBtcInsightsBareHttpBazaarExtensions() {
+  const tool = resolveBazaarTool(PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL);
+  return declareHttpPostJsonDiscovery({
+    method: "POST",
+    bodyType: "json",
+    input: bareHttpToolsCallBody(tool),
+    inputSchema: bareHttpToolsCallSchema(tool),
+    output: {
+      example: {
+        ...PAID_MCP_BARE_HTTP_OUTPUT_EXAMPLE,
+        result: {
+          ...PAID_MCP_BARE_HTTP_OUTPUT_EXAMPLE.result,
+          structuredContent: { ...PAID_MCP_BARE_HTTP_TOOL_RESULT },
+        },
+      },
+      schema: {
+        ...(PAID_MCP_BARE_HTTP_OUTPUT_SCHEMA as Record<string, unknown>),
+      },
     },
   });
 }
