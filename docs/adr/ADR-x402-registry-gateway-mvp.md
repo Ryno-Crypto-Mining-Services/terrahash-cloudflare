@@ -102,9 +102,13 @@ Scope: `x402.session:<kind>:<slug>`
 | `cap`                 | session call cap                         |
 | `ver`                 | `1`                                      |
 
-Layer B token is returned to the client (`X-TerraHash-Session-Token`). Upstream
-receives only the Keycloak Layer A bearer + a **signed payer/settle header**
-(not the Layer B JWT). One slug per session; reject price/ledger mismatch.
+> **Note (current contract):** Layer B session JWTs are retired on the
+> request path. Paid MCP is per-call Exact (`$0.005` / 5000 atomic); the
+> Worker ignores `X-TerraHash-Session-Token`. The table above records the
+> original MVP design, not the live handler contract.
+
+Upstream receives only the Keycloak Layer A bearer + a **signed payer/settle
+header** (not a Layer B JWT).
 
 ### Route and config
 

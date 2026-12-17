@@ -32,9 +32,10 @@ product `$0.01` but product flags false) so a deploy cannot reset those
 config-keyed vars to stub. **Staging** stays Sepolia mint-smoke (session
 settle flag false). Secrets stay Worker secrets, never wrangler vars.
 
-**Pricing:** `$0.01` USDC (10_000 atomic) buys a 1-hour session of **10**
-`tools/call` (`sessionCallCap=10`). The opening call counts as call 1.
-Exact amount stays `$0.01` so it does not collide with ping `$0.001`.
+**Pricing:** `$0.005` USDC (5_000 atomic) per `tools/call`. Each call
+requires its own Exact payment (no session token or call bundle). Exact
+amount stays `$0.005` so it does not collide with ping `$0.001` or product
+`$0.01`.
 
 **Handshake:** unpaid `initialize` / `tools/list` / `ping` /
 `notifications/initialized` are answered locally (no Keycloak, no registry
@@ -42,9 +43,10 @@ proxy — TA-303). Stock MCP `Accept: application/json, text/event-stream`
 is accepted; the Worker always replies JSON. Only `tools/call` is
 payment-gated.
 
-**Session binding:** after pay, send the Worker-signed JWT from
-`X-TerraHash-Session-Token` on every later call. Production uses the
-durable `SESSION_LEDGER` object (`X402_SESSION_STORE_BACKEND=durable`);
-missing binding fail-closes. Live settle / registry forward still require
-CDP secrets + Keycloak + session signing keys — wrangler flags alone are
-not a sale authorization. Deploy remains Elvis-yes.
+**Per-call settle:** after pay, the Worker returns `PAYMENT-RESPONSE` for
+that call only. Do not send `X-TerraHash-Session-Token` (ignored if
+present). Production still declares the durable `SESSION_LEDGER` binding
+and `session-ledger-v1` migration for deploy safety; the request path does
+not debit the ledger. Live settle / registry forward still require CDP
+secrets + Keycloak + session signing keys — wrangler flags alone are not a
+sale authorization. Deploy remains Elvis-yes.

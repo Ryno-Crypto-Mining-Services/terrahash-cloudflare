@@ -1,7 +1,7 @@
 /**
  * Gate B1-analogue for paid MCP: Base mainnet + MAINNET_OPT_IN + C3/C4 flags
  * → unpaid POST /v1/paid/mcp/btc-insights returns 402 + PAYMENT-REQUIRED on
- * eip155:8453 with session Exact $0.01 (10000 atomic) vs ping $0.001.
+ * eip155:8453 with per-call Exact $0.005 (5000 atomic) vs ping $0.001.
  * No live settle.
  */
 
@@ -115,13 +115,13 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
       decoded.x402Version === 2 || decoded.x402Version === "2",
     ).toBeTruthy();
     expect(JSON.stringify(decoded)).toContain("eip155:8453");
-    expect(MAINNET_PAID_MCP_SESSION_PRICE).toBe("$0.01");
+    expect(MAINNET_PAID_MCP_SESSION_PRICE).toBe("$0.005");
     const accepts = decoded.accepts as Array<Record<string, unknown>>;
     expect(accepts.length).toBeGreaterThan(0);
     const accepted = accepts[0]!;
     expect(accepted.scheme).toBe("exact");
     expect(accepted.network).toBe("eip155:8453");
-    expect(accepted.amount).toBe("10000");
+    expect(accepted.amount).toBe("5000");
     expect(accepted.maxTimeoutSeconds).toBe(300);
     expect(String(accepted.asset).toLowerCase()).toBe(
       "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
@@ -204,7 +204,7 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
       response.headers.get("payment-required");
     const decoded = decodePaymentRequired(paymentRequired);
     const accepts = decoded.accepts as Array<Record<string, unknown>>;
-    expect(accepts[0]?.amount).toBe("10000");
+    expect(accepts[0]?.amount).toBe("5000");
     expect(accepts[0]?.network).toBe("eip155:8453");
     const body = (await response.json()) as {
       jsonrpc?: string;

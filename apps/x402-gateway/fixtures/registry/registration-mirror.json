@@ -7,7 +7,7 @@
       "kind": "mcp",
       "path": "/btc-insights",
       "gatewayPath": "/registry/btc-insights/",
-      "price": "$0.01",
+      "price": "$0.005",
       "canonical_artifact": "btc-insights-mcp.registration.json"
     },
     {

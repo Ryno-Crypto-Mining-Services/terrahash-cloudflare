@@ -98,7 +98,7 @@ export function sessionDeliverable(input: {
     kind: input.kind,
     slug: input.slug,
     status: input.status ?? "ok",
-    session: true,
+    session: false,
   };
 }
 

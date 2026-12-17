@@ -2,7 +2,7 @@
  * X402_MCP_EVENT_STREAM_CHALLENGE_200=true: unpaid tools/call whose Accept
  * includes text/event-stream returns HTTP 200 with the same payment tool
  * result and PAYMENT-REQUIRED header. Payment attempts stay on 402.
- * No live settle. Session price stays Exact $0.01 (10000 atomic).
+ * No live settle. Per-call price stays Exact $0.005 (5000 atomic).
  */
 
 import { SELF } from "cloudflare:test";
@@ -112,7 +112,7 @@ describe("event-stream unpaid tools/call challenge on HTTP 200", () => {
     const accepts = decoded.accepts as Array<Record<string, unknown>>;
     expect(accepts[0]?.scheme).toBe("exact");
     expect(accepts[0]?.network).toBe("eip155:8453");
-    expect(accepts[0]?.amount).toBe("10000");
+    expect(accepts[0]?.amount).toBe("5000");
     const body = (await response.json()) as {
       jsonrpc?: string;
       id?: number;

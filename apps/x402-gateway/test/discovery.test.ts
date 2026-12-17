@@ -36,6 +36,7 @@ import {
   PAID_MCP_BARE_HTTP_OUTPUT_EXAMPLE,
   PAID_MCP_BAZAAR_CATALOG_DESCRIPTIONS,
   PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
+  PAID_MCP_PER_CALL_PRICE_SENTENCE,
   PAID_PING_DESCRIPTION,
   paidMcpBareHttpServerDescription,
   paidMcpBazaarCatalogDescription,
@@ -159,7 +160,9 @@ describe("bazaar discovery metadata", () => {
     expect(input.type).toBe("mcp");
     expect(input.toolName).toBe(PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL);
     expect(input.transport).toBe("streamable-http");
-    expect(input.description).toBe(paidMcpBazaarCatalogDescription(tool!));
+    expect(input.description).toBe(
+      `${PAID_MCP_PER_CALL_PRICE_SENTENCE} ${paidMcpBazaarCatalogDescription(tool!)}`,
+    );
     expect(input.description).not.toBe(tool?.description);
     expect(input.inputSchema).toEqual(tool?.inputSchema);
     expect(input.example).toEqual(tool?.example);
@@ -675,7 +678,7 @@ describe("bazaar extension settle log", () => {
       expect(outputExample).toBeTruthy();
       const official = declareDiscoveryExtension({
         toolName: tool!.name,
-        description: paidMcpBazaarCatalogDescription(tool!),
+        description: `${PAID_MCP_PER_CALL_PRICE_SENTENCE} ${paidMcpBazaarCatalogDescription(tool!)}`,
         transport: "streamable-http",
         inputSchema: structuredClone(tool!.inputSchema),
         example: structuredClone(tool!.example),
@@ -746,18 +749,20 @@ describe("bazaar extension settle log", () => {
       [...toolNames].sort(),
     );
     expect(paidMcpChallengeResourceDescription(null)).toBe(
-      paidMcpBazaarCatalogDescription(
+      `${PAID_MCP_PER_CALL_PRICE_SENTENCE} ${paidMcpBazaarCatalogDescription(
         BTC_INSIGHTS_TOOLS.find(
           (tool) => tool.name === PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
         )!,
-      ),
+      )}`,
     );
     for (const tool of BTC_INSIGHTS_TOOLS) {
       const extension = paidMcpBtcInsightsBazaarExtensions(tool.name);
       const description = (
         extension.bazaar.info.input as { description?: string }
       ).description;
-      expect(description).toBe(paidMcpBazaarCatalogDescription(tool));
+      expect(description).toBe(
+        `${PAID_MCP_PER_CALL_PRICE_SENTENCE} ${paidMcpBazaarCatalogDescription(tool)}`,
+      );
       expect(paidMcpChallengeResourceDescription(tool.name)).toBe(description);
       expect(description?.startsWith("Use when")).toBe(false);
       expect(description?.toLowerCase().startsWith("use when")).toBe(false);

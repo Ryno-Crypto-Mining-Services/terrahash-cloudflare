@@ -25,6 +25,7 @@ import {
   createHeaderMockPaymentGate,
   handlePaidSessionRequest,
   resetFreeRateWindowForTests,
+  resetOpeningHopInflightForTests,
 } from "../src/session-handler";
 import { InMemorySessionStore } from "../src/session-store";
 import type { SessionStore } from "../src/session-store";
@@ -388,7 +389,7 @@ describe("overlay handshake via session handler", () => {
     expect(body.error).toBe("not_acceptable");
   });
 
-  it("combined Accept on unpaid tools/call still 402 with call_cap 10", async () => {
+  it("combined Accept on unpaid tools/call still 402 without session body", async () => {
     const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/btc-insights", {
         method: "POST",
@@ -409,9 +410,11 @@ describe("overlay handshake via session handler", () => {
       accepts?: { description?: string };
     };
     expect(body.error).toBe("payment_required");
-    expect(body.session?.call_cap).toBe(10);
+    expect(body.session).toBeUndefined();
     expect(body.accepts?.description).toBe(PAID_MCP_BTC_INSIGHTS_DESCRIPTION);
-    expect(body.accepts?.description).toContain("10 tool calls");
+    expect(body.accepts?.description).toContain(
+      "$0.005 USDC per tool call. Each tools/call requires its own payment.",
+    );
   });
 
   it("unknown tool name is still rejected before payment", async () => {
@@ -483,17 +486,21 @@ describe("overlay handshake via session handler", () => {
   });
 });
 
-describe("session of 10 tool calls", () => {
+describe("per-call paid tools/call", () => {
   beforeEach(() => {
     resetFreeRateWindowForTests();
+    resetOpeningHopInflightForTests();
   });
 
-  it("opening tools/call counts as call 1; 11th call is 402", async () => {
+  it("settles one payment; same digest is payment_already_used; new payment works", async () => {
     const store = new InMemorySessionStore();
+    let forwards = 0;
     const deps = {
       rows: [btcRow({ sessionCallCap: 10, sessionRateLimit: 60 })],
       store,
-      forwarder: mockForwarder(),
+      forwarder: mockForwarder(() => {
+        forwards += 1;
+      }),
       idpFor: () => mockIdp(),
       paymentGate: createHeaderMockPaymentGate(),
       sessionSigningKey: SIGNING_KEY,
@@ -506,7 +513,7 @@ describe("session of 10 tool calls", () => {
           Accept: COMBINED_ACCEPT,
           "Mcp-Method": "tools/call",
           "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-cap-10",
+            "eip155:84532:0xabc|tx:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-cap-10",
         },
         body: rpc("tools/call"),
       }),
@@ -514,67 +521,70 @@ describe("session of 10 tool calls", () => {
       deps,
     );
     expect(open?.status).toBe(200);
-    const token = open?.headers.get(SESSION_TOKEN_HEADER);
-    expect(token).toBeTruthy();
-    expect(open?.headers.get(SESSION_CALLS_REMAINING_HEADER)).toBe("9");
-    expect(open?.headers.get(SESSION_EXPIRES_AT_HEADER)).toMatch(
-      /^\d{4}-\d{2}-\d{2}T/,
-    );
-    const afterOpen = await store.getByIdempotency(
-      "idem-cap-10",
-      "eip155:84532:0xabc",
-      "mcp",
-      "btc-insights",
-      "$0.01",
-    );
-    expect(afterOpen?.callCount).toBe(1);
-    expect(afterOpen?.callCap).toBe(10);
+    expect(open?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(open?.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
+    expect(forwards).toBe(1);
 
-    for (let n = 2; n <= 10; n += 1) {
-      const next = await handlePaidSessionRequest(
-        new Request("https://worker.test/v1/paid/mcp/btc-insights", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            Accept: COMBINED_ACCEPT,
-            "Mcp-Method": "tools/call",
-            [SESSION_TOKEN_HEADER]: token as string,
-          },
-          body: rpc("tools/call"),
-        }),
-        `rid-call-${n}`,
-        deps,
-      );
-      expect(next?.status, `call ${n}`).toBe(200);
-    }
-    const eleventh = await handlePaidSessionRequest(
+    const same = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/btc-insights", {
         method: "POST",
         headers: {
           "content-type": "application/json",
           Accept: COMBINED_ACCEPT,
           "Mcp-Method": "tools/call",
-          [SESSION_TOKEN_HEADER]: token as string,
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-cap-10",
         },
         body: rpc("tools/call"),
       }),
-      "rid-call-11",
+      "rid-same",
       deps,
     );
-    expect(eleventh?.status).toBe(402);
-    expect(eleventh?.headers.get("PAYMENT-REQUIRED")).toBeNull();
-    const body = (await eleventh?.json()) as {
-      error?: string;
-      reason?: string;
-      session?: { call_cap?: number };
-    };
-    expect(body.error).toBe("payment_required");
-    expect(body.reason).toBe("session_call_cap_reached");
-    expect(body.session?.call_cap).toBe(10);
+    expect(same?.status).toBe(402);
+    const sameBody = (await same?.json()) as { reason?: string };
+    expect(sameBody.reason).toBe("payment_already_used");
+    expect(forwards).toBe(1);
+
+    const tokenOnly = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Accept: COMBINED_ACCEPT,
+          "Mcp-Method": "tools/call",
+          [SESSION_TOKEN_HEADER]: "ignored",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-token",
+      deps,
+    );
+    expect(tokenOnly?.status).toBe(402);
+    expect(forwards).toBe(1);
+
+    const fresh = await handlePaidSessionRequest(
+      new Request("https://worker.test/v1/paid/mcp/btc-insights", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Accept: COMBINED_ACCEPT,
+          "Mcp-Method": "tools/call",
+          "X-Mock-Payment":
+            "eip155:84532:0xabc|tx:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-cap-11",
+        },
+        body: rpc("tools/call"),
+      }),
+      "rid-fresh",
+      deps,
+    );
+    expect(fresh?.status).toBe(200);
+    expect(fresh?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(forwards).toBe(2);
   });
 
-  it("uses the durable store when configured", async () => {
+  it("paid tools/call persists spent paydigest on durable store", async () => {
     const store = createInMemoryDurableSessionStore();
+    const row = btcRow();
     const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/btc-insights", {
         method: "POST",
@@ -582,13 +592,13 @@ describe("session of 10 tool calls", () => {
           "content-type": "application/json",
           "Mcp-Method": "tools/call",
           "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|idem-durable",
+            "eip155:84532:0xabc|tx:0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|idem-durable",
         },
         body: rpc("tools/call"),
       }),
       "rid-durable",
       {
-        rows: [btcRow()],
+        rows: [row],
         store,
         forwarder: mockForwarder(),
         idpFor: () => mockIdp(),
@@ -597,38 +607,25 @@ describe("session of 10 tool calls", () => {
       },
     );
     expect(res?.status).toBe(200);
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
     const grant = await store.getByIdempotency(
       "idem-durable",
       "eip155:84532:0xabc",
       "mcp",
       "btc-insights",
-      "$0.01",
+      row.price,
     );
-    expect(grant?.callCount).toBe(1);
+    expect(grant).not.toBeNull();
+    expect(grant?.callCap).toBe(1);
+    expect(grant?.token).toBe("");
   });
 });
 
-describe("session error codes", () => {
+describe("session token ignored on per-call path", () => {
   beforeEach(() => {
     resetFreeRateWindowForTests();
+    resetOpeningHopInflightForTests();
   });
-
-  const TX =
-    "tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
-  function paidDeps(
-    store: SessionStore,
-    row: PaidRouteRow = btcRow({ sessionCallCap: 10, sessionRateLimit: 60 }),
-  ) {
-    return {
-      rows: [row],
-      store,
-      forwarder: mockForwarder(),
-      idpFor: () => mockIdp(),
-      paymentGate: createHeaderMockPaymentGate(),
-      sessionSigningKey: SIGNING_KEY,
-    };
-  }
 
   function toolsCall(headers: Record<string, string>): Request {
     return new Request("https://worker.test/v1/paid/mcp/btc-insights", {
@@ -643,32 +640,14 @@ describe("session error codes", () => {
     });
   }
 
-  async function openSession(
-    store: SessionStore,
-    idem: string,
-    row?: PaidRouteRow,
-  ): Promise<{ token: string; deps: ReturnType<typeof paidDeps> }> {
-    const deps = paidDeps(store, row);
-    const res = await handlePaidSessionRequest(
-      toolsCall({
-        "X-Mock-Payment": `eip155:84532:0xabc|${TX}|${idem}`,
-      }),
-      `rid-open-${idem}`,
-      deps,
-    );
-    expect(res?.status).toBe(200);
-    const token = res?.headers.get(SESSION_TOKEN_HEADER);
-    expect(token).toBeTruthy();
-    return { token: token as string, deps };
-  }
-
-  it("valid token with no grant is 401 session_unknown without PAYMENT-REQUIRED", async () => {
+  it("valid Layer B token alone is 402 payment_required", async () => {
     const claims = buildLayerBClaims({
       payerCaip10: "eip155:84532:0xabc",
       kind: "mcp",
       slug: "btc-insights",
       price: "$0.01",
-      settleRef: TX,
+      settleRef:
+        "tx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       grantId: "missing-grant",
       windowSeconds: 3600,
       cap: 10,
@@ -677,285 +656,63 @@ describe("session error codes", () => {
     const res = await handlePaidSessionRequest(
       toolsCall({ [SESSION_TOKEN_HEADER]: token }),
       "rid-unknown",
-      paidDeps(new InMemorySessionStore()),
-    );
-    expect(res?.status).toBe(401);
-    expect(res?.headers.get("PAYMENT-REQUIRED")).toBeNull();
-    const body = (await res!.json()) as {
-      error?: string;
-      calls_remaining?: number;
-      expires_at?: string;
-    };
-    expect(body.error).toBe("session_unknown");
-    expect(body.calls_remaining).toBe(0);
-    expect(body.expires_at).toBe(new Date(claims.exp * 1000).toISOString());
-  });
-
-  it("revoked grant is 401 session_revoked", async () => {
-    const store = new InMemorySessionStore();
-    const { token, deps } = await openSession(store, "idem-revoked");
-    const grant = await store.getByIdempotency(
-      "idem-revoked",
-      "eip155:84532:0xabc",
-      "mcp",
-      "btc-insights",
-      "$0.01",
-    );
-    expect(grant).not.toBeNull();
-    await store.revoke(grant!.jti);
-    const res = await handlePaidSessionRequest(
-      toolsCall({ [SESSION_TOKEN_HEADER]: token }),
-      "rid-revoked",
-      deps,
-    );
-    expect(res?.status).toBe(401);
-    expect(res?.headers.get("PAYMENT-REQUIRED")).toBeNull();
-    const body = (await res!.json()) as { error?: string };
-    expect(body.error).toBe("session_revoked");
-  });
-
-  it("grant price mismatch is 409 session_price_mismatch", async () => {
-    const store = new InMemorySessionStore();
-    const { token, deps } = await openSession(store, "idem-price");
-    const grant = await store.getByIdempotency(
-      "idem-price",
-      "eip155:84532:0xabc",
-      "mcp",
-      "btc-insights",
-      "$0.01",
-    );
-    expect(grant).not.toBeNull();
-    grant!.price = "$0.02";
-    const res = await handlePaidSessionRequest(
-      toolsCall({ [SESSION_TOKEN_HEADER]: token }),
-      "rid-price",
-      deps,
-    );
-    expect(res?.status).toBe(409);
-    expect(res?.headers.get("PAYMENT-REQUIRED")).toBeNull();
-    const body = (await res!.json()) as { error?: string };
-    expect(body.error).toBe("session_price_mismatch");
-  });
-
-  it("route price change on a still-valid token is 409 session_price_mismatch", async () => {
-    const store = new InMemorySessionStore();
-    const { token } = await openSession(store, "idem-route-price");
-    const res = await handlePaidSessionRequest(
-      toolsCall({ [SESSION_TOKEN_HEADER]: token }),
-      "rid-route-price",
-      paidDeps(
-        store,
-        btcRow({
-          sessionCallCap: 10,
-          sessionRateLimit: 60,
-          price: "$0.02",
-        }),
-      ),
-    );
-    expect(res?.status).toBe(409);
-    expect(res?.headers.get("PAYMENT-REQUIRED")).toBeNull();
-    const body = (await res!.json()) as {
-      error?: string;
-      calls_remaining?: number;
-    };
-    expect(body.error).toBe("session_price_mismatch");
-    expect(body.calls_remaining).toBe(0);
-  });
-
-  it("expired token at a former route price is 402 session_expired", async () => {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const claims = buildLayerBClaims({
-      payerCaip10: "eip155:84532:0xabc",
-      kind: "mcp",
-      slug: "btc-insights",
-      price: "$0.01",
-      settleRef: TX,
-      grantId: "expired-old-price",
-      windowSeconds: 10,
-      cap: 10,
-      nowSec: nowSec - 30,
-    });
-    const token = await signLayerBJwt(claims, SIGNING_KEY);
-    const res = await handlePaidSessionRequest(
-      toolsCall({ [SESSION_TOKEN_HEADER]: token }),
-      "rid-expired-price",
-      paidDeps(
-        new InMemorySessionStore(),
-        btcRow({
-          sessionCallCap: 10,
-          sessionRateLimit: 60,
-          price: "$0.02",
-        }),
-      ),
-    );
-    expect(res?.status).toBe(402);
-    const body = (await res!.json()) as { error?: string; reason?: string };
-    expect(body.error).toBe("payment_required");
-    expect(body.reason).toBe("session_expired");
-  });
-
-  it("expired token is 402 with reason session_expired", async () => {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const claims = buildLayerBClaims({
-      payerCaip10: "eip155:84532:0xabc",
-      kind: "mcp",
-      slug: "btc-insights",
-      price: "$0.01",
-      settleRef: TX,
-      grantId: "expired",
-      windowSeconds: 10,
-      cap: 10,
-      nowSec: nowSec - 30,
-    });
-    const token = await signLayerBJwt(claims, SIGNING_KEY);
-    const res = await handlePaidSessionRequest(
-      toolsCall({ [SESSION_TOKEN_HEADER]: token }),
-      "rid-expired",
-      paidDeps(new InMemorySessionStore()),
-    );
-    expect(res?.status).toBe(402);
-    const body = (await res!.json()) as { error?: string; reason?: string };
-    expect(body.error).toBe("payment_required");
-    expect(body.reason).toBe("session_expired");
-  });
-
-  it("invalid signature is 402 with reason session_invalid", async () => {
-    const claims = buildLayerBClaims({
-      payerCaip10: "eip155:84532:0xabc",
-      kind: "mcp",
-      slug: "btc-insights",
-      price: "$0.01",
-      settleRef: TX,
-      grantId: "badsig",
-      windowSeconds: 3600,
-      cap: 10,
-    });
-    const token = await signLayerBJwt(claims, SIGNING_KEY);
-    const tampered = `${token.slice(0, -4)}aaaa`;
-    const res = await handlePaidSessionRequest(
-      toolsCall({ [SESSION_TOKEN_HEADER]: tampered }),
-      "rid-badsig",
-      paidDeps(new InMemorySessionStore()),
-    );
-    expect(res?.status).toBe(402);
-    const body = (await res!.json()) as { error?: string; reason?: string };
-    expect(body.error).toBe("payment_required");
-    expect(body.reason).toBe("session_invalid");
-  });
-
-  it("rate limit is 429 session_rate_limited with Retry-After and no extra charge", async () => {
-    const store = new InMemorySessionStore();
-    const row = btcRow({ sessionCallCap: 10, sessionRateLimit: 1 });
-    const { token, deps } = await openSession(store, "idem-rate", row);
-    const afterOpen = await store.getByIdempotency(
-      "idem-rate",
-      "eip155:84532:0xabc",
-      "mcp",
-      "btc-insights",
-      "$0.01",
-    );
-    expect(afterOpen?.callCount).toBe(1);
-    const res = await handlePaidSessionRequest(
-      toolsCall({ [SESSION_TOKEN_HEADER]: token }),
-      "rid-rate",
-      deps,
-    );
-    expect(res?.status).toBe(429);
-    expect(res?.headers.get("Retry-After")).toBeTruthy();
-    expect(Number(res?.headers.get("Retry-After"))).toBeGreaterThan(0);
-    expect(res?.headers.get("PAYMENT-REQUIRED")).toBeNull();
-    const body = (await res!.json()) as { error?: string };
-    expect(body.error).toBe("session_rate_limited");
-    const afterRate = await store.getByIdempotency(
-      "idem-rate",
-      "eip155:84532:0xabc",
-      "mcp",
-      "btc-insights",
-      "$0.01",
-    );
-    expect(afterRate?.callCount).toBe(1);
-  });
-
-  it("new payment after call-cap exhaustion opens a fresh grant; same digest does not", async () => {
-    const store = new InMemorySessionStore();
-    const row = btcRow({ sessionCallCap: 1, sessionRateLimit: 60 });
-    const { token, deps } = await openSession(store, "idem-cap-old", row);
-    const capped = await handlePaidSessionRequest(
-      toolsCall({ [SESSION_TOKEN_HEADER]: token }),
-      "rid-cap",
-      deps,
-    );
-    expect(capped?.status).toBe(402);
-    const capBody = (await capped!.json()) as { reason?: string };
-    expect(capBody.reason).toBe("session_call_cap_reached");
-
-    const replaySame = await handlePaidSessionRequest(
-      toolsCall({
-        [SESSION_TOKEN_HEADER]: token,
-        "X-Mock-Payment": `eip155:84532:0xabc|${TX}|idem-cap-old`,
-      }),
-      "rid-cap-replay",
-      deps,
-    );
-    expect(replaySame?.status).toBe(402);
-    const replayBody = (await replaySame!.json()) as { reason?: string };
-    expect(replayBody.reason).toBe("session_call_cap_reached");
-    const oldGrant = await store.getByIdempotency(
-      "idem-cap-old",
-      "eip155:84532:0xabc",
-      "mcp",
-      "btc-insights",
-      "$0.01",
-    );
-    expect(oldGrant?.callCount).toBe(1);
-
-    const fresh = await handlePaidSessionRequest(
-      toolsCall({
-        [SESSION_TOKEN_HEADER]: token,
-        "X-Mock-Payment": `eip155:84532:0xabc|${TX}|idem-cap-new`,
-      }),
-      "rid-cap-new",
-      deps,
-    );
-    expect(fresh?.status).toBe(200);
-    const newToken = fresh?.headers.get(SESSION_TOKEN_HEADER);
-    expect(newToken).toBeTruthy();
-    expect(newToken).not.toBe(token);
-    expect(fresh?.headers.get(SESSION_CALLS_REMAINING_HEADER)).toBe("0");
-    const newGrant = await store.getByIdempotency(
-      "idem-cap-new",
-      "eip155:84532:0xabc",
-      "mcp",
-      "btc-insights",
-      "$0.01",
-    );
-    expect(newGrant?.jti).not.toBe(oldGrant?.jti);
-    expect(newGrant?.callCount).toBe(1);
-  });
-
-  it("ledger unavailable on session reuse is 503 session_ledger_unavailable", async () => {
-    const inner = new InMemorySessionStore();
-    const { token } = await openSession(inner, "idem-ledger");
-    const store: SessionStore = {
-      getByJti: async () => {
-        throw new SessionStoreUnavailableError("test ledger down");
+      {
+        rows: [btcRow()],
+        store: new InMemorySessionStore(),
+        forwarder: mockForwarder(),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
       },
-      getByIdempotency: (...args) => inner.getByIdempotency(...args),
-      put: (input) => inner.put(input),
-      increment: (...args) => inner.increment(...args),
-      release: (...args) => inner.release(...args),
-      clearReservation: (...args) => inner.clearReservation(...args),
-      revoke: (jti) => inner.revoke(jti),
+    );
+    expect(res?.status).toBe(402);
+    const body = (await res!.json()) as { error?: string; reason?: string };
+    expect(body.error).toBe("payment_required");
+  });
+
+  it("ledger unavailable fail-closes 503 on paid open", async () => {
+    const boom: SessionStore = {
+      getByJti: async () => {
+        throw new Error("boom");
+      },
+      getByIdempotency: async () => {
+        throw new Error("boom");
+      },
+      put: async () => {
+        throw new Error("boom");
+      },
+      increment: async () => {
+        throw new Error("boom");
+      },
+      release: async () => {
+        throw new Error("boom");
+      },
+      clearReservation: async () => {
+        throw new Error("boom");
+      },
+      revoke: async () => {
+        throw new Error("boom");
+      },
     };
     const res = await handlePaidSessionRequest(
-      toolsCall({ [SESSION_TOKEN_HEADER]: token }),
+      toolsCall({
+        "X-Mock-Payment":
+          "eip155:84532:0xabc|tx:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|idem-ledger",
+      }),
       "rid-ledger",
-      paidDeps(store),
+      {
+        rows: [btcRow()],
+        store: boom,
+        forwarder: mockForwarder(),
+        idpFor: () => mockIdp(),
+        paymentGate: createHeaderMockPaymentGate(),
+        sessionSigningKey: SIGNING_KEY,
+      },
     );
     expect(res?.status).toBe(503);
-    expect(res?.headers.get("PAYMENT-REQUIRED")).toBeNull();
     const body = (await res!.json()) as { error?: string };
-    expect(body.error).toBe("session_ledger_unavailable");
+    expect(body.error).toBe("session_store_unavailable");
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
   });
 });
 

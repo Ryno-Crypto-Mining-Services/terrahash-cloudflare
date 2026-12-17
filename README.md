@@ -15,6 +15,10 @@ cluster infrastructure remains outside this repository.
 
 `apps/edge-gateway` implements `GET /healthz` and a harmless `GET /demo.json`
 example, plus an optional allowlisted Autopilot origin proxy when configured.
+Paid MCP `tools/call` on `POST /v1/paid/mcp/btc-insights` is Exact **$0.005**
+(5000 atomic USDC) per call — no session token. See
+[`docs/x402-gateway.md`](docs/x402-gateway.md).
+
 `apps/x402-gateway` replaces the legacy `terrahash-x402-worker-production`
 Worker. Default mode is a health stub (`X402_SETTLE_MODE=stub`). Interim
 **Coinbase CDP Path B** can arm `GET /v1/paid/ping` (no Bazaar listing metadata)

@@ -177,7 +177,8 @@ describe("x402 gateway Worker (settle armed, entitlement misconfigured)", () => 
     );
 
     expect(paid.status).toBe(200);
-    expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(paid.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
     expect(settleCalls).toBeGreaterThanOrEqual(1);
     expect(registryHits).toBeGreaterThanOrEqual(1);
   });

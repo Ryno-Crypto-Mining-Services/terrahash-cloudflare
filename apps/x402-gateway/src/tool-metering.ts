@@ -1,22 +1,18 @@
 /**
- * Elvis metering decision (2026-12-14).
+ * Elvis metering decision (2026-12-16): per-call Exact settle.
  *
  * `CHARGE_ANY_DISPATCHED_CALL` defaults to false: a dispatched tools/call that
  * returns a JSON-RPC error or `isError: true` result in the validation or
- * upstream-unavailable category does not consume a session call and does not
- * settle the opening payment. Successful tool results are still charged.
- * Rate-limit stamps are kept on that refund.
- *
- * `UNCHARGED_FAILURE_CAP` is the per-session cap on those uncharged failures
- * (default 10). Once a session reaches the cap, further failures of that kind
- * are charged like successful calls: the unit is kept, and an opening call
- * settles. Flip `CHARGE_ANY_DISPATCHED_CALL` to true to charge every
- * dispatched call, which is the previous behavior.
+ * upstream-unavailable category does not settle that payment while under
+ * `UNCHARGED_FAILURE_CAP` (durable claim per paydigest). Past the cap, those
+ * results settle like any other dispatch. Successful tool results always
+ * settle their own payment. Session call caps are not product meters; the
+ * ledger only records spent paydigests and uncharged claims.
  */
 
 export const CHARGE_ANY_DISPATCHED_CALL = false;
 
-/** Free validation / upstream-unavailable failures allowed per session. */
+/** Max uncharged refundable failures per paydigest before settle. */
 export const UNCHARGED_FAILURE_CAP = 10;
 
 export type RefundableToolCategory = "validation" | "upstream-unavailable";
@@ -55,9 +51,8 @@ export function paidMcpMeteringSentence(): string {
     return "Every dispatched tool call is charged, including validation and upstream errors.";
   }
   return (
-    "Validation and upstream-unavailable tool errors are not charged and do not settle the opening payment, " +
-    `up to ${unchargedFailureCap()} uncharged failures per session; further failures of that kind are charged like successful calls. ` +
-    "Rate-limit stamps are kept on every attempt."
+    "Validation and upstream-unavailable tool errors are not charged while under the per-payment uncharged cap; " +
+    "past that cap they settle. Every other dispatched tools/call settles its own payment."
   );
 }
 

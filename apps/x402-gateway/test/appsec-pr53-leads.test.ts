@@ -321,7 +321,7 @@ describe("Bugbot — put winner JWT matches stored jti", () => {
       jti: "jti-winner",
       token: "",
       settleRef:
-        "tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "tx:0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
       payer: "eip155:84532:0xabc",
       slug: "dummy-fixture",
       kind: "mcp",
@@ -369,7 +369,7 @@ describe("Bugbot — put winner JWT matches stored jti", () => {
           "content-type": "application/json",
           "Mcp-Method": "tools/call",
           "X-Mock-Payment":
-            "eip155:84532:0xabc|tx:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-race",
+            "eip155:84532:0xabc|tx:0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|idem-race",
         },
         body: JSON.stringify({
           jsonrpc: "2.0",
@@ -426,18 +426,8 @@ describe("Bugbot — put winner JWT matches stored jti", () => {
       },
     );
     expect(res?.status).toBe(200);
-    const token = res?.headers.get(SESSION_TOKEN_HEADER);
-    expect(token).toBeTruthy();
-    const verified = await verifyLayerBJwt(
-      token!,
-      signingKey,
-      { kind: "mcp", slug: "dummy-fixture", price: "$0.01" },
-      Math.floor(Date.now() / 1000),
-    );
-    expect(verified.ok).toBe(true);
-    if (verified.ok) {
-      expect(verified.claims.jti).toBe("jti-winner");
-    }
+    expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(res?.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
   });
 });
 

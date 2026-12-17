@@ -135,26 +135,15 @@ describe("AppSec PR #85 L4 — token-path forward throw is 502", () => {
     resetFreeRateWindowForTests();
   });
 
-  it("existing session forward throw returns 502 with same session token", async () => {
+  it("paid hop forward throw returns 502 without session token", async () => {
     const store = new InMemorySessionStore();
-    let calls = 0;
     const forwarder: UpstreamForwarder = {
       forward: async () => {
-        calls += 1;
-        if (calls === 1) {
-          return new Response(
-            JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }),
-            {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            },
-          );
-        }
         throw new Error("token-path boom");
       },
     };
 
-    const open = await handlePaidSessionRequest(
+    const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
         method: "POST",
         headers: {
@@ -175,38 +164,13 @@ describe("AppSec PR #85 L4 — token-path forward throw is 502", () => {
         sessionSigningKey: SIGNING_KEY,
       },
     );
-    expect(open!.status).toBe(200);
-    const token = open!.headers.get(SESSION_TOKEN_HEADER);
-    expect(token).toBeTruthy();
-
-    const reuse = await handlePaidSessionRequest(
-      new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "Mcp-Method": "tools/call",
-          [SESSION_TOKEN_HEADER]: token!,
-        },
-        body: rpc("tools/call"),
-      }),
-      "rid-l4-reuse",
-      {
-        rows: [enabledRow()],
-        store,
-        forwarder,
-        idpFor: () => mockIdp(),
-        paymentGate: createHeaderMockPaymentGate(),
-        sessionSigningKey: SIGNING_KEY,
-      },
-    );
-
-    expect(reuse!.status).toBe(502);
-    expect(reuse!.headers.get(SESSION_TOKEN_HEADER)).toBe(token);
-    const body = (await reuse!.json()) as {
+    expect(res!.status).toBe(502);
+    expect(res!.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    const body = (await res!.json()) as {
       error?: string;
       session_issued?: boolean;
     };
     expect(body.error).toBe("upstream_error");
-    expect(body.session_issued).toBe(true);
+    expect(body.session_issued).toBeFalsy();
   });
 });

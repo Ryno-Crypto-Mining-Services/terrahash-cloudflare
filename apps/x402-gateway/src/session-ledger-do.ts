@@ -1,12 +1,19 @@
 /**
  * Session ledger Durable Object (production binding `SESSION_LEDGER`).
  *
+ * Per-call Exact settle no longer uses this ledger as a product session
+ * meter (no Layer B JWTs, call-cap increments, or rate-limit windows for
+ * buyers). It still records spent paydigests (`put` / `getByIdempotency`)
+ * and opening uncharged-failure claims so replays cannot hop the registry
+ * from another isolate. Keep this class and the `session-ledger-v1`
+ * migration — do not remove.
+ *
  * Extends `cloudflare:workers` DurableObject and calls `super(ctx, env)` so
  * the SQLite-backed class matches the current runtime contract. Unit tests
  * alias that module to a Node stub (see vitest unit project).
  *
- * Production wrangler pins SESSION_LEDGER + X402_SESSION_STORE_BACKEND=durable.
- * Local/staging stay memory. Missing binding or RPC still fail-closes.
+ * Production wrangler may still pin SESSION_LEDGER +
+ * X402_SESSION_STORE_BACKEND=durable. Local/staging stay memory.
  *
  * AppSec (PR #53):
  * - L1: persisted grants never include Layer B bearer JWTs; expired rows are

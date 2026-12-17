@@ -100,7 +100,7 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
     expect(body.error).toBe("payment_required");
     expect(body.accepts?.resource).toBe("/v1/paid/mcp/btc-insights");
     expect(body.accepts?.network).toBe("eip155:84532");
-    expect(body.accepts?.price).toBe("$0.01");
+    expect(body.accepts?.price).toBe("$0.005");
     expect(response.headers.get("X-Request-ID")).toBeTruthy();
   });
 
@@ -125,7 +125,7 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
     expect(body.error).toBe("payment_required");
     expect(body.accepts?.resource).toBe("/v1/paid/mcp/btc-insights");
     expect(body.accepts?.network).toBe("eip155:84532");
-    expect(body.accepts?.price).toBe("$0.01");
+    expect(body.accepts?.price).toBe("$0.005");
     expect(response.headers.get("X-Request-ID")).toBeTruthy();
   });
 
@@ -487,9 +487,12 @@ describe("x402 gateway Worker (staging paid MCP btc-insights)", () => {
       const body = (await call.json()) as {
         session?: { call_cap?: number };
         accepts?: { description?: string };
+        reason?: string;
       };
-      expect(body.session?.call_cap).toBe(10);
-      expect(body.accepts?.description).toContain("10 tool calls");
+      expect(body.session).toBeUndefined();
+      expect(body.accepts?.description).toContain(
+        "$0.005 USDC per tool call. Each tools/call requires its own payment.",
+      );
       expect(registryHits).toBe(0);
       expect(tokenProbes).toHaveLength(1);
     } finally {

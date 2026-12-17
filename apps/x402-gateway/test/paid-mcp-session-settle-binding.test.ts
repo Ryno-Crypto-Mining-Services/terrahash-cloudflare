@@ -208,7 +208,8 @@ describe("x402 gateway Worker (settle + REGISTRY_GATEWAY binding)", () => {
     await waitOnExecutionContext(paidCtx);
 
     expect(paid.status).toBe(200);
-    expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeTruthy();
+    expect(paid.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+    expect(paid.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
     expect(settleCalls).toBeGreaterThanOrEqual(1);
     expect(intakePosts).toBe(1);
     expect(publicRegistryHits).toBe(0);

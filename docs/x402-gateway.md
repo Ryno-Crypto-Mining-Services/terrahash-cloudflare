@@ -125,22 +125,16 @@ IdP mint). When session settle is armed with CDP secrets, session-opening
 report Autopilot entitlement via `onGrantCreated` when
 `X402_ENTITLEMENT_REPORT_ENABLED=true`.
 
-**Pricing and metering:** `$0.01` USDC (10_000 atomic) buys a **1-hour
-session of 10 tool calls** (`$0.001` per successful call). A dispatched
-tools/call that returns a JSON-RPC validation or upstream-unavailable error
-does not consume a call and does not settle the opening payment, up to 10
-uncharged failures per session (`UNCHARGED_FAILURE_CAP`). Further failures
-of that kind are charged like successful calls (the unit is kept and an
-opening payment settles). Rate-limit stamps stay on those refunds. Other
-dispatched errors, including HTTP 4xx/5xx after the hop is sent and
-unreadable bodies, stay charged. The opening successful `tools/call` counts
-as call 1; the 11th successful call in the window is a fresh 402 with
-`reason: session_call_cap_reached` (a new Exact payment opens a new grant;
-replaying the exhausted paydigest does not). Invalid arguments are rejected
-with HTTP 400 JSON-RPC `-32602` before payment or a reservation, so they
-never consume a call. Do **not** lower the Exact amount to `$0.001` — that
-collides with diagnostic ping under the unique-amount guard. Product settle
-at `$0.01` stays disabled beside session.
+**Pricing and metering:** `$0.005` USDC (5_000 atomic) per `tools/call`.
+Each paid call requires its own Exact payment. A dispatched tools/call that
+returns a JSON-RPC validation or upstream-unavailable error does not settle
+that payment; every other dispatched call settles its own payment. There is
+no session token, call cap, or session ledger debit. Replaying a spent
+paydigest returns 402 with `reason: payment_already_used` and does not
+forward again. Invalid arguments are rejected with HTTP 400 JSON-RPC
+`-32602` before payment, so they never settle. Do **not** lower the Exact
+amount to `$0.001` — that collides with diagnostic ping under the
+unique-amount guard. Product settle at `$0.01` stays distinct from paid MCP.
 
 **Free handshake:** overlay (`allowFreeForward=false`) never proxies unpaid
 `initialize` / `tools/list` / `ping` / `notifications/initialized` to the
@@ -151,29 +145,28 @@ real `inputSchema`, `outputSchema`, and description from
 `Accept: application/json, text/event-stream`; the Worker accepts that
 combined header (and `application/json` / `application/*` / `*/*` / absent)
 and always replies `Content-Type: application/json`. SSE-only Accept is
-**406**. Base mainnet session challenge/settle opens only when
-`X402_MAINNET_OPT_IN=true`; the overlay pins session Exact to `$0.01`
-(10_000 atomic USDC). Diagnostic ping stays Exact-distinct at `$0.001`.
+**406**. Base mainnet paid MCP challenge/settle opens only when
+`X402_MAINNET_OPT_IN=true`; the overlay pins Exact to `$0.005`
+(5_000 atomic USDC). Diagnostic ping stays Exact-distinct at `$0.001`.
 
 **Gate 2 arming — Exact price collision:** Exact EVM authorizations bind
-amount+payTo, not resource URL. Session settle fail-closes (**503**) when the
-session row shares an Exact USD amount with any other Path B settle SKU:
+amount+payTo, not resource URL. Paid MCP settle fail-closes (**503**) when the
+btc-insights row shares an Exact USD amount with any other Path B settle SKU:
 
 - **Diagnostic ping** (`X402_PRICE`, always settle-registered when Path B is
   armed) — keep at `$0.001` (staging and mainnet Path B).
 - **HTTP product** (`X402_PRODUCT_PRICE`) when product dual flags are on —
-  product is `$0.01`, same Exact as `btc-insights` session — do not arm product
-  settle beside session settle.
+  product is `$0.01`, distinct from paid MCP `$0.005`.
 
 Before enabling `X402_PAID_MCP_SESSION_SETTLE_ENABLED`, keep ping Exact-distinct
-from session (`$0.01` / 10000 atomic). Clients should echo the
+from paid MCP (`$0.005` / 5000 atomic). Clients should echo the
 `PAYMENT-REQUIRED` `resource.url`. With no `?tool=` that URL is the request
 origin plus `/v1/paid/mcp/btc-insights` and the bazaar block is HTTP POST
 JSON. With `?tool=<toolName>` the URL includes that query and the block is
 the per-tool MCP entry; a payment for one tool's `?tool=` resource cannot
-open another tool. Legacy `mcp://tool/<toolName>` and an in-flight
+pay another tool. Legacy `mcp://tool/<toolName>` and an in-flight
 `#<toolName>` URL are still accepted on that same condition. The gateway
-also accepts the absolute HTTP session URL with no query and no fragment
+also accepts the absolute HTTP URL with no query and no fragment
 for any allowlisted tool on the path. The bare path still serves
 `initialize` and `tools/list`. Path-only `resource.url` is rejected. The
 facilitator `EXTENSION-RESPONSES` header is logged after settle and is not
@@ -188,22 +181,20 @@ short-lived RS256 `client_assertion` (unique `jti`) per token request from
 `client_assertion_type`; single-use `jti`). See
 [`docs/handoff/x402-registry-ansible.md`](./handoff/x402-registry-ansible.md).
 
-**Layer B:** Worker-signed session JWT (`x402.session:<kind>:<slug>`); never
-forwarded upstream. Counters keyed by `jti`. After a successful opening
-`tools/call`, the Worker returns that JWT in `X-TerraHash-Session-Token`
-plus metering headers `X-TerraHash-Session-Calls-Remaining` and
-`X-TerraHash-Session-Expires-At` (ISO 8601). The client must send the same
-session header as a **bearer token on every later call** in the session; the
-Worker verifies the signature, `jti`, slug, and price, then increments the
-durable call counter. Do not treat the JWT as an MCP `Mcp-Session-Id` (that
-header is stripped both ways).
+**Layer B (retired on the request path):** The Worker no longer mints or
+accepts `X-TerraHash-Session-Token` for paid MCP. Each `tools/call` needs a
+fresh Exact payment. `X-TerraHash-Session-Token` is ignored if present.
+Do not treat any leftover JWT as an MCP `Mcp-Session-Id` (that header is
+stripped both ways). The `SESSION_LEDGER` Durable Object binding and
+`session-ledger-v1` migration remain in wrangler for deploy safety; the
+request path does not debit the ledger. Do not delete the migration or
+class on the next deploy.
 
-### Session error codes
+### Paid call errors
 
-A Layer B token that is correctly signed and unexpired but has no matching
-grant (or a revoked / wrong-price grant) is **not** a 402. Auto-paying
-clients must not treat those as “buy another session.” Call-cap exhaustion
-and an expired/invalid token still invite a new Exact payment via 402.
+Unpaid or spent-payment `tools/call` challenges with HTTP 402
+`payment_required`. A spent paydigest returns `reason: payment_already_used`.
+Leftover Layer B tokens are ignored and challenge like unpaid requests.
 
 | Situation                                                            | HTTP    | Body                                                                                                                     | `PAYMENT-REQUIRED`                                                |
 | -------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |

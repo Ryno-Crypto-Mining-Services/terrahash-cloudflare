@@ -4,17 +4,17 @@
   "verifiedDate": "2026-12-15",
   "promptHash": "e75513a9d0dc385711d43f258cf8ca2eee801ca35b352d4a7eeb58ef8ddb0c06",
   "files": {
-    "README.md": "ae920bfe7b36ae5744c66fb21d53f9603df0a13338dba6ad7915c1cc3d3a2c44",
+    "README.md": "8aeb5e28478745c5e2e26f27647cb807e062f46b581a3dcb98267cf77d095d14",
     "docs/chatgpt.md": "46ca8d059f6f7cb8f8603f70144f7ae777e7532479f09d1db1383c182e9e872b",
     "docs/endpoints.md": "5aa8ca3bed60b4c1765d0c433b0436552eb7c67100b9585f280044de3a42a959",
     "docs/grok.md": "60460d8782b9628274e568605acf376140d1a1a74a2f8915e7ce74944adf4aac",
     "docs/hermes.md": "f9c7727b115378838118541249117d275659f12361e3d3e937728c5fcadc3f49",
     "docs/hosts.md": "28f6b2e7f6d70fc6d310dbc86eaf27a1d4b0c7f418169415f9715ed808801d08",
     "docs/openclaw.md": "fd6ed485b0e42c3a94dfaaabefb385f083d08a97fe857a1a9da9efda4f34645c",
-    "docs/production-endpoints.md": "229fa568fc6e60040022e45100df745b28eb10fd69fcd0e2e762e269a2b296cf",
+    "docs/production-endpoints.md": "3c85cef2e9ff5e5cd36ca85d03a81b1261df255b4f2705cf1875d3c9b25f6da5",
     "docs/protocol-pins.md": "ea35128105139d7cc796ac1b84d17d28a977e49b264bd31b269214cb10773a52",
     "docs/security-and-provenance.md": "6fdd3a5a60280287a4a8dfb87047f3a4811f47b45743a65de858a801cbcc8103",
-    "docs/x402-wallet.md": "2ca93dbb8f85f31086bbade32e0dae31aafe01967b3e683db497536a2959cb5b",
+    "docs/x402-wallet.md": "2e8662dfe3ed4e222f9958231a2b2c55c472cd687b34f2948881007f5e193d8f",
     "plugins/terrahash-autopilot/pyproject.toml": "2aec746232a22f0309be838da0dbde431e351ce0d137a1f4dc8ce27886e24ea9"
   }
 }
