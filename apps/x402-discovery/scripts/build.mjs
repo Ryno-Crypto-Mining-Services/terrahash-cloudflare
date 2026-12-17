@@ -1478,7 +1478,8 @@ export const BUILD_META = ${JSON.stringify(
     ) + "\n",
   );
 
-  // Keep generated artifacts prettier-clean so `npm run format:check` stays green.
+  // Keep generated + rewritten content artifacts prettier-clean so
+  // `npm run format:check` stays green after discovery build.
   const prettier = spawnSync(
     process.execPath,
     [
@@ -1486,6 +1487,8 @@ export const BUILD_META = ${JSON.stringify(
       "--write",
       routesPath,
       manifestPath,
+      join(root, "content/services.json"),
+      join(root, "content/tools/btc-insights-tools.json"),
     ],
     { stdio: "inherit" },
   );

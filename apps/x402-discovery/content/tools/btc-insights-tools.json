@@ -49,9 +49,7 @@
     {
       "name": "get_braiins_spot_bars",
       "description": "Use when you need public Braiins Hashpower spot OHLC bars. interval is\nrequired. The tool name uses bars; the upstream path is GET /v2/spot/ohlc.",
-      "required": [
-        "interval"
-      ],
+      "required": ["interval"],
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -79,9 +77,7 @@
             "description": "Maximum number of bars. Upstream defaults to 100; values above 1000 are capped at 1000."
           }
         },
-        "required": [
-          "interval"
-        ],
+        "required": ["interval"],
         "type": "object"
       },
       "example": {
@@ -123,28 +119,19 @@
           "currency_type": {
             "default": "USD",
             "description": "Denomination of the book and of the spot hashprice.",
-            "enum": [
-              "BTC",
-              "USD"
-            ],
+            "enum": ["BTC", "USD"],
             "type": "string"
           },
           "duration": {
             "default": "MONTHLY",
             "description": "Duration book: MONTHLY quotes MMYY contracts, DAYS quotes D-prefixed tenors.",
-            "enum": [
-              "MONTHLY",
-              "DAYS"
-            ],
+            "enum": ["MONTHLY", "DAYS"],
             "type": "string"
           },
           "type": {
             "default": "STANDARD",
             "description": "Payment book: STANDARD settles at expiry, UPFRONT pays notional at trade.",
-            "enum": [
-              "STANDARD",
-              "UPFRONT"
-            ],
+            "enum": ["STANDARD", "UPFRONT"],
             "type": "string"
           }
         },
@@ -167,13 +154,7 @@
           "currency_type": {
             "default": "BTC",
             "description": "Pool currency to report on.",
-            "enum": [
-              "BTC",
-              "LTC",
-              "DOGE",
-              "SC",
-              "ZEC"
-            ],
+            "enum": ["BTC", "LTC", "DOGE", "SC", "ZEC"],
             "type": "string"
           }
         },
