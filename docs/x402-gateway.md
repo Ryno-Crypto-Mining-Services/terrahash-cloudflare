@@ -167,15 +167,17 @@ session row shares an Exact USD amount with any other Path B settle SKU:
 
 Before enabling `X402_PAID_MCP_SESSION_SETTLE_ENABLED`, keep ping Exact-distinct
 from session (`$0.01` / 10000 atomic). Clients should echo the
-`PAYMENT-REQUIRED` `resource.url`, which is the request origin plus
-`/v1/paid/mcp/btc-insights?tool=<toolName>` and must name the tool in that
-`tools/call`. A payment for one tool's `?tool=` resource cannot open another
-tool. Legacy `mcp://tool/<toolName>` and an in-flight `#<toolName>` URL are
-still accepted on that same condition. The gateway also accepts the absolute
-HTTP session URL with no query and no fragment for any allowlisted tool on
-the path. The bare path still serves `initialize` and `tools/list`. Path-only
-`resource.url` is rejected. The facilitator `EXTENSION-RESPONSES` header is
-logged after settle and is not copied onto the buyer response.
+`PAYMENT-REQUIRED` `resource.url`. With no `?tool=` that URL is the request
+origin plus `/v1/paid/mcp/btc-insights` and the bazaar block is HTTP POST
+JSON. With `?tool=<toolName>` the URL includes that query and the block is
+the per-tool MCP entry; a payment for one tool's `?tool=` resource cannot
+open another tool. Legacy `mcp://tool/<toolName>` and an in-flight
+`#<toolName>` URL are still accepted on that same condition. The gateway
+also accepts the absolute HTTP session URL with no query and no fragment
+for any allowlisted tool on the path. The bare path still serves
+`initialize` and `tools/list`. Path-only `resource.url` is rejected. The
+facilitator `EXTENSION-RESPONSES` header is logged after settle and is not
+copied onto the buyer response.
 
 **Layer A:** Keycloak `client_credentials` as `x402-worker-mcp` /
 `x402-worker-agent` (path-scoped `mcp-servers-restricted/*` only; realm/host
@@ -228,8 +230,9 @@ not surface that tool result. A generic client opts into the **same
 body** on HTTP **200** with request header `X-X402-MCP-Result: 200` or
 query `?challenge=mcp` (exact value `mcp`). That query may stand alone
 or sit beside the tool as `?tool=<name>&challenge=mcp` or
-`?challenge=mcp&tool=<name>`. The `PAYMENT-REQUIRED` resource URL stays
-`?tool=<name>`, and the header stays on the 200 response, so a client
+`?challenge=mcp&tool=<name>`. The `PAYMENT-REQUIRED` resource URL is the
+bare session URL when `?tool=` is absent, and `?tool=<name>` when that
+query is present. The header stays on the 200 response, so a client
 that understands x402 can still pay. The
 opt-in applies to this tools/call tool-result challenge. Empty POST,
 GET, HEAD, and other RPC methods stay **402** with `payment_required`

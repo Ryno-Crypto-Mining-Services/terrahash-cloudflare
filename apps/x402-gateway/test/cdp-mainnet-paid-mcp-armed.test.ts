@@ -8,7 +8,10 @@
 import { SELF } from "cloudflare:test";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { resetSessionCdpServerCacheForTests } from "../src/cdp-session-gate";
-import { paidMcpChallengeResourceDescription } from "../src/discovery";
+import {
+  PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
+  paidMcpChallengeResourceDescription,
+} from "../src/discovery";
 import { MAINNET_PAID_MCP_SESSION_PRICE } from "../src/env";
 import { resetKeycloakClientCacheForTests } from "../src/index";
 
@@ -149,11 +152,16 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
     expect(body.result?.structuredContent).toEqual(decoded);
     expect(body.result?.content?.[0]?.text).toBe(JSON.stringify(decoded));
     const resource = decoded.resource as { description?: string; url?: string };
-    expect(resource.url).toBe(
-      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_overview",
-    );
+    expect(resource.url).toBe("https://worker.test/v1/paid/mcp/btc-insights");
+    expect(
+      (
+        decoded.extensions as {
+          bazaar?: { info?: { input?: { type?: string } } };
+        }
+      )?.bazaar?.info?.input?.type,
+    ).toBe("http");
     expect(String(resource.description)).toBe(
-      paidMcpChallengeResourceDescription("get_network_overview"),
+      paidMcpChallengeResourceDescription(PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL),
     );
     expect(String(resource.description).startsWith("Use when")).toBe(false);
   });
@@ -181,9 +189,14 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
     });
   }
 
+  const bareResourceUrl = "https://worker.test/v1/paid/mcp/btc-insights";
+  const overviewToolUrl =
+    "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_overview";
+
   async function expectPaymentToolResult(
     response: Response,
     status: number,
+    resourceUrl: string = bareResourceUrl,
   ): Promise<void> {
     expect(response.status).toBe(status);
     expect(response.headers.get("content-type") ?? "").toContain(
@@ -213,10 +226,19 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
     expect(body.result?.structuredContent).toEqual(decoded);
     expect(body.result?.content?.[0]?.text).toBe(JSON.stringify(decoded));
     const resource = decoded.resource as { url?: string };
-    expect(resource.url).toBe(
-      "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_overview",
-    );
+    expect(resource.url).toBe(resourceUrl);
     expect(resource.url).not.toContain("challenge=");
+    const input = (
+      decoded.extensions as {
+        bazaar?: { info?: { input?: { type?: string; toolName?: string } } };
+      }
+    )?.bazaar?.info?.input;
+    if (resourceUrl.includes("?tool=")) {
+      expect(input?.type).toBe("mcp");
+      expect(input?.toolName).toBe("get_network_overview");
+    } else {
+      expect(input?.type).toBe("http");
+    }
   }
 
   it("returns HTTP 200 for the same tool result when X-X402-MCP-Result is 200", async () => {
@@ -236,11 +258,11 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
     const besideTool = await postToolsCall(
       "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_overview&challenge=mcp",
     );
-    await expectPaymentToolResult(besideTool, 200);
+    await expectPaymentToolResult(besideTool, 200, overviewToolUrl);
     const challengeFirst = await postToolsCall(
       "https://worker.test/v1/paid/mcp/btc-insights?challenge=mcp&tool=get_network_overview",
     );
-    await expectPaymentToolResult(challengeFirst, 200);
+    await expectPaymentToolResult(challengeFirst, 200, overviewToolUrl);
   });
 
   it("rejects a tool query that adds a parameter other than challenge=mcp", async () => {

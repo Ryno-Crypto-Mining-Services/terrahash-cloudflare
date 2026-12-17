@@ -27,10 +27,12 @@ import { BTC_INSIGHTS_TOOLS } from "../src/btc-insights-tools";
 import {
   buildPaidPingRouteConfig,
   buildPaidProductRouteConfig,
+  PAID_MCP_BARE_HTTP_OUTPUT_EXAMPLE,
   PAID_MCP_BAZAAR_CATALOG_DESCRIPTIONS,
   PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
   PAID_PING_DESCRIPTION,
   paidMcpBazaarCatalogDescription,
+  paidMcpBtcInsightsBareHttpBazaarExtensions,
   paidMcpBtcInsightsDescription,
   paidMcpChallengeResourceDescription,
   PAID_PRODUCT_DESCRIPTION,
@@ -172,6 +174,113 @@ describe("bazaar discovery metadata", () => {
       "https://worker.test/v1/paid/mcp/btc-insights?tool=get_network_overview",
     );
     expect(bazaarExt.bazaar.schema).toBeTruthy();
+  });
+
+  it("declares an http POST JSON-RPC body on the bare btc-insights resource", () => {
+    const tool = BTC_INSIGHTS_TOOLS.find(
+      (entry) => entry.name === PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
+    );
+    expect(tool?.example).toEqual({ currency_type: "BTC" });
+    const extension = paidMcpBtcInsightsBareHttpBazaarExtensions();
+    expect(validateDiscoveryExtension(extension.bazaar).valid).toBe(true);
+    const input = extension.bazaar.info.input as {
+      type?: string;
+      method?: string;
+      bodyType?: string;
+      body?: Record<string, unknown>;
+      toolName?: string;
+    };
+    const body = {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "get_pool_hashrate",
+        arguments: { currency_type: "BTC" },
+      },
+    };
+    expect(input).toEqual({
+      type: "http",
+      method: "POST",
+      bodyType: "json",
+      body,
+    });
+    expect(input.body).not.toEqual({ currency_type: "BTC" });
+    expect(input.toolName).toBeUndefined();
+    const schema = extension.bazaar.schema as unknown as {
+      properties: {
+        input: {
+          properties: {
+            type: { const: string };
+            bodyType: { enum: string[] };
+            body: {
+              properties: {
+                method: { const: string };
+                params: {
+                  properties: {
+                    name: { const: string };
+                    arguments: Record<string, unknown>;
+                  };
+                };
+              };
+            };
+          };
+          required: string[];
+        };
+        output: {
+          properties: { example: Record<string, unknown> };
+        };
+      };
+    };
+    expect(schema.properties.input.properties.type.const).toBe("http");
+    expect(schema.properties.input.properties.bodyType.enum).toEqual([
+      "json",
+      "form-data",
+      "text",
+    ]);
+    expect(schema.properties.input.required).toEqual(
+      expect.arrayContaining(["type", "method", "bodyType", "body"]),
+    );
+    expect(
+      schema.properties.input.properties.body.properties.method.const,
+    ).toBe("tools/call");
+    expect(
+      schema.properties.input.properties.body.properties.params.properties.name
+        .const,
+    ).toBe("get_pool_hashrate");
+    expect(
+      schema.properties.input.properties.body.properties.params.properties
+        .arguments,
+    ).toEqual(tool?.inputSchema);
+    const output = extension.bazaar.info.output as {
+      example?: {
+        result?: {
+          structuredContent?: { currency_type?: string; hashrate_5m?: number };
+        };
+      };
+    };
+    expect(output.example).toEqual(PAID_MCP_BARE_HTTP_OUTPUT_EXAMPLE);
+    expect(output.example?.result?.structuredContent?.currency_type).toBe(
+      "BTC",
+    );
+    expect(
+      output.example?.result?.structuredContent?.hashrate_5m,
+    ).toBeGreaterThan(0);
+    const official = declareDiscoveryExtension({
+      method: "POST",
+      bodyType: "json",
+      input: structuredClone(body),
+      inputSchema: structuredClone(
+        schema.properties.input.properties.body,
+      ) as Record<string, unknown>,
+      output: {
+        example: structuredClone(output.example) as Record<string, unknown>,
+        schema: structuredClone(
+          schema.properties.output.properties.example,
+        ) as Record<string, unknown>,
+      },
+    } as unknown as Parameters<typeof declareDiscoveryExtension>[0]);
+    expect(extension).toEqual(official);
   });
 
   it("keeps CDP facilitator client base (not x402.org, not /facilitator suffix)", () => {
@@ -326,7 +435,7 @@ describe("bazaar extension settle log", () => {
     for (const toolName of ["get_network_overview", "get_pool_hashrate"]) {
       const response = await gate.verifyOpeningPayment({
         request: new Request(
-          "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
+          `https://x402.rynocrypto.com/v1/paid/mcp/btc-insights?tool=${toolName}`,
           { method: "POST" },
         ),
         row: discoveryBtcRow(),
@@ -360,6 +469,36 @@ describe("bazaar extension settle log", () => {
       expect(accepted?.amount).toBe("10000");
       expect(accepted?.payTo).toBe(DISCOVERY_PAY_TO);
     }
+
+    const bare = await gate.verifyOpeningPayment({
+      request: new Request(
+        "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
+        { method: "POST" },
+      ),
+      row: discoveryBtcRow(),
+      requestId: "rid-bare-http",
+      toolName: "get_network_overview",
+    });
+    const bareRes = bare as Response;
+    expect(bareRes.status).toBe(402);
+    const bareHeader =
+      bareRes.headers.get("PAYMENT-REQUIRED") ||
+      bareRes.headers.get("payment-required");
+    const bareDecoded = decodePaymentRequiredHeader(bareHeader!);
+    expect((bareDecoded.resource as { url?: string }).url).toBe(
+      "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
+    );
+    const bareBody = (await bareRes.json()) as {
+      resource?: { url?: string };
+      extensions?: { bazaar?: { info?: { input?: { type?: string } } } };
+    };
+    expect(bareBody.resource?.url).toBe(
+      "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
+    );
+    expect(bareBody.extensions?.bazaar?.info?.input?.type).toBe("http");
+    expect(bareBody.extensions?.bazaar).toEqual(
+      (bareDecoded.extensions as { bazaar?: unknown } | undefined)?.bazaar,
+    );
 
     const agent = await gate.verifyOpeningPayment({
       request: new Request("https://x402.rynocrypto.com/v1/paid/agent/demo", {
