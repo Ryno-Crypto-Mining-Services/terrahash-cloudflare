@@ -23,14 +23,21 @@ import {
   readBazaarExtensionLog,
   sanitizeBazaarReason,
 } from "../src/bazaar-extension-log";
+import paidRoutesJson from "../config/paid-routes.json";
 import { BTC_INSIGHTS_TOOLS } from "../src/btc-insights-tools";
+import {
+  decision6PaidAllowlistError,
+  descriptionMentionsHiTool,
+} from "../src/decision6-paid-tools";
 import {
   buildPaidPingRouteConfig,
   buildPaidProductRouteConfig,
+  PAID_MCP_BARE_HTTP_ARGUMENTS_DESCRIPTION,
   PAID_MCP_BARE_HTTP_OUTPUT_EXAMPLE,
   PAID_MCP_BAZAAR_CATALOG_DESCRIPTIONS,
   PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
   PAID_PING_DESCRIPTION,
+  paidMcpBareHttpServerDescription,
   paidMcpBazaarCatalogDescription,
   paidMcpBtcInsightsBareHttpBazaarExtensions,
   paidMcpBtcInsightsDescription,
@@ -217,9 +224,13 @@ describe("bazaar discovery metadata", () => {
               properties: {
                 method: { const: string };
                 params: {
+                  example: {
+                    name?: string;
+                    arguments?: Record<string, unknown>;
+                  } | null;
                   properties: {
-                    name: { const: string };
-                    arguments: Record<string, unknown>;
+                    name: { enum?: string[] };
+                    arguments: { description?: string; example?: unknown };
                   };
                 };
               };
@@ -246,12 +257,22 @@ describe("bazaar discovery metadata", () => {
     ).toBe("tools/call");
     expect(
       schema.properties.input.properties.body.properties.params.properties.name
-        .const,
-    ).toBe("get_pool_hashrate");
+        .enum,
+    ).toContain("get_pool_hashrate");
+    expect(
+      schema.properties.input.properties.body.properties.params.example,
+    ).toEqual({
+      name: "get_pool_hashrate",
+      arguments: { currency_type: "BTC" },
+    });
     expect(
       schema.properties.input.properties.body.properties.params.properties
-        .arguments,
-    ).toEqual(tool?.inputSchema);
+        .arguments.description,
+    ).toBe(PAID_MCP_BARE_HTTP_ARGUMENTS_DESCRIPTION);
+    expect(
+      schema.properties.input.properties.body.properties.params.properties
+        .arguments.example,
+    ).toEqual({ currency_type: "BTC" });
     const output = extension.bazaar.info.output as {
       example?: {
         result?: {
@@ -281,6 +302,77 @@ describe("bazaar discovery metadata", () => {
       },
     } as unknown as Parameters<typeof declareDiscoveryExtension>[0]);
     expect(extension).toEqual(official);
+  });
+
+  it("names every paid allowlist tool on the bare-URL bazaar entry", () => {
+    const route = (
+      paidRoutesJson as Array<{
+        kind: string;
+        slug: string;
+        allowedTools: string[];
+      }>
+    ).find((entry) => entry.kind === "mcp" && entry.slug === "btc-insights");
+    const allowed = route?.allowedTools ?? [];
+    expect(decision6PaidAllowlistError(allowed)).toBeNull();
+    expect(allowed.length).toBeGreaterThan(0);
+
+    const extension = paidMcpBtcInsightsBareHttpBazaarExtensions();
+    const validation = validateDiscoveryExtension(extension.bazaar);
+    expect(validation.valid).toBe(true);
+    const description = paidMcpBareHttpServerDescription();
+    const params = (
+      extension.bazaar.schema as unknown as {
+        properties: {
+          input: {
+            properties: {
+              body: {
+                properties: {
+                  params: {
+                    example: {
+                      name?: string;
+                      arguments?: unknown;
+                    } | null;
+                    properties: {
+                      name: { enum?: string[] };
+                      arguments: { description?: string; example?: unknown };
+                    };
+                  };
+                };
+              };
+            };
+          };
+        };
+      }
+    ).properties.input.properties.body.properties.params;
+
+    expect(params.properties.name.enum).toEqual(allowed);
+    expect(params.example).not.toBeNull();
+    expect(allowed).toContain(params.example?.name);
+    expect(params.example?.arguments).not.toBeNull();
+    expect(params.properties.arguments.description).toBe(
+      PAID_MCP_BARE_HTTP_ARGUMENTS_DESCRIPTION,
+    );
+    expect(params.properties.arguments.example).not.toBeNull();
+    expect(description.startsWith("Use when")).toBe(false);
+    expect(descriptionMentionsHiTool(description)).toBe(false);
+
+    const output = extension.bazaar.info.output as {
+      example?: {
+        jsonrpc?: string;
+        result?: { content?: Array<{ type?: string; text?: string }> };
+      };
+    };
+    expect(output.example?.jsonrpc).toBe("2.0");
+    expect(output.example?.result?.content?.length).toBeGreaterThan(0);
+    expect(output.example?.result?.content?.[0]?.type).toBe("text");
+
+    for (const name of allowed) {
+      expect(params.properties.name.enum).toContain(name);
+      expect(description).toContain(`${name}:`);
+      const tool = BTC_INSIGHTS_TOOLS.find((entry) => entry.name === name);
+      expect(tool).toBeTruthy();
+      expect(description).toContain(paidMcpBazaarCatalogDescription(tool!));
+    }
   });
 
   it("keeps CDP facilitator client base (not x402.org, not /facilitator suffix)", () => {

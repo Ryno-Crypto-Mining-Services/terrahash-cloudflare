@@ -12,7 +12,12 @@
  */
 
 import { declareDiscoveryExtension } from "@x402/extensions/bazaar";
+import paidRoutesJson from "../config/paid-routes.json";
 import { btcInsightsToolByName } from "./btc-insights-tools";
+import {
+  decision6PaidAllowlistError,
+  descriptionMentionsHiTool,
+} from "./decision6-paid-tools";
 import {
   PAID_PING_PATH,
   PAID_PING_ROUTE,
@@ -546,7 +551,15 @@ export const PAID_MCP_BARE_HTTP_OUTPUT_EXAMPLE = {
   },
 } as const;
 
+/**
+ * JSON-RPC tools/call success the bazaar HTTP `output.example` can carry.
+ * `result.content` is the tool response. `structuredContent` stays an open
+ * object because each allowlisted tool returns a different shape. The
+ * illustrative pool snapshot lives in the example, not as required fields.
+ */
 const PAID_MCP_BARE_HTTP_OUTPUT_SCHEMA = {
+  description:
+    "JSON-RPC tools/call result. result.content is an array of content blocks for the tool named in params.name.",
   type: "object",
   additionalProperties: false,
   required: ["jsonrpc", "result"],
@@ -556,10 +569,11 @@ const PAID_MCP_BARE_HTTP_OUTPUT_SCHEMA = {
     result: {
       type: "object",
       additionalProperties: false,
-      required: ["content", "isError", "structuredContent"],
+      required: ["content", "isError"],
       properties: {
-        isError: { type: "boolean", const: false },
+        isError: { type: "boolean" },
         content: {
+          description: "Tool response content blocks.",
           type: "array",
           items: {
             type: "object",
@@ -572,43 +586,97 @@ const PAID_MCP_BARE_HTTP_OUTPUT_SCHEMA = {
           },
         },
         structuredContent: {
+          description: "Tool-specific structured result for params.name.",
           type: "object",
-          additionalProperties: false,
-          required: [
-            "currency_type",
-            "hashrate_5m",
-            "hashrate_1h",
-            "hashrate_24h",
-            "active_workers_5m",
-            "hashprice",
-            "minimum_payment_threshold",
-            "provenance",
-          ],
-          properties: {
-            currency_type: { type: "string", const: "BTC" },
-            hashrate_5m: { type: "number" },
-            hashrate_1h: { type: "number" },
-            hashrate_24h: { type: "number" },
-            active_workers_5m: { type: "integer" },
-            hashprice: { type: "number" },
-            minimum_payment_threshold: { type: "number" },
-            provenance: {
-              type: "object",
-              additionalProperties: false,
-              required: ["provider", "source_endpoint"],
-              properties: {
-                provider: { type: "string" },
-                source_endpoint: { type: "string" },
-                cache_hit: { type: "boolean" },
-                stale: { type: "boolean" },
-              },
-            },
-          },
         },
       },
     },
   },
 } as const;
+
+function isNonEmptyStringList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.every((item) => typeof item === "string" && item.length > 0)
+  );
+}
+
+/**
+ * Paid tool names for the bare-URL bazaar entry.
+ * Same list the gateway enforces: `paid-routes.json` btc-insights
+ * `allowedTools`, which must equal the Decision 6 paid allowlist.
+ */
+function btcInsightsPaidToolNames(): readonly string[] {
+  const rows = paidRoutesJson as readonly {
+    kind?: string;
+    slug?: string;
+    allowedTools?: unknown;
+  }[];
+  const route = rows.find(
+    (entry) => entry.kind === "mcp" && entry.slug === "btc-insights",
+  );
+  const names = route?.allowedTools;
+  if (!isNonEmptyStringList(names)) {
+    throw new Error("paid-routes.json btc-insights allowedTools is missing");
+  }
+  const allowlistError = decision6PaidAllowlistError(names);
+  if (allowlistError) {
+    throw new Error(allowlistError);
+  }
+  return names;
+}
+
+function bareHttpExampleTool(toolNames: readonly string[]) {
+  const name = toolNames.includes(PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL)
+    ? PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL
+    : toolNames[0];
+  if (!name) {
+    throw new Error("btc-insights paid allowlist is empty");
+  }
+  return resolveBazaarTool(name);
+}
+
+/** Schema prose for `params.arguments` on the bare HTTP tools/call body. */
+export const PAID_MCP_BARE_HTTP_ARGUMENTS_DESCRIPTION =
+  "Tool-specific arguments for the tool named in params.name.";
+
+/**
+ * Server-level description for the bare paid MCP URL.
+ * Tool names come from {@link btcInsightsPaidToolNames}. Each sentence is
+ * that tool's bazaar catalog prose, so the summary stays the real
+ * description rather than a second hand-written list.
+ */
+export function paidMcpBareHttpServerDescription(
+  toolNames: readonly string[] = btcInsightsPaidToolNames(),
+): string {
+  const parts = toolNames.map((name) => {
+    const tool = btcInsightsToolByName(name);
+    if (!tool) {
+      throw new Error(
+        `paid allowlist tool ${name} is missing from the btc-insights catalog`,
+      );
+    }
+    const prose = paidMcpBazaarCatalogDescription(tool);
+    if (
+      prose.length === 0 ||
+      prose.startsWith("Use when") ||
+      descriptionMentionsHiTool(prose)
+    ) {
+      throw new Error(`catalog prose for ${name} is not bazaar-safe`);
+    }
+    return `${name}: ${prose}`;
+  });
+  const description =
+    "BTC Insights paid MCP server. params.name is one allowlisted paid tool and params.arguments are tool-specific. " +
+    parts.join(" ");
+  if (
+    description.startsWith("Use when") ||
+    descriptionMentionsHiTool(description)
+  ) {
+    throw new Error("bare-URL bazaar description is not bazaar-safe");
+  }
+  return description;
+}
 
 function bareHttpToolsCallBody(tool: {
   name: string;
@@ -626,13 +694,15 @@ function bareHttpToolsCallBody(tool: {
 }
 
 /**
- * JSON Schema for the tools/call POST body. `arguments` is the synced
- * artifact input schema (not a hand-written `{currency_type}` object).
+ * JSON Schema for the tools/call POST body.
+ * `params.name` is the paid allowlist. `params.arguments` is tool-specific
+ * rather than one tool's input schema. `example` is set on `params` because
+ * catalog UIs copy that keyword for object fields and otherwise store null.
  */
-function bareHttpToolsCallSchema(tool: {
-  name: string;
-  inputSchema: Record<string, unknown>;
-}): Record<string, unknown> {
+function bareHttpToolsCallSchema(
+  toolNames: readonly string[],
+  exampleParams: { name: string; arguments: Record<string, unknown> },
+): Record<string, unknown> {
   return {
     type: "object",
     additionalProperties: false,
@@ -645,9 +715,23 @@ function bareHttpToolsCallSchema(tool: {
         type: "object",
         additionalProperties: false,
         required: ["name", "arguments"],
+        description:
+          "params.name is one allowlisted paid tool. params.arguments are tool-specific.",
+        example: {
+          name: exampleParams.name,
+          arguments: cloneJson(exampleParams.arguments),
+        },
         properties: {
-          name: { type: "string", const: tool.name },
-          arguments: cloneJson(tool.inputSchema),
+          name: {
+            type: "string",
+            enum: [...toolNames],
+            description: "Paid tool to call.",
+          },
+          arguments: {
+            type: "object",
+            description: PAID_MCP_BARE_HTTP_ARGUMENTS_DESCRIPTION,
+            example: cloneJson(exampleParams.arguments),
+          },
         },
       },
     },
@@ -660,20 +744,26 @@ function bareHttpToolsCallSchema(tool: {
  *
  * HTTP POST JSON form from `declareDiscoveryExtension`: `info.input.type`
  * is `http`, `method` is POST, `bodyType` is json, and `body` is a full
- * JSON-RPC `tools/call` for the allowlisted example tool
- * (`get_pool_hashrate` with `arguments.currency_type` `BTC`). That body is
- * not the wizard's bare `{currency_type:"BTC"}` object. `extensions.bazaar.schema`
- * is the schema `declareDiscoveryExtension` builds for that HTTP shape.
+ * JSON-RPC `tools/call`. `params.name` is an enum of every paid allowlisted
+ * tool. The example body uses one allowlisted tool so `params` is not null.
+ * `info.output.example` is a JSON-RPC result whose `result.content` is an
+ * array of content blocks. `extensions.bazaar.schema` is the schema
+ * `declareDiscoveryExtension` builds for that HTTP shape.
  * `resource.url` stays the bare session URL; this object does not append
- * `?tool=`.
+ * `?tool=`. Resource description is {@link paidMcpBareHttpServerDescription}.
  */
 export function paidMcpBtcInsightsBareHttpBazaarExtensions() {
-  const tool = resolveBazaarTool(PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL);
+  const toolNames = btcInsightsPaidToolNames();
+  const tool = bareHttpExampleTool(toolNames);
+  const exampleParams = {
+    name: tool.name,
+    arguments: cloneJson(tool.example),
+  };
   return declareHttpPostJsonDiscovery({
     method: "POST",
     bodyType: "json",
     input: bareHttpToolsCallBody(tool),
-    inputSchema: bareHttpToolsCallSchema(tool),
+    inputSchema: bareHttpToolsCallSchema(toolNames, exampleParams),
     output: {
       example: {
         ...PAID_MCP_BARE_HTTP_OUTPUT_EXAMPLE,

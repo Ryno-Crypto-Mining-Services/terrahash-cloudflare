@@ -25,7 +25,7 @@ import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { bazaarResourceServerExtension } from "@x402/extensions/bazaar";
 import { logBazaarExtension } from "./bazaar-extension-log";
 import {
-  PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
+  paidMcpBareHttpServerDescription,
   paidMcpBtcInsightsBareHttpBazaarExtensions,
   paidMcpBtcInsightsBazaarExtensions,
   paidMcpChallengeResourceDescription,
@@ -934,9 +934,9 @@ export function createCdpSessionPaymentGate(
         {
           url: challengeResourceUrl,
           description: isBtcInsights
-            ? paidMcpChallengeResourceDescription(
-                bareHttpCatalog ? PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL : toolName,
-              )
+            ? bareHttpCatalog
+              ? paidMcpBareHttpServerDescription()
+              : paidMcpChallengeResourceDescription(toolName)
             : paidRouteSessionDescription(row),
           mimeType: "application/json",
         },
