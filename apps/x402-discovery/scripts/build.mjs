@@ -7,12 +7,16 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { DECISION_6_PAID_ALLOWED } from "../../../scripts/lib/decision6-paid-tools.mjs";
 import {
-  DECISION_6_PAID_ALLOWED,
-  decision6PaidAllowlistError,
-  descriptionMentionsHiTool,
-  sanitizeDecision6Description,
-} from "../../../scripts/lib/decision6-paid-tools.mjs";
+  LIVE_FOOTER_LINKS,
+  LIVE_PAID_MCP_URL,
+  livePricingRecord,
+  loadLivePaidTools,
+  loadLiveX402Offer,
+  pricingDriftError,
+  toolNamesDriftError,
+} from "../../../scripts/lib/x402-live-offer.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const repoRoot = resolve(root, "../..");
@@ -22,11 +26,15 @@ const generatedDir = join(root, "src", "generated");
 const SITE_ORIGIN = "https://discovery.rynocrypto.com";
 
 const EXTERNAL_ALLOWED = new Set([
-  "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
+  LIVE_PAID_MCP_URL,
   "https://developers.cloudflare.com/agents/tools/payments/x402/",
   "https://github.com/x402-foundation/x402",
   "https://www.rynocrypto.com/",
   "https://rynocrypto.com/",
+  "https://x.com/TerraHashIntel",
+  "https://www.moltbook.com/u/ryno_cryptoclaw",
+  "https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/issues",
+  "https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/discussions",
   "mailto:contact@rynocrypto.com",
 ]);
 
@@ -67,71 +75,39 @@ function assertServices(servicesDoc) {
 }
 
 /**
- * Paid btc-insights discovery catalog is sourced from gateway
- * paid-routes.json allowedTools (Decision 6), not a second hand-kept list.
- * Descriptions/required come from the gateway pricing snapshot for those names.
+ * Paid btc-insights discovery catalog is the shared live x402 offer
+ * (gateway Decision 6 allowlist + schemas). Not a second hand-kept list.
  */
-async function loadBtcInsightsPaidTools() {
-  const paidRoutes = await loadJson(
-    join(repoRoot, "apps/x402-gateway/config/paid-routes.json"),
-  );
-  const route = paidRoutes.find(
-    (entry) => entry.kind === "mcp" && entry.slug === "btc-insights",
-  );
-  if (!route || !Array.isArray(route.allowedTools)) {
-    throw new Error("paid-routes.json is missing btc-insights allowedTools");
-  }
-  const allowlistError = decision6PaidAllowlistError(route.allowedTools);
-  if (allowlistError) {
-    throw new Error(`discovery catalog: ${allowlistError}`);
-  }
-
-  const gatewayTools = await loadJson(
-    join(repoRoot, "apps/x402-gateway/config/btc-insights-tools.json"),
-  );
-  if (!Array.isArray(gatewayTools)) {
-    throw new Error("btc-insights-tools.json must be an array");
-  }
-  const byName = new Map(gatewayTools.map((tool) => [tool.name, tool]));
-  const tools = route.allowedTools.map((name) => {
-    const tool = byName.get(name);
-    if (!tool) {
-      throw new Error(
-        `gateway btc-insights-tools.json missing Decision 6 tool ${name}`,
-      );
-    }
-    const required = Array.isArray(tool.inputSchema?.required)
-      ? tool.inputSchema.required
-      : [];
-    const description = sanitizeDecision6Description(tool.description).trim();
-    if (!description || descriptionMentionsHiTool(description)) {
-      throw new Error(
-        `discovery catalog description for ${name} must not reference HI tools`,
-      );
-    }
-    return {
-      name: tool.name,
-      description,
-      required,
-    };
-  });
-
-  if (tools.length !== DECISION_6_PAID_ALLOWED.length) {
-    throw new Error(
-      `expected ${DECISION_6_PAID_ALLOWED.length} Decision 6 tools, got ${tools.length}`,
-    );
-  }
-  return tools;
-}
-
-async function loadTools(svc) {
+function loadTools(svc) {
   if (!svc.toolsCatalogPath) return [];
   if (svc.id === "btc-insights") {
-    return loadBtcInsightsPaidTools();
+    return loadLivePaidTools();
   }
-  const path = join(root, svc.toolsCatalogPath);
-  const catalog = await loadJson(path);
-  return catalog.tools ?? [];
+  throw new Error(
+    `unexpected toolsCatalogPath for ${svc.id}; only btc-insights is generated from the live offer`,
+  );
+}
+
+function assertLiveOfferAligned(live, tools) {
+  const offer = loadLiveX402Offer();
+  if (live.endpointUrl !== offer.endpointUrl) {
+    throw new Error(
+      `services.json endpointUrl ${live.endpointUrl} !== live offer ${offer.endpointUrl}`,
+    );
+  }
+  const priceErr = pricingDriftError(live.pricing, offer);
+  if (priceErr) {
+    throw new Error(`services.json pricing drift: ${priceErr}`);
+  }
+  const toolsErr = toolNamesDriftError(
+    tools.map((t) => t.name),
+    offer,
+  );
+  if (toolsErr) {
+    throw new Error(`discovery tools drift: ${toolsErr}`);
+  }
+  // Keep services.json pricing fields identical to the SoT record.
+  live.pricing = livePricingRecord(offer);
 }
 
 function pageShell({ title, body, description, canonicalPath = "/" }) {
@@ -161,7 +137,11 @@ function pageShell({ title, body, description, canonicalPath = "/" }) {
   <main id="main">${body}</main>
   <footer class="site-footer">
     <p>TerraHash · Ryno Crypto Mining Services · Read-only advisory · No miner control</p>
-    <p><a href="/llms.txt">llms.txt</a> · <a href="/agents.md">agents.md</a> · <a href="/skill.md">skill.md</a> · <a href="/catalog.json">catalog.json</a></p>
+    <p class="footer-links">${LIVE_FOOTER_LINKS.map(
+      (link) =>
+        `<a href="${esc(link.href)}" rel="noopener noreferrer">${esc(link.label)}</a>`,
+    ).join(" · ")}</p>
+    <p><a href="/llms.txt">llms.txt</a> · <a href="/llms-full.txt">llms-full.txt</a> · <a href="/index.md">index.md</a> · <a href="/agents.md">agents.md</a> · <a href="/skill.md">skill.md</a> · <a href="/services.json">services.json</a> · <a href="/catalog.json">catalog.json</a> · <a href="/.well-known/x402">.well-known/x402</a></p>
   </footer>
 </body>
 </html>
@@ -247,10 +227,29 @@ a { color: var(--accent); }
   border-top: 1px solid var(--line); padding: 1.5rem 0 2.5rem; color: var(--muted); font-size: .9rem;
 }
 .site-footer a { color: var(--muted); }
+.footer-links { display: flex; flex-wrap: wrap; gap: .35rem .75rem; }
 .tools-grid { columns: 2; column-gap: 2rem; }
 @media (max-width: 700px) { .tools-grid { columns: 1; } }
 .tools-grid li { break-inside: avoid; margin: .25rem 0; }
+.tool-card {
+  border-top: 1px solid var(--line); padding: 1rem 0; break-inside: avoid;
+}
+.tool-card h3 { margin: 0 0 .35rem; font-size: 1.05rem; font-family: var(--font-mono); }
+.tool-card p { margin: .35rem 0; color: var(--muted); }
+.quickstart-steps { padding-left: 1.2rem; }
+.quickstart-steps li { margin: .55rem 0; }
 `;
+
+function toolExampleJson(tool) {
+  const args =
+    tool.example && Object.keys(tool.example).length > 0 ? tool.example : {};
+  return {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: tool.name, arguments: args },
+  };
+}
 
 function buildHome(site, services, live, liveTools) {
   const serviceBlocks = services
@@ -270,11 +269,28 @@ function buildHome(site, services, live, liveTools) {
     })
     .join("\n");
 
-  const toolPreview = liveTools
-    .slice(0, 12)
+  const toolList = liveTools
     .map((t) => `<li><code>${esc(t.name)}</code></li>`)
     .join("");
 
+  const toolCards = liveTools
+    .map((t) => {
+      const example = JSON.stringify(toolExampleJson(t), null, 2);
+      const required =
+        t.required?.length > 0
+          ? `Required: ${t.required.map((r) => `<code>${esc(r)}</code>`).join(", ")}`
+          : "No required arguments.";
+      return `<article class="tool-card" id="tool-${esc(t.name)}">
+  <h3><code>${esc(t.name)}</code></h3>
+  <p>${esc(t.description)}</p>
+  <p class="mono">${required}</p>
+  <p>Example unpaid <code>tools/call</code> (expect HTTP 402, then pay and retry):</p>
+  <pre class="prompt">${esc(example)}</pre>
+</article>`;
+    })
+    .join("\n");
+
+  const p = live.pricing;
   const body = `
 <section class="hero">
   <p class="eyebrow mono">${esc(site.brand)} · x402 discovery</p>
@@ -283,7 +299,20 @@ function buildHome(site, services, live, liveTools) {
   <div class="cta-row">
     <a class="cta" href="/skill.md">Agent skill</a>
     <a class="cta secondary" href="/docs">Docs</a>
+    <a class="cta secondary" href="/index.md">Plain markdown</a>
   </div>
+</section>
+
+<section class="section" id="quickstart">
+  <h2>Quickstart (402 → pay → retry)</h2>
+  <ol class="quickstart-steps">
+    <li>POST JSON-RPC to <code class="mono">${esc(live.endpointUrl)}</code> with <code>Accept: application/json, text/event-stream</code>.</li>
+    <li>Call free methods first: <code>initialize</code>, <code>tools/list</code>, <code>ping</code> (and <code>server/discover</code> when supported).</li>
+    <li>POST an unpaid <code>tools/call</code> with a real <code>params.name</code> from the eight-tool catalog below.</li>
+    <li>Receive HTTP <strong>402</strong> with a <code>PAYMENT-REQUIRED</code> challenge: Exact <code>${esc(p.amountAtomic)}</code> atomic USDC (<code>${esc(p.amountUsd)}</code>) on <code>${esc(p.network)}</code>, payTo <code>${esc(p.payTo)}</code>.</li>
+    <li>Pay, then <strong>retry the same JSON-RPC body</strong> with the payment header from the challenge. Do not invent prices, sessions, or tools.</li>
+  </ol>
+  <p>${esc(p.sessionNote)}</p>
 </section>
 
 <section class="section" id="for-humans">
@@ -304,9 +333,14 @@ function buildHome(site, services, live, liveTools) {
 
 <section class="section" id="what-agents-can-do">
   <h2>What agents can do</h2>
-  <p>Call free MCP methods (<code>server/discover</code>, <code>tools/list</code>, <code>initialize</code>, <code>ping</code>), then pay Exact USDC on Base for <code>tools/call</code>. Sample tools:</p>
-  <ul class="tools-grid plain">${toolPreview}<li>… ${liveTools.length} tools total (see skill / catalog)</li></ul>
-  <p>Autopilot agents are planned only — no callable capabilities yet.</p>
+  <p>Exactly <strong>${liveTools.length}</strong> public paid tools on this MCP. More capabilities are planned through TerraHash Autopilot agents; they are not publicly callable here.</p>
+  <ul class="tools-grid plain">${toolList}</ul>
+</section>
+
+<section class="section" id="tool-examples">
+  <h2>Per-tool examples</h2>
+  <p>Schemas and examples are sourced from the gateway paid tool catalog. Each unpaid call should 402; after payment, retry unchanged.</p>
+  ${toolCards}
 </section>
 
 <section class="section" id="x402-flow">
@@ -315,7 +349,7 @@ function buildHome(site, services, live, liveTools) {
     <li>POST an unpaid <code>tools/call</code> to the paid MCP endpoint.</li>
     <li>Receive HTTP 402 with a <code>PAYMENT-REQUIRED</code> header (x402 v2 Exact).</li>
     <li>Retry the same body with a payment header; do not change the JSON-RPC payload.</li>
-    <li>Keep retries idempotent; poll status only via documented paid-path behaviour on the gateway (this discovery Worker never settles).</li>
+    <li>Each successful <code>tools/call</code> needs its own payment — there is no session token or call bundle.</li>
   </ol>
   <p>Specs: <a href="https://developers.cloudflare.com/agents/tools/payments/x402/">Cloudflare x402</a>, <a href="https://github.com/x402-foundation/x402">x402 foundation</a>.</p>
 </section>
@@ -324,13 +358,17 @@ function buildHome(site, services, live, liveTools) {
   <h2>Discovery links</h2>
   <ul class="plain">
     <li><a href="/llms.txt">llms.txt</a></li>
+    <li><a href="/llms-full.txt">llms-full.txt</a></li>
+    <li><a href="/index.md">index.md</a> (plain markdown twin of this page)</li>
     <li><a href="/agents.md">agents.md</a></li>
     <li><a href="/skill.md">skill.md</a></li>
     <li><a href="/skills/index.json">skills/index.json</a></li>
+    <li><a href="/.well-known/x402">.well-known/x402</a></li>
     <li><a href="/.well-known/mcp/server-card.json">MCP server card</a></li>
     <li><a href="/.well-known/agent-card.json">A2A agent card</a></li>
     <li><a href="/.well-known/api-catalog">api-catalog</a></li>
     <li><a href="/openapi.json">openapi.json</a></li>
+    <li><a href="/services.json">services.json</a></li>
     <li><a href="/catalog.json">catalog.json</a></li>
     <li><a href="/pricing.md">pricing.md</a></li>
   </ul>
@@ -429,7 +467,7 @@ function pricingMarkdown(live) {
   const p = live.pricing;
   return `# Pricing
 
-> Current verified terms for ${live.name}. Session/bundle packaging may change; do not invent prices.
+> Current verified terms for ${live.name}. Flat per-call Exact only; do not invent session or bundle prices.
 
 ## BTC Insights MCP (\`tools/call\`)
 
@@ -441,6 +479,7 @@ function pricingMarkdown(live) {
 | Amount | \`${p.amountAtomic}\` atomic (${p.amountUsd}) |
 | payTo | \`${p.payTo}\` |
 | Endpoint | \`${live.endpointUrl}\` |
+| Session | none — each \`tools/call\` pays again |
 
 ${p.sessionNote}
 
@@ -507,15 +546,19 @@ ${(live.safety || []).map((s) => `- ${s}`).join("\n")}
 function agentsMarkdown(site, live, tools) {
   const links = [
     "/",
+    "/index.md",
     "/llms.txt",
+    "/llms-full.txt",
     "/skill.md",
     "/skills/index.json",
     "/skills/terrahash-btc-insights/SKILL.md",
+    "/.well-known/x402",
     "/.well-known/mcp",
     "/.well-known/mcp/server-card.json",
     "/.well-known/agent-card.json",
     "/.well-known/api-catalog",
     "/openapi.json",
+    "/services.json",
     "/catalog.json",
     "/pricing.md",
     "/pricing",
@@ -542,7 +585,14 @@ ${links.map((p) => `- [${abs(p)}](${abs(p)})`).join("\n")}
 - Endpoint (external): \`${live.endpointUrl}\`
 - Transport: ${live.transport}
 - Tools: ${tools.length} (must match paid-routes Decision 6 allowlist)
+- Price: ${live.pricing.amountUsd} / ${live.pricing.amountAtomic} atomic Exact USDC on \`${live.pricing.network}\` per \`tools/call\` (no session)
 - Auth: x402 Exact USDC — not OAuth for clients
+
+## Quickstart
+
+1. Unpaid \`tools/call\` → HTTP 402
+2. Pay Exact USDC on Base
+3. Retry the same body with the payment header
 
 ## Planned
 
@@ -564,12 +614,16 @@ Canonical origin: ${SITE_ORIGIN}
 ## Discovery
 
 - [Home](${abs("/")}): human landing page
+- [Plain markdown](${abs("/index.md")}): semantic twin for agents
+- [Full llms](${abs("/llms-full.txt")}): tools, schemas, examples
 - [OpenAPI](${abs("/openapi.json")}): discovery OpenAPI for the paid MCP surface
+- [Services](${abs("/services.json")}): service registry (source shape)
 - [Catalog](${abs("/catalog.json")}): service registry view
 - [Pricing](${abs("/pricing.md")}): verified Exact USDC terms
 - [Agents](${abs("/agents.md")}): agent integration guide
 - [Skill](${abs("/skill.md")}): agent skill entrypoint
 - [Skills index](${abs("/skills/index.json")})
+- [x402 well-known](${abs("/.well-known/x402")})
 - [MCP server card](${abs("/.well-known/mcp/server-card.json")})
 - [A2A agent card](${abs("/.well-known/agent-card.json")})
 - [API catalog](${abs("/.well-known/api-catalog")})
@@ -578,12 +632,19 @@ Canonical origin: ${SITE_ORIGIN}
 
 - Endpoint: ${live.endpointUrl}
 - Free: server/discover, tools/list, initialize, ping
-- Paid: tools/call (${live.pricing.amountUsd} Exact USDC on ${live.pricing.network})
+- Paid: tools/call (${live.pricing.amountUsd} / ${live.pricing.amountAtomic} atomic Exact USDC on ${live.pricing.network}; payTo ${live.pricing.payTo})
+- No session token — each tools/call pays again
 - Tools (${tools.length}): ${tools.map((t) => t.name).join(", ")}
+
+## Quickstart
+
+1. POST unpaid tools/call → HTTP 402 PAYMENT-REQUIRED
+2. Pay Exact USDC on Base
+3. Retry the same JSON-RPC body with the payment header
 
 ## Planned
 
-- TerraHash Autopilot Agents: coming soon
+- TerraHash Autopilot Agents: coming soon (not publicly callable here)
 
 ## Safety
 
@@ -591,12 +652,142 @@ Read-only advisory estimates only. No facility control or payments execution on 
 `;
 }
 
+function llmsFullTxt(site, live, tools) {
+  const toolBlocks = tools
+    .map((t) => {
+      const example = JSON.stringify(toolExampleJson(t), null, 2);
+      const schema = JSON.stringify(t.inputSchema ?? {}, null, 2);
+      return `### \`${t.name}\`
+
+${t.description}
+
+Required: ${
+        t.required?.length
+          ? t.required.map((r) => `\`${r}\``).join(", ")
+          : "(none)"
+      }
+
+Input schema:
+
+\`\`\`json
+${schema}
+\`\`\`
+
+Example tools/call (unpaid → 402 → pay → retry):
+
+\`\`\`json
+${example}
+\`\`\`
+`;
+    })
+    .join("\n");
+
+  return `${llmsTxt(site, live, tools)}
+## Tool catalog (${tools.length})
+
+${toolBlocks}
+`;
+}
+
+function indexMarkdown(site, live, tools) {
+  const p = live.pricing;
+  const toolLines = tools
+    .map((t) => {
+      const example = JSON.stringify(toolExampleJson(t));
+      return `### \`${t.name}\`
+
+${t.description}
+
+\`\`\`json
+${example}
+\`\`\`
+`;
+    })
+    .join("\n");
+
+  return `# ${site.brand} x402 discovery
+
+${site.tagline}
+
+Canonical origin: ${SITE_ORIGIN}
+
+## Quickstart (402 → pay → retry)
+
+1. POST JSON-RPC to \`${live.endpointUrl}\`
+2. Free methods: ${(live.freeMethods || []).map((m) => `\`${m}\``).join(", ")}
+3. Unpaid \`tools/call\` → HTTP 402 + \`PAYMENT-REQUIRED\`
+4. Pay Exact \`${p.amountAtomic}\` atomic USDC (${p.amountUsd}) on \`${p.network}\` to \`${p.payTo}\`
+5. Retry the **same** JSON-RPC body with the payment header
+
+${p.sessionNote}
+
+## Public tools (${tools.length})
+
+Exactly eight publicly callable paid tools. More capabilities are planned through TerraHash Autopilot agents.
+
+${toolLines}
+
+## Machine-readable
+
+- [llms.txt](${abs("/llms.txt")})
+- [llms-full.txt](${abs("/llms-full.txt")})
+- [services.json](${abs("/services.json")})
+- [openapi.json](${abs("/openapi.json")})
+- [.well-known/x402](${abs("/.well-known/x402")})
+- [MCP server card](${abs("/.well-known/mcp/server-card.json")})
+`;
+}
+
+function wellKnownX402(live, tools) {
+  return {
+    x402Version: 2,
+    description:
+      "Discovery descriptor for TerraHash paid BTC Insights MCP. Settlement is on the gateway, not this Worker.",
+    resources: [
+      {
+        url: live.endpointUrl,
+        description: live.summary,
+        mimeType: "application/json",
+        accepts: [
+          {
+            scheme: live.pricing.scheme,
+            network: live.pricing.network,
+            maxAmountRequired: live.pricing.amountAtomic,
+            asset: live.pricing.assetAddress,
+            payTo: live.pricing.payTo,
+            resource: live.endpointUrl,
+            description: `${live.pricing.amountUsd} Exact USDC per tools/call (no session)`,
+          },
+        ],
+      },
+    ],
+    freeMethods: live.freeMethods,
+    paidMethods: live.paidMethods,
+    tools: tools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      inputSchema: t.inputSchema,
+      example: t.example,
+    })),
+    discovery: {
+      origin: SITE_ORIGIN,
+      llmsTxt: abs("/llms.txt"),
+      llmsFullTxt: abs("/llms-full.txt"),
+      openapi: abs("/openapi.json"),
+      services: abs("/services.json"),
+      mcpServerCard: abs("/.well-known/mcp/server-card.json"),
+      skill: abs("/skill.md"),
+    },
+  };
+}
+
 function openApi(live, tools) {
   const properties = {};
   for (const t of tools) {
     properties[t.name] = {
-      type: "object",
+      ...t.inputSchema,
       description: t.description.split("\n")[0],
+      example: t.example,
     };
   }
   return {
@@ -606,7 +797,7 @@ function openApi(live, tools) {
       version: "1.0.0",
       summary: live.summary,
       description:
-        "Discovery OpenAPI for the existing paid MCP endpoint. This document is published by the discovery Worker; settlement remains on the gateway.",
+        "Discovery OpenAPI for the existing paid MCP endpoint. This document is published by the discovery Worker; settlement remains on the gateway. Flat $0.005 Exact USDC per tools/call; no session.",
     },
     servers: [
       {
@@ -620,7 +811,7 @@ function openApi(live, tools) {
           operationId: "btcInsightsMcp",
           summary: "MCP streamable-HTTP JSON-RPC",
           description:
-            "Free methods: server/discover, tools/list, initialize, ping. Paid: tools/call returns 402 PAYMENT-REQUIRED until Exact USDC payment.",
+            "Free methods: server/discover, tools/list, initialize, ping. Paid: tools/call returns 402 PAYMENT-REQUIRED until Exact USDC payment ($0.005 / 5000 atomic, no session).",
           requestBody: {
             required: true,
             content: {
@@ -695,6 +886,8 @@ function catalogJson(servicesDoc, toolsById) {
         tools: (toolsById[svc.id] || []).map((t) => ({
           name: t.name,
           description: t.description,
+          inputSchema: t.inputSchema,
+          example: t.example,
         })),
       };
     }),
@@ -729,8 +922,17 @@ function mcpServerCard(live, tools) {
     tools: tools.map((t) => ({
       name: t.name,
       description: t.description,
+      inputSchema: t.inputSchema,
       annotations: { readOnlyHint: true, destructiveHint: false },
     })),
+    pricing: {
+      amountAtomic: live.pricing.amountAtomic,
+      amountUsd: live.pricing.amountUsd,
+      network: live.pricing.network,
+      payTo: live.pricing.payTo,
+      per: "tools/call",
+      session: false,
+    },
     specPins: {
       mcpServerCardNote:
         "Discovery card modeled on public x402 site IA; not an official MCP registry schema pin.",
@@ -846,14 +1048,33 @@ function apiCatalog() {
             "A2A agent card",
           ),
           item("/llms.txt", ["describedby"], "text/plain", "llms.txt"),
+          item(
+            "/llms-full.txt",
+            ["describedby"],
+            "text/plain",
+            "llms-full.txt",
+          ),
+          item("/index.md", ["describedby"], "text/markdown", "index.md"),
           item("/skill.md", ["describedby"], "text/markdown", "Agent skill"),
           item("/agents.md", ["describedby"], "text/markdown", "Agents guide"),
           item("/pricing.md", ["describedby"], "text/markdown", "Pricing"),
+          item(
+            "/services.json",
+            ["collection"],
+            "application/json",
+            "Services registry",
+          ),
           item(
             "/catalog.json",
             ["collection"],
             "application/json",
             "Service catalog",
+          ),
+          item(
+            "/.well-known/x402",
+            ["service"],
+            "application/json",
+            "x402 well-known",
           ),
           item("/robots.txt", ["describedby"], "text/plain", "Robots"),
           item("/sitemap.xml", ["describedby"], "application/xml", "Sitemap"),
@@ -903,8 +1124,31 @@ function skillsIndex(live) {
 }
 
 function robotsTxt() {
-  return `User-agent: *
+  return `# Agents and scrapers are welcome on this discovery Worker.
+User-agent: *
 Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: anthropic-ai
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Bytespider
+Allow: /
+
+User-agent: CCBot
+Allow: /
+
 Sitemap: ${abs("/sitemap.xml")}
 `;
 }
@@ -951,24 +1195,38 @@ async function main() {
     throw new Error("btc-insights.endpointUrl is required");
   }
   EXTERNAL_ALLOWED.add(live.endpointUrl);
-  const tools = await loadTools(live);
+  const tools = loadTools(live);
   if (tools.length !== DECISION_6_PAID_ALLOWED.length) {
     throw new Error(
       `expected ${DECISION_6_PAID_ALLOWED.length} Decision 6 tools, got ${tools.length}`,
     );
   }
+  assertLiveOfferAligned(live, tools);
+  // Persist pricing alignment so checked-in services.json cannot drift.
+  await writeFile(
+    join(root, "content/services.json"),
+    JSON.stringify(servicesDoc, null, 2) + "\n",
+    "utf8",
+  );
 
-  // Keep content + vendor name snapshots aligned with paid-routes (not a second list).
+  // Keep content + vendor name snapshots aligned with the live offer SoT.
   const contentCatalog = {
     source:
-      "Derived from apps/x402-gateway/config/paid-routes.json btc-insights.allowedTools (Decision 6) with descriptions from apps/x402-gateway/config/btc-insights-tools.json",
+      "Generated from scripts/lib/x402-live-offer.mjs (gateway paid-routes Decision 6 + btc-insights-tools.json schemas)",
     verifiedAgainst: {
       productionToolsListCount: tools.length,
       paidRoutesAllowlist: "apps/x402-gateway/config/paid-routes.json",
       gatewayPricingSnapshot:
         "apps/x402-gateway/config/btc-insights-tools.json",
+      liveOffer: "scripts/lib/x402-live-offer.mjs",
     },
-    tools,
+    tools: tools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      required: t.required,
+      inputSchema: t.inputSchema,
+      example: t.example,
+    })),
   };
   await writeFile(
     join(root, "content/tools/btc-insights-tools.json"),
@@ -1020,7 +1278,8 @@ async function main() {
       canonicalPath: "/contact",
       paragraphs: [
         `Email: <a href="mailto:${esc(servicesDoc.site.contactEmail)}">${esc(servicesDoc.site.contactEmail)}</a>`,
-        "For paid-MCP operational issues, contact the operator. This discovery site has no support ticket API.",
+        'Bug reports and service issues: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/issues" rel="noopener noreferrer">GitHub Issues</a>. Questions: <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/discussions" rel="noopener noreferrer">GitHub Discussions</a>.',
+        "This discovery site has no support ticket API and never settles payments.",
       ],
     }),
     "text/html; charset=utf-8",
@@ -1102,8 +1361,20 @@ async function main() {
   );
   addRoute(
     routes,
+    "/index.md",
+    indexMarkdown(servicesDoc.site, live, tools),
+    "text/markdown; charset=utf-8",
+  );
+  addRoute(
+    routes,
     "/llms.txt",
     llmsTxt(servicesDoc.site, live, tools),
+    "text/plain; charset=utf-8",
+  );
+  addRoute(
+    routes,
+    "/llms-full.txt",
+    llmsFullTxt(servicesDoc.site, live, tools),
     "text/plain; charset=utf-8",
   );
   addRoute(
@@ -1114,8 +1385,20 @@ async function main() {
   );
   addRoute(
     routes,
+    "/services.json",
+    servicesDoc,
+    "application/json; charset=utf-8",
+  );
+  addRoute(
+    routes,
     "/catalog.json",
     catalogJson(servicesDoc, toolsById),
+    "application/json; charset=utf-8",
+  );
+  addRoute(
+    routes,
+    "/.well-known/x402",
+    wellKnownX402(live, tools),
     "application/json; charset=utf-8",
   );
   addRoute(

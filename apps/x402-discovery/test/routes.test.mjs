@@ -26,9 +26,13 @@ const REQUIRED = [
   "/.well-known/mcp/server-card.json",
   "/.well-known/agent-card.json",
   "/.well-known/api-catalog",
+  "/.well-known/x402",
   "/agents.md",
+  "/index.md",
   "/llms.txt",
+  "/llms-full.txt",
   "/openapi.json",
+  "/services.json",
   "/catalog.json",
   "/pricing.md",
   "/robots.txt",
@@ -94,13 +98,37 @@ test("JSON discovery documents parse", async () => {
     "/.well-known/mcp/server-card.json",
     "/.well-known/agent-card.json",
     "/.well-known/api-catalog",
+    "/.well-known/x402",
     "/openapi.json",
+    "/services.json",
     "/catalog.json",
   ]) {
     const res = await fetchPath(path);
     const json = JSON.parse(await res.text());
     assert.equal(typeof json, "object");
   }
+});
+
+test("live offer surfaces publish $0.005 / 5000 / eight tools / no session SKU", async () => {
+  const pricing = await (await fetchPath("/pricing.md")).text();
+  assert.match(pricing, /\$0\.005/);
+  assert.match(pricing, /`5000`/);
+  assert.doesNotMatch(pricing, /1-hour session/);
+  assert.doesNotMatch(pricing, /\$0\.001 per/);
+
+  const x402 = JSON.parse(await (await fetchPath("/.well-known/x402")).text());
+  assert.equal(x402.resources[0].accepts[0].maxAmountRequired, "5000");
+  assert.equal(x402.tools.length, 8);
+  assert.equal(x402.resources[0].accepts[0].payTo.endsWith("CaC4"), true);
+
+  const llms = await (await fetchPath("/llms.txt")).text();
+  assert.match(llms, /\$0\.005/);
+  assert.match(llms, /Tools \(8\)/);
+  assert.doesNotMatch(llms, /\$0\.01 Exact/);
+
+  const robots = await (await fetchPath("/robots.txt")).text();
+  assert.match(robots, /Allow: \//);
+  assert.match(robots, /GPTBot/);
 });
 
 test("agent card does not claim Autopilot capabilities", async () => {

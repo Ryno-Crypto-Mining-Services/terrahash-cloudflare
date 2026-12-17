@@ -23,7 +23,9 @@
         "tools/list",
         "server/discover"
       ],
-      "paidMethods": ["tools/call"],
+      "paidMethods": [
+        "tools/call"
+      ],
       "auth": {
         "clientAuth": "x402",
         "oauth": false,

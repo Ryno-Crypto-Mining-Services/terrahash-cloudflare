@@ -4,13 +4,13 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const SOURCE_SHA = "2be9c02a1b14d21983f297b6f4c6599cf5bd9773";
-export const VERIFIED_DATE = "2026-12-15";
+export const VERIFIED_DATE = "2026-12-17";
 export const PROMPT_HASH =
-  "e75513a9d0dc385711d43f258cf8ca2eee801ca35b352d4a7eeb58ef8ddb0c06";
-export const PROMPT_BYTES = 643;
+  "6d4e3c6156165dcdb3d1d6bebcd362ab52118781b5bb25dbcc1027d67d600a79";
+export const PROMPT_BYTES = 764;
 export const SOURCE_HASHES = Object.freeze({
   "README.md":
-    "8aeb5e28478745c5e2e26f27647cb807e062f46b581a3dcb98267cf77d095d14",
+    "570a9304251eb567025076379098fef34036f388d4590197b56f1a4d3bf84d4a",
   "docs/chatgpt.md":
     "46ca8d059f6f7cb8f8603f70144f7ae777e7532479f09d1db1383c182e9e872b",
   "docs/endpoints.md":
@@ -24,13 +24,13 @@ export const SOURCE_HASHES = Object.freeze({
   "docs/openclaw.md":
     "fd6ed485b0e42c3a94dfaaabefb385f083d08a97fe857a1a9da9efda4f34645c",
   "docs/production-endpoints.md":
-    "3c85cef2e9ff5e5cd36ca85d03a81b1261df255b4f2705cf1875d3c9b25f6da5",
+    "567f02a2ff23f51af4e6986bc56329ae757abd180871d3675144f21ef66d9bd4",
   "docs/protocol-pins.md":
-    "ea35128105139d7cc796ac1b84d17d28a977e49b264bd31b269214cb10773a52",
+    "3e74a114f10695d5e50b88c22109cc99bc5eb80cb8d1d6f75e0c12ab4da45576",
   "docs/security-and-provenance.md":
     "6fdd3a5a60280287a4a8dfb87047f3a4811f47b45743a65de858a801cbcc8103",
   "docs/x402-wallet.md":
-    "2e8662dfe3ed4e222f9958231a2b2c55c472cd687b34f2948881007f5e193d8f",
+    "22a7e612a1ae2cc71512f2146859f6c05cef4e566fb720d5f7f0ae57ed317caf",
   "plugins/terrahash-autopilot/pyproject.toml":
     "2aec746232a22f0309be838da0dbde431e351ce0d137a1f4dc8ce27886e24ea9",
 });
@@ -207,11 +207,6 @@ export function renderInstallBody() {
       "No skill. The client allowlists this read-only tool.",
     ],
     ["BTC Insights MCP", "Connect the host", "connect-btc-insights-mcp"],
-    [
-      "BTC Insights MCP",
-      "get_current_hashprice, get_hashprice",
-      "btc-hashprice-read",
-    ],
     ["BTC Insights MCP", "get_network_overview", "btc-network-overview"],
     ["Autopilot A2A 0.3.0", "message/send, tasks/get", "connect-autopilot-a2a"],
   ];
@@ -310,8 +305,8 @@ ${section(
     ["Service", "What the skills call", "Skill"],
     services.map((row) => row.map(escape)),
   )}
-<p>The client also allowlists BTC Insights read-only tools without dedicated skills: <code>get_hashprice_volatility</code>, <code>get_network_hashrate</code> (production paid-MCP / grant canary tool), <code>get_network_difficulty</code>, <code>get_network_difficulty_adjustment</code>, <code>get_asic_models</code>, <code>get_asic_energy_calc</code>, <code>calculate_mining_economics</code>, <code>get_coingecko_btc_price</code>.</p>
-<p>BTC Insights is not an A2A agent. Autopilot A2A uses its separate adapter and <code>connect-autopilot-a2a</code> skill. The protocol mirror's older validator evidence is not the complete current client allowlist. ${cite("docs/protocol-pins.md")} and ${cite("docs/production-endpoints.md")} describe that distinction; upstream <code>catalog.yaml</code> wins on catalog conflicts.</p>`,
+<p>The live public paid MCP catalog is exactly eight tools: <code>get_braiins_spot_orderbook</code>, <code>get_braiins_spot_trades</code>, <code>get_braiins_spot_bars</code>, <code>get_braiins_spot_stats</code>, <code>get_braiins_spot_settings</code>, <code>get_derivatives_orderbook</code>, <code>get_pool_hashrate</code>, <code>get_network_overview</code>. Do not advertise a larger public callable set. Additional capabilities are planned through TerraHash Autopilot agents.</p>
+<p>BTC Insights is not an A2A agent. Autopilot A2A uses its separate adapter and <code>connect-autopilot-a2a</code> skill. Live paid MCP facts and schemas are published at <a href="https://discovery.rynocrypto.com/" rel="noopener noreferrer">discovery.rynocrypto.com</a>; the gateway catalog wins on conflict. ${cite("docs/protocol-pins.md")} and ${cite("docs/production-endpoints.md")}.</p>`,
 )}
 ${section(
   "endpoints-prices",
@@ -343,7 +338,7 @@ ${table(
 <p>Set <code>BTC_INSIGHTS_MCP_URL</code> to the registry URL for customer-facing Claude, Cursor or generic MCP clients. Customers never Tailscale. Operator local examples are <code>http://127.0.0.1:18100/mcp</code> for Autopilot MCP, <code>http://127.0.0.1:18101/</code> for Autopilot A2A (not via <code>mcp.json</code>), and <code>http://127.0.0.1:18000/mcp</code> for BTC Insights. ${cite("docs/endpoints.md")}</p>
 <p>No public Autopilot MCP or A2A connector URL is asserted here. Keep <code>AUTOPILOT_MCP_URL</code> operator-supplied and loopback for this client.</p>
 ${table(
-  "Published prices, as recorded in the pinned source",
+  "Published prices for the live x402 offer",
   ["Service", "Price"],
   [
     ["Autopilot MCP estimate_mining_profitability", "Not published"],
@@ -352,12 +347,12 @@ ${table(
     ["Free registry BTC Insights MCP", "No x402 charge on the registry path"],
     [
       "Paid MCP POST /v1/paid/mcp/btc-insights",
-      "Exact 5000 atomic USDC ($0.005) on eip155:8453 (Base mainnet) per tools/call, payTo ending CaC4",
+      "Exact 5000 atomic USDC ($0.005) on eip155:8453 (Base mainnet) per tools/call, payTo 0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4; no session",
     ],
   ],
 )}
-<p>Product HTTP challenges use a different Exact amount: <code>10000</code> atomic USDC (<code>$0.01</code>), for example <code>GET /v1/paid/insights/network-overview</code>. They are a separate path, not the paid MCP definition. The plugin detects HTTP 402 / <code>payment_required</code> and stops without payment.</p>
-<p>Paid MCP source verification used a real allowlisted <code>tools/call</code> with <code>params.name</code>, including <code>get_network_hashrate</code>. A bare <code>{&quot;method&quot;:&quot;tools/call&quot;}</code> is invalid. This is source context, not an instruction for this client to pay or run a canary.</p>`,
+<p>Each paid <code>tools/call</code> requires its own Exact payment. Do not send <code>X-TerraHash-Session-Token</code> (ignored if present). The plugin detects HTTP 402 / <code>payment_required</code> and stops without payment.</p>
+<p>Paid MCP calls must use a real allowlisted <code>tools/call</code> with <code>params.name</code> set to one of the eight public tools above. A bare <code>{&quot;method&quot;:&quot;tools/call&quot;}</code> body is invalid.</p>`,
 )}
 ${section(
   "host-support",

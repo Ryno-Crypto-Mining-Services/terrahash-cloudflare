@@ -31,13 +31,19 @@ flipping Autopilot `publishable: true` artifacts.
 
 Autopilot MCP (at evidence SHA): `estimate_mining_profitability`
 
-BTC Insights catalog ids used by MVP skills / paid-path docs:
+Public paid MCP catalog ids (exactly eight; Decision 6):
 
-- `get_current_hashprice`
-- `get_hashprice`
-- `get_hashprice_volatility` (mentioned as related; optional)
+- `get_braiins_spot_orderbook`
+- `get_braiins_spot_trades`
+- `get_braiins_spot_bars`
+- `get_braiins_spot_stats`
+- `get_braiins_spot_settings`
+- `get_derivatives_orderbook`
+- `get_pool_hashrate`
 - `get_network_overview`
-- `get_network_hashrate` (production grant canary / paid verify)
+
+Do not advertise a larger public callable set. Additional capabilities are
+planned through TerraHash Autopilot agents.
 
 Bump this file and `scripts/validate_pins.py` / `validate_skills.py` together
 when intentionally advancing upstream SHAs.

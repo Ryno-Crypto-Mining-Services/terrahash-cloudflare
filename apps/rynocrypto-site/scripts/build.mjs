@@ -1,21 +1,47 @@
 import { cp, rm, readFile, writeFile, mkdir, readdir } from "node:fs/promises";
 import { resolve, relative, sep, join } from "node:path";
 import { createHash } from "node:crypto";
-import { loadPluginSource, loadInstallBody } from "./plugin-source.mjs";
+import {
+  loadPluginSource,
+  loadInstallBody,
+  PROMPT_HASH as PINNED_PROMPT_HASH,
+} from "./plugin-source.mjs";
+import { loadLiveX402Offer } from "../../../scripts/lib/x402-live-offer.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const src = resolve(root, "src");
 const dist = resolve(root, "dist");
+
 const plugin = await loadPluginSource();
 if (plugin.sha !== "2be9c02a1b14d21983f297b6f4c6599cf5bd9773")
   throw new Error("Unexpected plugin commit");
 const prompt = plugin.prompt;
 const promptHash = createHash("sha256").update(prompt).digest("hex");
-if (
-  promptHash !==
-  "e75513a9d0dc385711d43f258cf8ca2eee801ca35b352d4a7eeb58ef8ddb0c06"
-)
+if (promptHash !== PINNED_PROMPT_HASH)
   throw new Error("Agent prompt changed unexpectedly");
+
+const liveOffer = loadLiveX402Offer();
+const offerDir = resolve(root, "content/generated");
+await mkdir(offerDir, { recursive: true });
+await writeFile(
+  resolve(offerDir, "live-x402-offer.json"),
+  JSON.stringify(
+    {
+      endpointUrl: liveOffer.endpointUrl,
+      amountAtomic: liveOffer.amountAtomic,
+      amountUsd: liveOffer.amountUsd,
+      network: liveOffer.network,
+      payTo: liveOffer.payTo,
+      assetAddress: liveOffer.assetAddress,
+      toolNames: liveOffer.toolNames,
+      toolCount: liveOffer.tools.length,
+      session: false,
+      source: "scripts/lib/x402-live-offer.mjs",
+    },
+    null,
+    2,
+  ) + "\n",
+);
 const escape = (text) =>
   String(text)
     .replaceAll("&", "&amp;")
@@ -82,7 +108,7 @@ const installBody = loadInstallBody()
     '<div class="table-scroll" tabindex="0" role="region" aria-label="Installation reference table"><table>',
   )
   .replaceAll("</table>", "</table></div>");
-const install = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Install the read-only plugin | TerraHash Autopilot</title><meta name="description" content="Source-pinned installation instructions, host support, read-only tools, protocol pins and security guidance."><link rel="canonical" href="https://rynocrypto.com/install/"><link rel="stylesheet" href="/scrollcraft.css"><link rel="stylesheet" href="/site.css"><script src="/copy.js" defer></script></head><body><!--SITE_HEADER--><main id="main" class="page-main wrap"><div class="page-title"><div><h1>Install the<br>read-only plugin.</h1><p>Last verified against plugin SHA <code>${plugin.sha}</code> on 2026-12-15.</p></div><img src="/assets/facility/autopilot-20261211.webp" width="160" height="160" alt="TerraHash Autopilot product mark"></div><p class="source-note">Commands are provided for you to run. Building this site does not install the plugin or call its services.</p><p class="source-note">Agents get instructions, the agent skill, and paid MCP endpoint documentation at <a href="https://discovery.rynocrypto.com/" rel="noopener noreferrer">discovery.rynocrypto.com</a>. The agent skill is <a href="https://discovery.rynocrypto.com/skills/terrahash-btc-insights/SKILL.md" rel="noopener noreferrer">terrahash-btc-insights</a>. The BTC Insights MCP endpoint is <a href="https://x402.rynocrypto.com/v1/paid/mcp/btc-insights" rel="noopener noreferrer">https://x402.rynocrypto.com/v1/paid/mcp/btc-insights</a>. <a href="https://x402.rynocrypto.com/" rel="noopener noreferrer">https://x402.rynocrypto.com</a> redirects to discovery.rynocrypto.com.</p><p class="source-note">Also listed on Glama: <a href="https://glama.ai/mcp/connectors/com.rynocrypto.x402/terra-hash-btc-insights" rel="noopener noreferrer">TerraHash BTC Insights</a>.</p><p class="source-note">Bug reports and service issue reports belong on the <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/issues" rel="noopener noreferrer">plugin issue tracker</a>. Questions and general discussion go to <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/discussions" rel="noopener noreferrer">GitHub Discussions</a>.</p><div class="doc-body">${installBody}</div><p role="status" aria-live="polite" data-copy-status class="copy-status"></p></main><!--SITE_FOOTER--></body></html>`;
+const install = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Install the read-only plugin | TerraHash Autopilot</title><meta name="description" content="Source-pinned installation instructions, host support, read-only tools, protocol pins and security guidance."><link rel="canonical" href="https://rynocrypto.com/install/"><link rel="stylesheet" href="/scrollcraft.css"><link rel="stylesheet" href="/site.css"><script src="/copy.js" defer></script></head><body><!--SITE_HEADER--><main id="main" class="page-main wrap"><div class="page-title"><div><h1>Install the<br>read-only plugin.</h1><p>Last verified against plugin SHA <code>${plugin.sha}</code> on ${plugin.verifiedDate}.</p></div><img src="/assets/facility/autopilot-20261211.webp" width="160" height="160" alt="TerraHash Autopilot product mark"></div><p class="source-note">Commands are provided for you to run. Building this site does not install the plugin or call its services.</p><p class="source-note">Agents get instructions, the agent skill, and paid MCP endpoint documentation at <a href="https://discovery.rynocrypto.com/" rel="noopener noreferrer">discovery.rynocrypto.com</a>. The agent skill is <a href="https://discovery.rynocrypto.com/skills/terrahash-btc-insights/SKILL.md" rel="noopener noreferrer">terrahash-btc-insights</a>. The BTC Insights MCP endpoint is <a href="https://x402.rynocrypto.com/v1/paid/mcp/btc-insights" rel="noopener noreferrer">https://x402.rynocrypto.com/v1/paid/mcp/btc-insights</a>. <a href="https://x402.rynocrypto.com/" rel="noopener noreferrer">https://x402.rynocrypto.com</a> redirects to discovery.rynocrypto.com.</p><p class="source-note">Also listed on Glama: <a href="https://glama.ai/mcp/connectors/com.rynocrypto.x402/terra-hash-btc-insights" rel="noopener noreferrer">TerraHash BTC Insights</a>.</p><p class="source-note">Bug reports and service issue reports belong on the <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/issues" rel="noopener noreferrer">plugin issue tracker</a>. Questions and general discussion go to <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/discussions" rel="noopener noreferrer">GitHub Discussions</a>.</p><div class="doc-body">${installBody}</div><p role="status" aria-live="polite" data-copy-status class="copy-status"></p></main><!--SITE_FOOTER--></body></html>`;
 await mkdir(join(dist, "install"), { recursive: true });
 await writeFile(
   join(dist, "install/index.html"),

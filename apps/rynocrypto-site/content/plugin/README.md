@@ -21,7 +21,6 @@ that site is `/skills/terrahash-btc-insights/SKILL.md`.
 | Autopilot MCP | `estimate_mining_profitability` | `estimate-mining-profitability` |
 | Autopilot MCP | `network_market_brief` | No skill. The client allowlists this read-only tool. |
 | BTC Insights MCP | Connect the host | `connect-btc-insights-mcp` |
-| BTC Insights MCP | `get_current_hashprice`, `get_hashprice` | `btc-hashprice-read` |
 | BTC Insights MCP | `get_network_overview` | `btc-network-overview` |
 | Autopilot A2A 0.3.0 | `message/send`, `tasks/get` | `connect-autopilot-a2a` |
 | Agentic Market listing | Find the listing, then use the skills above | `discover-terrahash-listing` |
@@ -32,16 +31,15 @@ Listing: <https://agentic.market/services/x402-rynocrypto-com>
 
 That page is the Agentic Market record for `x402.rynocrypto.com`. The listed
 endpoint is the production paid MCP path
-`POST https://x402.rynocrypto.com/v1/paid/mcp/btc-insights`. The listing
-publishes an average of **$0.01** per request. `discover-terrahash-listing`
-sends an installing agent to that page and then to the skills in the table.
+`POST https://x402.rynocrypto.com/v1/paid/mcp/btc-insights`. Gateway price is
+**$0.005** Exact USDC per `tools/call`; external listing copy can lag.
+`discover-terrahash-listing` sends an installing agent to that page and then
+to the skills in the table.
 
-The client also allowlists these BTC Insights read-only tools. This
-repository has no dedicated skill for them: `get_hashprice_volatility`,
-`get_network_hashrate` (production paid-MCP / grant canary tool),
-`get_network_difficulty`, `get_network_difficulty_adjustment`,
-`get_asic_models`, `get_asic_energy_calc`, `calculate_mining_economics`,
-`get_coingecko_btc_price`.
+The public paid MCP catalog is exactly eight Decision 6 tools (see
+[`docs/production-endpoints.md`](docs/production-endpoints.md)). Do not
+advertise a larger public callable set. More capabilities are planned through
+TerraHash Autopilot agents.
 
 ## Install
 
@@ -71,7 +69,7 @@ Read the full instructions at https://discovery.rynocrypto.com/ and the agent sk
 
 Connect to the TerraHash BTC Insights MCP endpoint at https://x402.rynocrypto.com/v1/paid/mcp/btc-insights. Call tools/list (free), then for a paid tools/call handle the HTTP 402 PAYMENT-REQUIRED challenge with Exact USDC on Base (eip155:8453). Do not control miners, pools, power, firmware, trading, or withdrawals.
 
-tools/list returns real input schemas for all 38 tools. A tools/call with invalid arguments is rejected with HTTP 400 and JSON-RPC error -32602 before any payment.
+tools/list returns real input schemas for the 8 public paid tools. A tools/call with invalid arguments is rejected with HTTP 400 and JSON-RPC error -32602 before any payment. More capabilities are planned through Autopilot agents; they are not publicly callable on this paid MCP path.
 ```
 
 ## Production public paths
@@ -105,8 +103,9 @@ is paid. Each call needs its own payment; do not send
 `X-TerraHash-Session-Token` (ignored if present). Stock streamable-HTTP MCP
 clients (`Accept: application/json, text/event-stream`) are supported.
 
-Product HTTP unpaid challenges use **10000** atomic (**$0.01**). That is a
-separate path and is not the open-for-business definition for this plugin.
+The public paid MCP catalog is exactly eight Decision 6 tools (see
+[`docs/production-endpoints.md`](docs/production-endpoints.md)). Do not
+advertise a larger public tool count.
 
 `autopilot-plugin` detects HTTP 402 and stops. It does not pay.
 
