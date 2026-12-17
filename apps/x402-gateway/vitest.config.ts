@@ -352,6 +352,47 @@ export default defineConfig({
                 MONETIZATION_GATEWAY_MODE: "stub",
                 SERVICE_NAME: "x402-gateway",
                 X402_NETWORK: "eip155:84532",
+                X402_PRICE: "$0.001",
+                X402_PRODUCT_PRICE: "$0.01",
+                X402_MAINNET_OPT_IN: "false",
+                X402_PRODUCT_ENABLED: "false",
+                X402_PRODUCT_DELIVERY_READY: "false",
+                X402_PAID_MCP_BTC_INSIGHTS_ENABLED: "true",
+                X402_PAID_MCP_SESSION_SETTLE_ENABLED: "true",
+                REGISTRY_GATEWAY_BASE_URL: "http://127.0.0.1:9/",
+                KEYCLOAK_TOKEN_URL:
+                  "http://keycloak.localhost:9/realms/mcp-gateway/protocol/openid-connect/token",
+                X402_SESSION_SIGNING_KEY: "test-session-signing-key-not-secret",
+                X402_PAYMENT_CONTEXT_SIGNING_KEY:
+                  "test-payment-context-key-not-secret",
+                X402_IDP_CLIENT_SECRET_MCP: "dummy-local-test-secret",
+                CDP_API_KEY: "organizations/test/apiKeys/test-key-id",
+                CDP_API_SECRET: dummyCdpSecret,
+                PAY_TO_ADDRESS: dummyPayTo,
+                CF_VERSION_METADATA: {
+                  id: "vitest-cdp-facilitator-error-worker-version",
+                },
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "cdp-facilitator-error-worker",
+          include: ["test/cdp-facilitator-error-worker.test.ts"],
+        },
+      },
+      {
+        plugins: [
+          cloudflareTest({
+            wrangler: {
+              configPath: "./wrangler.json",
+            },
+            miniflare: {
+              bindings: {
+                X402_SETTLE_MODE: "cdp",
+                MONETIZATION_GATEWAY_MODE: "stub",
+                SERVICE_NAME: "x402-gateway",
+                X402_NETWORK: "eip155:84532",
                 // Ping must stay Exact-distinct from session $0.01 (Security Reviewer).
                 X402_PRICE: "$0.001",
                 X402_PRODUCT_PRICE: "$0.01",
