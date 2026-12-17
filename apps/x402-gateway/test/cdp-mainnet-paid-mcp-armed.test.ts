@@ -8,10 +8,7 @@
 import { SELF } from "cloudflare:test";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { resetSessionCdpServerCacheForTests } from "../src/cdp-session-gate";
-import {
-  PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL,
-  paidMcpChallengeResourceDescription,
-} from "../src/discovery";
+import { paidMcpBareHttpServerDescription } from "../src/discovery";
 import { MAINNET_PAID_MCP_SESSION_PRICE } from "../src/env";
 import { resetKeycloakClientCacheForTests } from "../src/index";
 
@@ -161,7 +158,7 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
       )?.bazaar?.info?.input?.type,
     ).toBe("http");
     expect(String(resource.description)).toBe(
-      paidMcpChallengeResourceDescription(PAID_MCP_BTC_INSIGHTS_EXAMPLE_TOOL),
+      paidMcpBareHttpServerDescription(),
     );
     expect(String(resource.description).startsWith("Use when")).toBe(false);
   });

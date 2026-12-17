@@ -21,7 +21,7 @@ import {
   sessionPriceCollidesWithProduct,
   sessionProofFromSettle,
 } from "../src/cdp-session-gate";
-import { paidMcpChallengeResourceDescription } from "../src/discovery";
+import { paidMcpBareHttpServerDescription } from "../src/discovery";
 import { NETWORK_BASE_SEPOLIA, type CdpRuntimeConfig } from "../src/env";
 import type { PaidRouteRow } from "../src/paid-routes";
 
@@ -385,7 +385,7 @@ describe("createCdpSessionPaymentGate", () => {
       description?: string;
     };
     // Mock mirrors resource.description onto top-level description.
-    expect(decoded.description).toBe(paidMcpChallengeResourceDescription(null));
+    expect(decoded.description).toBe(paidMcpBareHttpServerDescription());
     expect(decoded.description?.startsWith("Use when")).toBe(false);
   });
 

@@ -20,7 +20,10 @@ import {
 } from "@x402/core/http";
 import { BTC_INSIGHTS_TOOLS } from "../src/btc-insights-tools";
 import { resetSessionCdpServerCacheForTests } from "../src/cdp-session-gate";
-import { paidMcpBazaarCatalogDescription } from "../src/discovery";
+import {
+  paidMcpBareHttpServerDescription,
+  paidMcpBazaarCatalogDescription,
+} from "../src/discovery";
 import { resetKeycloakClientCacheForTests } from "../src/index";
 import { validateBtcInsightsArguments } from "../src/tool-arguments";
 import { SESSION_TOKEN_HEADER } from "../src/upstream/headers";
@@ -301,7 +304,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(typeof accepted.asset).toBe("string");
     expect(
       String((decoded.resource as { description?: string }).description),
-    ).toBe(paidMcpBazaarCatalogDescription(exampleTool!));
+    ).toBe(paidMcpBareHttpServerDescription());
     expect(
       String(
         (decoded.resource as { description?: string }).description,
@@ -327,7 +330,7 @@ describe("x402 gateway Worker (armed paid MCP session settle)", () => {
     expect(body.result?.content?.[0]?.text).toBe(JSON.stringify(decoded));
     expect(
       String((decoded.resource as { description?: string }).description),
-    ).toBe(paidMcpBazaarCatalogDescription(exampleTool!));
+    ).toBe(paidMcpBareHttpServerDescription());
     expect(settleCalls).toBe(0);
     expect(registryHits).toBe(0);
   });
