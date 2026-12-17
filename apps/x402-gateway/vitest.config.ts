@@ -37,6 +37,8 @@ export default defineConfig({
             "test/settle-evidence.test.ts",
             "test/payment-response.test.ts",
             "test/entitlement-report.test.ts",
+            "test/cdp-facilitator-error.test.ts",
+            "test/cdp-facilitator-payload.test.ts",
             "test/cdp-session-gate.test.ts",
             "test/session-mvp.test.ts",
             "test/prearm-appsec-residuals.test.ts",

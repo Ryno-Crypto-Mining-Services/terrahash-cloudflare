@@ -26,7 +26,7 @@
     "logs": {
       "enabled": true,
       "head_sampling_rate": 1,
-      "invocation_logs": true,
+      "invocation_logs": false,
       "persist": true
     },
     "traces": {
@@ -74,7 +74,7 @@
         "logs": {
           "enabled": true,
           "head_sampling_rate": 1,
-          "invocation_logs": true,
+          "invocation_logs": false,
           "persist": true
         },
         "traces": {
@@ -143,7 +143,7 @@
         "logs": {
           "enabled": true,
           "head_sampling_rate": 1,
-          "invocation_logs": true,
+          "invocation_logs": false,
           "persist": true
         },
         "traces": {
