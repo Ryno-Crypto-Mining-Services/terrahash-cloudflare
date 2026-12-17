@@ -3,10 +3,10 @@
 Verified public production facts for BTC Insights MCP and x402. Host config in
 this repository still uses `${AUTOPILOT_MCP_URL}` / `${BTC_INSIGHTS_MCP_URL}`
 placeholders — operators set values from this page. Do not invent additional
-FQDNs. Do not paste secrets, full payTo addresses, or unpaid origin bypasses.
+FQDNs. Do not paste secrets, unpaid origin bypasses, or stale session SKUs.
 
 **Open for business** means BTC Insights MCP is public and consumable via
-**x402 paid MCP** (not product HTTP settle, Coinbase intake, or Bazaar).
+**x402 paid MCP** (flat Exact USDC per `tools/call`).
 
 ## Free / OBO registry (customers)
 
@@ -34,31 +34,25 @@ admin diagnostics. They are not the customer front door.
 | Free methods | `initialize`, `tools/list`, `ping` (answered by the gateway) |
 | Paid methods | `tools/call` only |
 | Clients | Stock streamable-HTTP MCP (`Accept: application/json, text/event-stream`) |
-| payTo | seller address ending in `CaC4` (last-4 only in docs) |
+| payTo | `0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4` (ends `CaC4`) |
 
-Product HTTP routes (for example `GET /v1/paid/insights/network-overview`) also
-challenge Exact `10000` / **$0.01**. That is a **different path** (product HTTP
-settle, not a paid MCP session) and is **not** the open-for-business definition
-for this connector.
+## Public paid tools (exactly 8)
 
-## Paid `tools/call` shape
+Paid `tools/call` must send a real allowlisted MCP body with `params.name` set
+to one of these catalog ids. Never send a bare `{"method":"tools/call"}` body.
 
-Paid MCP verifies and canaries must send a real allowlisted MCP
-`tools/call` with `params.name` set to a catalog tool id. Never send a bare
-`{"method":"tools/call"}` body.
+- `get_braiins_spot_orderbook`
+- `get_braiins_spot_trades`
+- `get_braiins_spot_bars`
+- `get_braiins_spot_stats`
+- `get_braiins_spot_settings`
+- `get_derivatives_orderbook`
+- `get_pool_hashrate`
+- `get_network_overview`
 
-Verified canary / paid-verify tool:
-
-- `get_network_hashrate` — grant canary and paid verify used this successfully
-
-Other BTC Insights catalog ids the client allowlists (skills cover a subset):
-
-- `get_current_hashprice`, `get_hashprice`, `get_hashprice_volatility`
-- `get_network_overview`, `get_network_difficulty`, `get_network_difficulty_adjustment`
-- `get_asic_models`, `get_asic_energy_calc`, `calculate_mining_economics`
-- `get_coingecko_btc_price`
-
-Upstream `catalog.yaml` wins on conflict.
+Do not advertise a larger public callable set. Additional capabilities are
+planned through TerraHash Autopilot agents and are not publicly callable on
+this paid MCP path. Upstream gateway catalog schemas win on conflict.
 
 ## This client and payment
 

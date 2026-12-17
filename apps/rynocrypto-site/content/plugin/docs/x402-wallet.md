@@ -76,8 +76,8 @@ Exact on `eip155:8453` for **5000** atomic USDC (**$0.005**) per call at
 `tools/call` needs its own payment. `initialize`, `tools/list`, and `ping`
 are free; only `tools/call` is paid. Do not send `X-TerraHash-Session-Token`
 (ignored if present). Paid calls must use a real allowlisted `tools/call`
-with `params.name` (for example `get_network_hashrate`). This client still
-stops on 402; it does not settle.
+with `params.name` set to one of the eight public paid tools (for example
+`get_network_overview`). This client still stops on 402; it does not settle.
 
 ### Cursor
 

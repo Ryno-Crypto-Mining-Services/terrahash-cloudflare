@@ -35,4 +35,14 @@ Unknown or deliberately omitted values. Do not invent replacements.
 - Cloudflare x402 docs: `https://developers.cloudflare.com/agents/tools/payments/x402/`
 - x402 foundation: `https://github.com/x402-foundation/x402`
 - Operator site: `https://rynocrypto.com/` / `https://www.rynocrypto.com/`
+- X feed: `https://x.com/TerraHashIntel`
+- Moltbook: `https://www.moltbook.com/u/ryno_cryptoclaw`
+- Bug reports: `https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/issues`
+- Discussions: `https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/discussions`
 - Mailto: `contact@rynocrypto.com`
+
+## Live offer SoT
+
+- Shared registry: `scripts/lib/x402-live-offer.mjs`
+- Drift test: `scripts/x402-live-offer-drift.test.mjs`
+- Facts: `$0.005` / `5000` atomic, payTo ending `CaC4`, `eip155:8453`, exactly 8 Decision 6 tools, no session

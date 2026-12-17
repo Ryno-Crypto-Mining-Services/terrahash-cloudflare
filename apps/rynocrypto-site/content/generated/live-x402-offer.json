@@ -1,0 +1,21 @@
+{
+  "endpointUrl": "https://x402.rynocrypto.com/v1/paid/mcp/btc-insights",
+  "amountAtomic": "5000",
+  "amountUsd": "$0.005",
+  "network": "eip155:8453",
+  "payTo": "0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4",
+  "assetAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "toolNames": [
+    "get_braiins_spot_orderbook",
+    "get_braiins_spot_trades",
+    "get_braiins_spot_bars",
+    "get_braiins_spot_stats",
+    "get_braiins_spot_settings",
+    "get_derivatives_orderbook",
+    "get_pool_hashrate",
+    "get_network_overview"
+  ],
+  "toolCount": 8,
+  "session": false,
+  "source": "scripts/lib/x402-live-offer.mjs"
+}

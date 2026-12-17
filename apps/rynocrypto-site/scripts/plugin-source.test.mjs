@@ -112,7 +112,7 @@ test("portable source snapshot pins README, all ten docs and Python metadata", (
 
 test("pure extractor preserves exact prompt bytes including final newline", () => {
   assert.equal(Buffer.byteLength(source.prompt), PROMPT_BYTES);
-  assert.equal(PROMPT_BYTES, 643);
+  assert.equal(PROMPT_BYTES, 764);
   assert.equal(source.prompt.includes("mcpServers"), false);
   assert.equal(hash(source.prompt), PROMPT_HASH);
   assert.ok(source.prompt.endsWith("\n"));
@@ -251,24 +251,20 @@ test("content carries complete service and host evidence, prices and safety boun
   for (const tool of [
     "estimate_mining_profitability",
     "network_market_brief",
-    "get_current_hashprice",
-    "get_hashprice",
+    "get_braiins_spot_orderbook",
+    "get_braiins_spot_trades",
+    "get_braiins_spot_bars",
+    "get_braiins_spot_stats",
+    "get_braiins_spot_settings",
+    "get_derivatives_orderbook",
+    "get_pool_hashrate",
     "get_network_overview",
-    "get_hashprice_volatility",
-    "get_network_hashrate",
-    "get_network_difficulty",
-    "get_network_difficulty_adjustment",
-    "get_asic_models",
-    "get_asic_energy_calc",
-    "calculate_mining_economics",
-    "get_coingecko_btc_price",
   ])
     assert.ok(html.includes(tool), tool);
   for (const skill of [
     "connect-autopilot-mcp",
     "estimate-mining-profitability",
     "connect-btc-insights-mcp",
-    "btc-hashprice-read",
     "btc-network-overview",
     "connect-autopilot-a2a",
   ])
@@ -288,15 +284,13 @@ test("content carries complete service and host evidence, prices and safety boun
     "complete_x402_request",
     "send_calls",
     "5000 atomic USDC ($0.005)",
-    "10000 atomic USDC ($0.01)",
     "eip155:8453",
     "CaC4",
     "5000",
-    "10000",
     "$0.005",
-    "$0.01",
+    "8 public paid tools",
     "2026-12-09",
-    "2026-12-15",
+    "2026-12-17",
     "Not published",
     "publishable: false",
     "2025-06-18",
@@ -306,6 +300,9 @@ test("content carries complete service and host evidence, prices and safety boun
   ]) {
     assert.ok((html + parsed.text).includes(required), required);
   }
+  assert.doesNotMatch(html, /\b38 tools\b/);
+  assert.doesNotMatch(html, /10000 atomic USDC \(\$0\.01\)/);
+  assert.doesNotMatch(html, /get_network_hashrate/);
   assert.doesNotMatch(
     parsed.text,
     /\bMVP\b|(?<!\/)\bv1\b(?!\/)|initial release|coming soon|phase\s*1|—/i,
