@@ -3,16 +3,16 @@
  *
  * `CHARGE_ANY_DISPATCHED_CALL` defaults to false: a dispatched tools/call that
  * returns a JSON-RPC error or `isError: true` result in the validation or
- * upstream-unavailable category does not settle that payment. Successful tool
- * results settle their own payment. There is no session call ledger.
- *
- * `UNCHARGED_FAILURE_CAP` remains for unused ledger helpers / tests; the
- * request path no longer caps uncharged failures.
+ * upstream-unavailable category does not settle that payment while under
+ * `UNCHARGED_FAILURE_CAP` (durable claim per paydigest). Past the cap, those
+ * results settle like any other dispatch. Successful tool results always
+ * settle their own payment. Session call caps are not product meters; the
+ * ledger only records spent paydigests and uncharged claims.
  */
 
 export const CHARGE_ANY_DISPATCHED_CALL = false;
 
-/** Legacy per-session uncharged-failure cap (unused on the per-call path). */
+/** Max uncharged refundable failures per paydigest before settle. */
 export const UNCHARGED_FAILURE_CAP = 10;
 
 export type RefundableToolCategory = "validation" | "upstream-unavailable";
@@ -51,8 +51,8 @@ export function paidMcpMeteringSentence(): string {
     return "Every dispatched tool call is charged, including validation and upstream errors.";
   }
   return (
-    "Validation and upstream-unavailable tool errors are not charged and do not settle that payment. " +
-    "Every other dispatched tools/call settles its own payment."
+    "Validation and upstream-unavailable tool errors are not charged while under the per-payment uncharged cap; " +
+    "past that cap they settle. Every other dispatched tools/call settles its own payment."
   );
 }
 

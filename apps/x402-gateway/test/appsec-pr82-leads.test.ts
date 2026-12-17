@@ -514,7 +514,7 @@ describe("AppSec PR #82 Lead 4 — reserve + release on upstream failure", () =>
     expect(grant).toBeNull();
   });
 
-  it("keeps callCount after successful primed tools/call", async () => {
+  it("persists spent paydigest after successful primed tools/call", async () => {
     const store = new InMemorySessionStore();
     const hops: Hop[] = [];
     const forwarder = new RegistryGatewayForwarder({
@@ -561,7 +561,10 @@ describe("AppSec PR #82 Lead 4 — reserve + release on upstream failure", () =>
       "dummy-fixture",
       "$0.01",
     );
-    expect(grant).toBeNull();
+    expect(grant).not.toBeNull();
+    expect(grant?.callCap).toBe(1);
+    expect(grant?.callCount).toBe(0);
+    expect(grant?.token).toBe("");
   });
 });
 
@@ -645,7 +648,7 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
     resetFreeRateWindowForTests();
   });
 
-  it("ledger throw does not 503 paid open; free methods still work", async () => {
+  it("ledger throw fail-closes 503 before registry hop; free methods still work", async () => {
     const boomStore: SessionStore = {
       getByJti: async () => {
         throw new SessionStoreUnavailableError("ledger down");
@@ -704,9 +707,11 @@ describe("AppSec PR #82 Lead B — ledger throw before paid work", () => {
         sessionSigningKey: SIGNING_KEY,
       },
     );
-    expect(res?.status).toBe(200);
+    expect(res?.status).toBe(503);
+    const boomBody = (await res?.json()) as { error?: string };
+    expect(boomBody.error).toBe("session_store_unavailable");
     expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
-    expect(forwarded).toBe(1);
+    expect(forwarded).toBe(0);
 
     const free = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {

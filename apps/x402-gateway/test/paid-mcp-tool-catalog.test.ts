@@ -1045,7 +1045,7 @@ describe("tool error metering", () => {
     expect(success.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
   });
 
-  it("unlimited refundable tool errors do not settle; each success settles", async () => {
+  it("distinct paydigests can each take an uncharged refundable error; success settles", async () => {
     resetOpeningHopInflightForTests();
     const h = harness();
     h.setUpstream(validationError());
@@ -1068,6 +1068,75 @@ describe("tool error metering", () => {
     expect(success.status).toBe(200);
     expect(h.settles).toBe(1);
     expect(success.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
+  });
+
+  it("same paydigest uncharged refundable errors stop at the durable cap then settle", async () => {
+    resetOpeningHopInflightForTests();
+    setToolMeteringForTests({ unchargedFailureCap: 3 });
+    const h = harness();
+    h.setUpstream(validationError());
+    for (let i = 0; i < 3; i += 1) {
+      const response = await h.call(
+        "get_network_overview",
+        {},
+        payHeader("pay-cap-same"),
+      );
+      expect(response.status).toBe(200);
+    }
+    expect(h.settles).toBe(0);
+    expect(h.forwards).toBe(3);
+
+    const charged = await h.call(
+      "get_network_overview",
+      {},
+      payHeader("pay-cap-same"),
+    );
+    expect(charged.status).toBe(200);
+    expect(h.settles).toBe(1);
+    expect(h.forwards).toBe(4);
+
+    const replay = await h.call(
+      "get_network_overview",
+      {},
+      payHeader("pay-cap-same"),
+    );
+    expect(replay.status).toBe(402);
+    const body = (await replay.json()) as { reason?: string };
+    expect(body.reason).toBe("payment_already_used");
+    expect(h.settles).toBe(1);
+  });
+
+  it("durable spent paydigest blocks replay after isolate memo is cleared", async () => {
+    resetOpeningHopInflightForTests();
+    const h = harness();
+    const opened = await h.call(
+      "get_network_overview",
+      {},
+      payHeader("pay-durable"),
+    );
+    expect(opened.status).toBe(200);
+    expect(h.settles).toBe(1);
+    const spent = await h.store.getByIdempotency(
+      "pay-durable",
+      PAYER,
+      "mcp",
+      "btc-insights",
+      h.row.price,
+    );
+    expect(spent).not.toBeNull();
+
+    // Simulate another isolate: clear process-local memo, keep durable store.
+    resetOpeningHopInflightForTests();
+    const replay = await h.call(
+      "get_network_overview",
+      {},
+      payHeader("pay-durable"),
+    );
+    expect(replay.status).toBe(402);
+    const body = (await replay.json()) as { reason?: string };
+    expect(body.reason).toBe("payment_already_used");
+    expect(h.settles).toBe(1);
+    expect(h.forwards).toBe(1);
   });
 
   it("same paydigest after settle is payment_already_used; new payment works", async () => {

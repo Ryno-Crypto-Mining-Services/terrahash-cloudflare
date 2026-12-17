@@ -2556,7 +2556,7 @@ describe("session handler acceptance", () => {
     expect(loserBody.reason).toBe("payment_already_used");
   });
 
-  it("ledger throw on paid open does not 503; free methods still work", async () => {
+  it("ledger throw on paid open fail-closes 503; free methods still work", async () => {
     resetOpeningHopInflightForTests();
     const boomStore: SessionStore = {
       getByJti: async () => {
@@ -2602,9 +2602,11 @@ describe("session handler acceptance", () => {
         sessionSigningKey: SIGNING_KEY,
       },
     );
-    expect(paid?.status).toBe(200);
+    expect(paid?.status).toBe(503);
+    const paidBody = (await paid?.json()) as { error?: string };
+    expect(paidBody.error).toBe("session_store_unavailable");
     expect(paid?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
-    expect(paid?.headers.get("PAYMENT-RESPONSE")).toBeTruthy();
+    expect(paid?.headers.get("PAYMENT-RESPONSE")).toBeNull();
 
     const free = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/dummy-fixture", {

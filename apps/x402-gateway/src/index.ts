@@ -10,11 +10,12 @@
  * MVP (ADR-x402-registry-gateway-mvp): may forward paid per-call MCP/agent
  * traffic to a single allowlisted REGISTRY_GATEWAY_BASE_URL after CDP verify
  * + Keycloak client_credentials (Layer A). Each tools/call settles its own
- * Exact payment ($0.005 / 5000 atomic when armed). SESSION_LEDGER may still
- * resolve but is not debited on the request path; a missing binding must not
- * fail a paid call. The Autopilot origin-base-url binding remains forbidden
- * on this Worker (no open paid-origin proxy / caller-supplied upstream host).
- * IdP product is Keycloak; realm/hostnames are bindings.
+ * Exact payment ($0.005 / 5000 atomic when armed). SESSION_LEDGER records
+ * spent paydigests (and uncharged-failure claims) for cross-isolate replay
+ * defense; it is not a product call-cap / session meter. The Autopilot
+ * origin-base-url binding remains forbidden on this Worker (no open
+ * paid-origin proxy / caller-supplied upstream host). IdP product is
+ * Keycloak; realm/hostnames are bindings.
  */
 
 import { handleCdpRequest } from "./cdp";
@@ -191,8 +192,8 @@ async function handleFetch(
 
   // Per-call MCP/agent sale (ADR). Stub settle → 404 on open; enabled
   // rows still 404 until CDP + Keycloak + session signing are armed in tests
-  // or a future founder-approved arm path. SESSION_LEDGER is resolved but
-  // not debited; missing binding must not fail a paid call.
+  // or a future founder-approved arm path. SESSION_LEDGER records spent
+  // paydigests (not product call caps); durable backend requires the binding.
   if (matchPaidSessionPath(url.pathname)) {
     const baseUrl = registryGatewayBaseUrl(env);
     const tokenUrl = keycloakTokenUrl(env);

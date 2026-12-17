@@ -610,7 +610,7 @@ describe("AppSec PR #83 N-1 — ledger stall orphan release via waitUntil", () =
     resetOpeningHopInflightForTests();
   });
 
-  it("per-call path ignores session token and does not debit ledger", async () => {
+  it("per-call path ignores session token and does not callCap-increment", async () => {
     resetOpeningHopInflightForTests();
     let increments = 0;
     const inner = new InMemorySessionStore();

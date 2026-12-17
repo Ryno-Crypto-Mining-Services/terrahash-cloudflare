@@ -1,11 +1,12 @@
 /**
  * Session ledger Durable Object (production binding `SESSION_LEDGER`).
  *
- * Deprecated for the paid request path: per-call Exact settle no longer
- * debits this ledger (no session grants, call caps, or store increments on
- * tools/call). Keep this class and the `session-ledger-v1` migration for
- * binding compatibility and any residual durable helpers/tests — do not
- * remove.
+ * Per-call Exact settle no longer uses this ledger as a product session
+ * meter (no Layer B JWTs, call-cap increments, or rate-limit windows for
+ * buyers). It still records spent paydigests (`put` / `getByIdempotency`)
+ * and opening uncharged-failure claims so replays cannot hop the registry
+ * from another isolate. Keep this class and the `session-ledger-v1`
+ * migration — do not remove.
  *
  * Extends `cloudflare:workers` DurableObject and calls `super(ctx, env)` so
  * the SQLite-backed class matches the current runtime contract. Unit tests

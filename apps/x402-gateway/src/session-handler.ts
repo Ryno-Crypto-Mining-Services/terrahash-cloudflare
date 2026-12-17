@@ -3,8 +3,10 @@
  *
  * Each paid `tools/call` costs `row.price` and needs its own Exact payment.
  * No session tokens are issued; `X-TerraHash-Session-Token` is ignored (not a
- * credential). `SESSION_LEDGER` / `deps.store` are not debited on the request
- * path (no call caps, session windows, or ledger rate limits).
+ * credential). Call caps / session windows / ledger rate limits are not used
+ * as product meters. `SESSION_LEDGER` / `deps.store` still record spent
+ * paydigests (and opening uncharged-failure claims) so replays cannot hop
+ * the registry from another isolate after settle.
  *
  * Unpaid requests (no PAYMENT-SIGNATURE / X-Mock-Payment) challenge with 402
  * before JSON-RPC body/method validation so marketplace probes that only POST
@@ -24,11 +26,12 @@
  * still 402; payment does not open them.
  * Keycloak mint failure / upstream ≥400 / timeout → cancel settle (5xx).
  * Refundable tool errors (validation / upstream-unavailable) return 200
- * JSON-RPC without settle (unlimited; no uncharged cap). With
- * `chargeAnyDispatchedCall`, those results settle like any other dispatch.
- * Order: IdP probe → verify → registry → settle. Same-paydigest hops are
- * isolate-coalesced (one signature → one registry hop). After settle,
- * replays and coalesce waiters get 402 `payment_already_used`.
+ * JSON-RPC without settle while under the durable uncharged-failure cap.
+ * Past that cap (or with `chargeAnyDispatchedCall`), those results settle.
+ * Order: IdP probe → verify → durable spent check → registry → settle →
+ * durable put. Same-paydigest hops are isolate-coalesced; after settle,
+ * durable + isolate replays and coalesce waiters get 402
+ * `payment_already_used`.
  */
 
 import { decodePaymentRequiredHeader } from "@x402/core/http";
@@ -580,7 +583,11 @@ const inflightOpeningHopsByKey = new Map<
   Promise<OpeningHopSharedOutcome>
 >();
 
-/** Isolate-local set of settleCacheKeys already settled on this isolate. */
+/**
+ * Isolate-local set of settleCacheKeys already settled on this isolate.
+ * Durable `store.getByIdempotency` / `store.put` remain authoritative across
+ * isolates; this set only short-circuits same-isolate replays.
+ */
 const consumedPaymentKeys = new Set<string>();
 const CONSUMED_PAYMENT_KEYS_CAP = 2048;
 
@@ -600,6 +607,45 @@ function markPaymentUsed(cacheKey: string): void {
     consumedPaymentKeys.delete(oldest);
   }
   consumedPaymentKeys.add(cacheKey);
+}
+
+/**
+ * Persist a spent paydigest so other isolates refuse the same Exact proof.
+ * No session JWT is issued; callCap=1 marks the payment as single-use.
+ */
+async function persistSpentPayment(input: {
+  store: SessionStore;
+  verified: { payer: string; idempotencyKey: string };
+  proof: {
+    settleRef: string;
+    payer: string;
+    idempotencyKey: string;
+    grantId?: string;
+  };
+  row: PaidRouteRow;
+  nowMs: number;
+}): Promise<void> {
+  const grantId =
+    input.proof.grantId?.trim() ||
+    input.proof.settleRef.trim() ||
+    input.verified.idempotencyKey;
+  await input.store.put({
+    jti: crypto.randomUUID(),
+    token: "",
+    settleRef: input.proof.settleRef,
+    payer: input.proof.payer,
+    slug: input.row.slug,
+    kind: input.row.kind,
+    price: input.row.price,
+    idempotencyKey: input.verified.idempotencyKey,
+    // Keep the idempotency index past payment expiry (expired rows still
+    // block remint via getByIdempotency).
+    expiresAtMs:
+      input.nowMs + Math.max(1, input.row.sessionWindowSeconds) * 1000,
+    callCap: 1,
+    rateLimit: Math.max(1, input.row.sessionRateLimit),
+    grantId,
+  });
 }
 
 /** Test-only: clear opening-hop coalesce memo and consumed payment keys. */
@@ -2052,8 +2098,8 @@ export async function handlePaidSessionRequest(
   });
   /** When set, waiters receive this instead of hopDone's settled proof. */
   let openingOutcomeOverride: OpeningHopSharedOutcome | null = null;
-  // Register before remint/forward so mid-verify peers join this leader.
-  // Hold settled outcomes until delivery finishes (markPaymentUsed + body).
+  // Register before remint/forward / durable spent check so mid-verify peers
+  // join this leader. Hold settled outcomes until durable put + body.
   const coalesceWait = (async (): Promise<OpeningHopSharedOutcome> => {
     const outcome = await hopDone;
     if (outcome.kind === "settled") {
@@ -2072,6 +2118,55 @@ export async function handlePaidSessionRequest(
     }
     finishOpeningCoalesce = null;
   };
+
+  // Durable spent check after claiming coalesce so concurrent peers join
+  // this leader instead of racing a second registry hop. Ledger throw →
+  // fail closed (cannot prove the paydigest is unused across isolates).
+  let priorSpent: SessionGrant | null;
+  try {
+    priorSpent = await deps.store.getByIdempotency(
+      verified.idempotencyKey,
+      verified.payer,
+      row.kind,
+      row.slug,
+      row.price,
+    );
+  } catch (err) {
+    const reason =
+      err instanceof SessionStoreUnavailableError
+        ? "session_store_unavailable"
+        : "spent_payment_lookup_failed";
+    console.warn(
+      `[x402-session] event=spent_payment_lookup_fail request_id=${requestId} reason=${reason}`,
+    );
+    resolveHopDone({
+      kind: "error",
+      status: 503,
+      body: {
+        error: "session_store_unavailable",
+        message: "Fail closed: spent payment ledger unreachable.",
+      },
+    });
+    finishOpeningCoalesce();
+    return jsonResponse(
+      {
+        error: "session_store_unavailable",
+        message: "Fail closed: spent payment ledger unreachable.",
+      },
+      503,
+      requestId,
+    );
+  }
+  if (priorSpent) {
+    markPaymentUsed(openingKey);
+    resolveHopDone({
+      kind: "error",
+      status: 402,
+      body: { error: "payment_required", reason: "payment_already_used" },
+    });
+    finishOpeningCoalesce();
+    return challenge402(row, requestId, "payment_already_used");
+  }
 
   const hopWork = (async (): Promise<OpeningHopSharedOutcome> => {
     let openingRemintSlot: IdpRemintSlot | null = null;
@@ -2264,8 +2359,13 @@ export async function handlePaidSessionRequest(
     const toolCategory = toolPayload
       ? refundableToolErrorCategory(toolPayload)
       : null;
-    if (toolCategory && toolPayload && !chargeAnyDispatchedCall()) {
-      // Unlimited uncharged refundable tool errors — no store claim / cap.
+    if (
+      toolCategory &&
+      toolPayload &&
+      !chargeAnyDispatchedCall() &&
+      (await claimOpeningUnchargedFailure(deps.store, verified.idempotencyKey))
+    ) {
+      // Durable uncharged claim — same paydigest cannot hop forever.
       releaseUnchargedRemint();
       cancelUpstreamBody(upstream);
       console.warn(
@@ -2303,6 +2403,38 @@ export async function handlePaidSessionRequest(
         // Keep default payment_settle_failed when body is non-JSON.
       }
       return { kind: "error", status: settled.status, body };
+    }
+
+    try {
+      await persistSpentPayment({
+        store: deps.store,
+        verified,
+        proof: settled,
+        row,
+        nowMs,
+      });
+    } catch (err) {
+      // Fail closed after settle: withhold body and treat as already used so
+      // another isolate cannot hop on the same paydigest without a durable row.
+      releaseUnchargedRemint();
+      cancelUpstreamBody(upstream);
+      const reason =
+        err instanceof SessionStoreUnavailableError
+          ? "session_store_unavailable"
+          : "spent_payment_persist_failed";
+      console.warn(
+        `[x402-session] event=spent_payment_persist_fail request_id=${requestId} reason=${reason}`,
+      );
+      markPaymentUsed(openingKey);
+      return {
+        kind: "error",
+        status: 503,
+        body: {
+          error: "session_store_unavailable",
+          message:
+            "Fail closed: spent payment ledger unreachable after settle.",
+        },
+      };
     }
 
     markPaymentUsed(openingKey);

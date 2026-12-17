@@ -582,8 +582,9 @@ describe("per-call paid tools/call", () => {
     expect(forwards).toBe(2);
   });
 
-  it("paid tools/call works with durable store without ledger debit", async () => {
+  it("paid tools/call persists spent paydigest on durable store", async () => {
     const store = createInMemoryDurableSessionStore();
+    const row = btcRow();
     const res = await handlePaidSessionRequest(
       new Request("https://worker.test/v1/paid/mcp/btc-insights", {
         method: "POST",
@@ -597,7 +598,7 @@ describe("per-call paid tools/call", () => {
       }),
       "rid-durable",
       {
-        rows: [btcRow()],
+        rows: [row],
         store,
         forwarder: mockForwarder(),
         idpFor: () => mockIdp(),
@@ -612,9 +613,11 @@ describe("per-call paid tools/call", () => {
       "eip155:84532:0xabc",
       "mcp",
       "btc-insights",
-      "$0.01",
+      row.price,
     );
-    expect(grant).toBeNull();
+    expect(grant).not.toBeNull();
+    expect(grant?.callCap).toBe(1);
+    expect(grant?.token).toBe("");
   });
 });
 
@@ -667,7 +670,7 @@ describe("session token ignored on per-call path", () => {
     expect(body.error).toBe("payment_required");
   });
 
-  it("ledger unavailable does not 503 paid open", async () => {
+  it("ledger unavailable fail-closes 503 on paid open", async () => {
     const boom: SessionStore = {
       getByJti: async () => {
         throw new Error("boom");
@@ -706,7 +709,9 @@ describe("session token ignored on per-call path", () => {
         sessionSigningKey: SIGNING_KEY,
       },
     );
-    expect(res?.status).toBe(200);
+    expect(res?.status).toBe(503);
+    const body = (await res!.json()) as { error?: string };
+    expect(body.error).toBe("session_store_unavailable");
     expect(res?.headers.get(SESSION_TOKEN_HEADER)).toBeNull();
   });
 });
