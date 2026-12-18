@@ -102,3 +102,45 @@ The scaffold is local-only and operationally read-only. Sibling ownership,
 backend contracts, identity propagation, discovery publication, and live
 Cloudflare deployment prerequisites remain unverified or proposed; see
 `docs/discovery.md`.
+
+## Architecture
+
+The diagram below shows the Workers in this repo and the services they call. Dashed edges depend on configuration. Note: per Elvis's decision on 2026-12-17 (10:22 PM MT), `apps/x402-discovery` is authoritative over the standalone `terrahash-x402-discovery` repo.
+
+```mermaid
+flowchart LR
+  user["Clients / agents"]
+
+  subgraph cfrepo["terrahash-cloudflare apps"]
+    edge["edge-gateway<br/>GET /healthz, GET /demo.json<br/>optional origin proxy"]
+    x402["x402-gateway<br/>GET /healthz<br/>CDP Path B routes<br/>paid routes /v1/paid/*"]
+    proxy["registry-gateway-proxy<br/>allowlist: /registry/ prefix,<br/>GET HEAD POST DELETE"]
+    disc["x402-discovery<br/>static discovery, GET/HEAD only"]
+    site["rynocrypto-site<br/>static site + /beta handler"]
+  end
+
+  origin["Autopilot origin"]
+  assets["Static assets (ASSETS)"]
+  ledger[("SESSION_LEDGER<br/>Durable Object")]
+  cdp["Coinbase CDP facilitator"]
+  kc["Keycloak (IdP)"]
+  registry["Registry gateway (MCP)"]
+  entitle["Entitlement intake"]
+
+  user --> edge
+  user --> x402
+  user --> disc
+  user --> site
+  edge -->|"/demo.json"| assets
+  edge -.->|"allowlisted proxy paths, when configured"| origin
+  site --> assets
+  x402 -.->|"when settle armed"| ledger
+  x402 -.->|"X402_SETTLE_MODE=cdp"| cdp
+  x402 -.->|"client credentials"| kc
+  x402 -.->|"paid forward, direct or via service binding"| registry
+  x402 -.->|"service binding when settle armed"| proxy
+  proxy --> registry
+  x402 -.->|"settle reports, when configured"| entitle
+```
+
+Component table, labels and provenance: [docs/architecture.md](docs/architecture.md).
