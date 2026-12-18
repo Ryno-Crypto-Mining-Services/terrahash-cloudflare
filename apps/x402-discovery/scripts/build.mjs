@@ -739,30 +739,32 @@ ${toolLines}
 }
 
 function wellKnownX402(live, tools) {
+  const accepts = [
+    {
+      scheme: live.pricing.scheme,
+      network: live.pricing.network,
+      amount: live.pricing.amountAtomic,
+      maxAmountRequired: live.pricing.amountAtomic,
+      asset: live.pricing.assetAddress,
+      payTo: live.pricing.payTo,
+      resource: live.endpointUrl,
+      description: `${live.pricing.amountUsd} Exact USDC per tools/call (no session)`,
+    },
+  ];
+  // SealKeeper probes GET and POST on the paid MCP URL; declare both.
+  const resourceBase = {
+    url: live.endpointUrl,
+    description: live.summary,
+    mimeType: "application/json",
+    accepts,
+  };
   return {
     x402Version: 2,
     description:
       "Discovery descriptor for TerraHash paid BTC Insights MCP. Settlement is on the gateway, not this Worker.",
     resources: [
-      {
-        url: live.endpointUrl,
-        // SealKeeper defaults omitted method to GET; MCP is POST.
-        method: "POST",
-        description: live.summary,
-        mimeType: "application/json",
-        accepts: [
-          {
-            scheme: live.pricing.scheme,
-            network: live.pricing.network,
-            amount: live.pricing.amountAtomic,
-            maxAmountRequired: live.pricing.amountAtomic,
-            asset: live.pricing.assetAddress,
-            payTo: live.pricing.payTo,
-            resource: live.endpointUrl,
-            description: `${live.pricing.amountUsd} Exact USDC per tools/call (no session)`,
-          },
-        ],
-      },
+      { ...resourceBase, method: "GET" },
+      { ...resourceBase, method: "POST" },
     ],
     freeMethods: live.freeMethods,
     paidMethods: live.paidMethods,

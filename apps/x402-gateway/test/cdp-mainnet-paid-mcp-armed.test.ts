@@ -401,24 +401,26 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
       ownershipProofs?: string[];
     };
     expect(body).not.toHaveProperty("ownershipProofs");
-    const mcp = body.resources.find(
+    const mcpResources = body.resources.filter(
       (r) => r.url === "https://worker.test/v1/paid/mcp/btc-insights",
     );
-    expect(mcp?.method).toBe("POST");
-    const accepts = mcp?.accepts[0];
-    expect(accepts?.scheme).toBe("exact");
-    expect(accepts?.network).toBe(live.network);
-    expect(accepts?.amount).toBe(live.amount);
-    expect(accepts?.maxAmountRequired).toBe(live.amount);
-    expect(String(accepts?.asset).toLowerCase()).toBe(
-      String(live.asset).toLowerCase(),
-    );
-    expect(String(accepts?.payTo).toLowerCase()).toBe(
-      String(live.payTo).toLowerCase(),
-    );
+    expect(mcpResources.map((r) => r.method).sort()).toEqual(["GET", "POST"]);
+    for (const mcp of mcpResources) {
+      const accepts = mcp.accepts[0];
+      expect(accepts?.scheme).toBe("exact");
+      expect(accepts?.network).toBe(live.network);
+      expect(accepts?.amount).toBe(live.amount);
+      expect(accepts?.maxAmountRequired).toBe(live.amount);
+      expect(String(accepts?.asset).toLowerCase()).toBe(
+        String(live.asset).toLowerCase(),
+      );
+      expect(String(accepts?.payTo).toLowerCase()).toBe(
+        String(live.payTo).toLowerCase(),
+      );
+    }
   });
 
-  it("GET /openapi.json publishes fixed USD x-payment-info.price", async () => {
+  it("GET /openapi.json publishes fixed USD x-payment-info.price on GET and POST", async () => {
     const response = await SELF.fetch("https://worker.test/openapi.json");
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
@@ -427,6 +429,11 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
       paths: Record<
         string,
         {
+          get?: {
+            "x-payment-info"?: {
+              price?: { mode?: string; amount?: string; currency?: string };
+            };
+          };
           post?: {
             "x-payment-info"?: {
               price?: { mode?: string; amount?: string; currency?: string };
@@ -437,8 +444,16 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
     };
     expect(body.openapi).toBe("3.1.0");
     expect(body.servers[0]?.url).toBe("https://worker.test");
+    const expectedPrice = {
+      mode: "fixed",
+      amount: "0.005",
+      currency: "USD",
+    };
+    expect(
+      body.paths["/v1/paid/mcp/btc-insights"]?.get?.["x-payment-info"]?.price,
+    ).toEqual(expectedPrice);
     expect(
       body.paths["/v1/paid/mcp/btc-insights"]?.post?.["x-payment-info"]?.price,
-    ).toEqual({ mode: "fixed", amount: "0.005", currency: "USD" });
+    ).toEqual(expectedPrice);
   });
 });

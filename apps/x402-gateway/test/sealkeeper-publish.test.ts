@@ -105,22 +105,24 @@ describe("buildWellKnownX402Document / buildOpenApiDocument", () => {
     const doc = buildWellKnownX402Document(env, origin);
     expect(doc).not.toHaveProperty("ownershipProofs");
 
-    const mcp = doc.resources.find(
+    const mcpResources = doc.resources.filter(
       (r) => r.url === `${origin}/v1/paid/mcp/btc-insights`,
     );
-    expect(mcp?.method).toBe("POST");
-    const accepts = mcp?.accepts[0];
-    expect(accepts?.scheme).toBe("exact");
-    expect(accepts?.network).toBe("eip155:8453");
-    expect(accepts?.amount).toBe("5000");
-    expect(accepts?.maxAmountRequired).toBe("5000");
-    expect(accepts?.payTo).toBe(MAINNET_PAY_TO);
-    expect(String(accepts?.asset).toLowerCase()).toBe(
-      usdcAssetForNetwork("eip155:8453")!.toLowerCase(),
-    );
-    expect(accepts?.amount).toBe(
-      usdMoneyToAtomicUsdc(MAINNET_PAID_MCP_SESSION_PRICE),
-    );
+    expect(mcpResources.map((r) => r.method).sort()).toEqual(["GET", "POST"]);
+    for (const mcp of mcpResources) {
+      const accepts = mcp.accepts[0];
+      expect(accepts?.scheme).toBe("exact");
+      expect(accepts?.network).toBe("eip155:8453");
+      expect(accepts?.amount).toBe("5000");
+      expect(accepts?.maxAmountRequired).toBe("5000");
+      expect(accepts?.payTo).toBe(MAINNET_PAY_TO);
+      expect(String(accepts?.asset).toLowerCase()).toBe(
+        usdcAssetForNetwork("eip155:8453")!.toLowerCase(),
+      );
+      expect(accepts?.amount).toBe(
+        usdMoneyToAtomicUsdc(MAINNET_PAID_MCP_SESSION_PRICE),
+      );
+    }
 
     const ping = doc.resources.find((r) => r.url === `${origin}/v1/paid/ping`);
     expect(ping?.method).toBe("GET");
@@ -154,10 +156,12 @@ describe("buildWellKnownX402Document / buildOpenApiDocument", () => {
     const doc = buildOpenApiDocument(mainnetArmedEnv(), origin);
     expect(doc.openapi).toBe("3.1.0");
     expect(doc.servers).toEqual([{ url: origin }]);
-    const mcp = doc.paths["/v1/paid/mcp/btc-insights"]?.post;
-    expect(mcp?.["x-payment-info"]).toEqual({
+    const mcpPath = doc.paths["/v1/paid/mcp/btc-insights"];
+    const expectedPrice = {
       price: { mode: "fixed", amount: "0.005", currency: "USD" },
-    });
+    };
+    expect(mcpPath?.get?.["x-payment-info"]).toEqual(expectedPrice);
+    expect(mcpPath?.post?.["x-payment-info"]).toEqual(expectedPrice);
     const ping = doc.paths["/v1/paid/ping"]?.get;
     expect(ping?.["x-payment-info"]).toEqual({
       price: { mode: "fixed", amount: "0.001", currency: "USD" },

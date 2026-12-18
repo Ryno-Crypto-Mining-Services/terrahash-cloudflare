@@ -238,17 +238,27 @@ export function resolvePublishedPaidEndpoints(
     if (!row.enabled) {
       continue;
     }
-    endpoints.push({
-      path: paidRoutePath(row.kind, row.slug),
-      method: "POST",
-      price: row.price,
-      network: row.network,
-      payTo,
-      summary:
-        row.kind === "mcp" && row.slug === "btc-insights"
-          ? "Paid MCP BTC Insights (Exact USDC per tools/call)"
-          : `Paid ${row.kind}/${row.slug}`,
-    });
+    const path = paidRoutePath(row.kind, row.slug);
+    const summary =
+      row.kind === "mcp" && row.slug === "btc-insights"
+        ? "Paid MCP BTC Insights (Exact USDC per tools/call)"
+        : `Paid ${row.kind}/${row.slug}`;
+    // SealKeeper probes GET and POST on the paid MCP URL; declare both so
+    // either probe matches the same Exact price (live 402 is the same SKU).
+    const methods: SealkeeperHttpMethod[] =
+      row.kind === "mcp" && row.slug === "btc-insights"
+        ? ["GET", "POST"]
+        : ["POST"];
+    for (const method of methods) {
+      endpoints.push({
+        path,
+        method,
+        price: row.price,
+        network: row.network,
+        payTo,
+        summary,
+      });
+    }
   }
 
   return endpoints;
