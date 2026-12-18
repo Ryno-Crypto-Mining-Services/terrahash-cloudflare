@@ -60,7 +60,7 @@ explorer and builds the Option B envelope; stale/unavailable → ≥400 so
 | --------------- | ------------------------------------- | --------------- | --------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
 | local (default) | `stub` / `eip155:8453` / `$0.001`     | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=false`    | `X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`     | Offline / dry-run safe                                                                       |
 | **staging**     | **`cdp` / `eip155:84532` / `$0.001`** | **both `true`** | **`X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`** | **`X402_PAID_MCP_SESSION_SETTLE_ENABLED=false`** | Mint-smoke overlay (402 unpaid); CDP session settle is a separate founder arm (Gate 2)       |
-| production      | `cdp` / `eip155:8453` / `$0.001`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`     | `X402_PAID_MCP_SESSION_SETTLE_ENABLED=true`      | Live Path B pin (`MAINNET_OPT_IN=true`); product settle stays off; durable session ledger on |
+| production      | `cdp` / `eip155:8453` / `$0.005`      | both `false`    | `X402_PAID_MCP_BTC_INSIGHTS_ENABLED=true`     | `X402_PAID_MCP_SESSION_SETTLE_ENABLED=true`      | Live Path B pin (`MAINNET_OPT_IN=true`); product settle stays off; durable session ledger on |
 
 Checked-in local, staging, and production set
 `X402_MCP_EVENT_STREAM_CHALLENGE_200=false`. That flag leaves the default
@@ -145,8 +145,9 @@ no session token, call cap, or session ledger debit. Replaying a spent
 paydigest returns 402 with `reason: payment_already_used` and does not
 forward again. Invalid arguments are rejected with HTTP 400 JSON-RPC
 `-32602` before payment, so they never settle. Do **not** lower the Exact
-amount to `$0.001` — that collides with diagnostic ping under the
-unique-amount guard. Product settle at `$0.01` stays distinct from paid MCP.
+amount to `$0.001` on staging — that collides with diagnostic ping under the
+unique-amount guard. Staging product settle at `$0.01` stays distinct from
+paid MCP.
 
 **Free handshake:** overlay (`allowFreeForward=false`) never proxies unpaid
 `initialize` / `tools/list` / `ping` / `notifications/initialized` to the
@@ -159,19 +160,21 @@ combined header (and `application/json` / `application/*` / `*/*` / absent)
 and always replies `Content-Type: application/json`. SSE-only Accept is
 **406**. Base mainnet paid MCP challenge/settle opens only when
 `X402_MAINNET_OPT_IN=true`; the overlay pins Exact to `$0.005`
-(5_000 atomic USDC). Diagnostic ping stays Exact-distinct at `$0.001`.
+(5_000 atomic USDC). Staging keeps diagnostic ping Exact-distinct at `$0.001`;
+production wrangler pins `X402_PRICE` / `X402_PRODUCT_PRICE` to `$0.005`
+with product settle fail-closed.
 
 **Gate 2 arming — Exact price collision:** Exact EVM authorizations bind
 amount+payTo, not resource URL. Paid MCP settle fail-closes (**503**) when the
 btc-insights row shares an Exact USD amount with any other Path B settle SKU:
 
 - **Diagnostic ping** (`X402_PRICE`, always settle-registered when Path B is
-  armed) — keep at `$0.001` (staging and mainnet Path B).
+  armed) — staging keeps `$0.001`; production pins `$0.005`.
 - **HTTP product** (`X402_PRODUCT_PRICE`) when product dual flags are on —
-  product is `$0.01`, distinct from paid MCP `$0.005`.
+  staging product is `$0.01`; production pins `$0.005` with product flags off.
 
-Before enabling `X402_PAID_MCP_SESSION_SETTLE_ENABLED`, keep ping Exact-distinct
-from paid MCP (`$0.005` / 5000 atomic). Clients should echo the
+Before enabling `X402_PAID_MCP_SESSION_SETTLE_ENABLED` on staging, keep ping
+Exact-distinct from paid MCP (`$0.005` / 5000 atomic). Clients should echo the
 `PAYMENT-REQUIRED` `resource.url`. With no `?tool=` that URL is the request
 origin plus `/v1/paid/mcp/btc-insights` and the bazaar block is HTTP POST
 JSON. With `?tool=<toolName>` the URL includes that query and the block is

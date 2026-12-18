@@ -319,9 +319,10 @@ export function paidMcpSessionSettleEnabled(env: WorkerEnv): boolean {
 /**
  * Paid MCP Exact USD when the btc-insights overlay opens on Base mainnet.
  * Per-call listing is `$0.005` (5_000 atomic USDC). Exact EVM cannot bind
- * resource URL, so diagnostic ping must stay Exact-distinct
- * (`X402_PRICE=$0.001` on mainnet Path B). Product at `$0.01` stays distinct.
- * Staging uses the checked-in table `$0.005` (ping there is already `$0.001`).
+ * resource URL, so settle-registered SKUs that share an amount collide.
+ * Staging keeps ping Exact-distinct at `$0.001` (product `$0.01`). Production
+ * wrangler pins diagnostic `X402_PRICE` / `X402_PRODUCT_PRICE` to `$0.005`
+ * with product settle fail-closed.
  */
 export const MAINNET_PAID_MCP_SESSION_PRICE = "$0.005";
 

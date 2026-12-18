@@ -27,15 +27,15 @@ with `X402_MAINNET_OPT_IN`) opens the session path without baking
 
 **Production wrangler** pins the live arm (`X402_SETTLE_MODE=cdp`,
 `X402_NETWORK=eip155:8453`, `X402_MAINNET_OPT_IN=true`, both paid-MCP flags
-true, `X402_ENTITLEMENT_REPORT_ENABLED=true`, ping `X402_PRICE=$0.001`,
-product `$0.01` but product flags false) so a deploy cannot reset those
+true, `X402_ENTITLEMENT_REPORT_ENABLED=true`, ping `X402_PRICE=$0.005`,
+product `$0.005` but product flags false) so a deploy cannot reset those
 config-keyed vars to stub. **Staging** stays Sepolia mint-smoke (session
-settle flag false). Secrets stay Worker secrets, never wrangler vars.
+settle flag false; ping `$0.001`, product `$0.01`). Secrets stay Worker
+secrets, never wrangler vars.
 
 **Pricing:** `$0.005` USDC (5_000 atomic) per `tools/call`. Each call
-requires its own Exact payment (no session token or call bundle). Exact
-amount stays `$0.005` so it does not collide with ping `$0.001` or product
-`$0.01`.
+requires its own Exact payment (no session token or call bundle). Staging
+keeps ping Exact-distinct at `$0.001` and product at `$0.01`.
 
 **Handshake:** unpaid `initialize` / `tools/list` / `ping` /
 `notifications/initialized` are answered locally (no Keycloak, no registry

@@ -101,8 +101,9 @@ tracks Worker-local behavior.
 `POST /v1/paid/mcp/btc-insights` unpaid 402 `accepts[0]`: scheme `exact`,
 network `eip155:8453` (mainnet overlay), amount **`5000`** (`$0.005` USDC,
 6 decimals), asset Base USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`,
-existing payTo, `maxTimeoutSeconds` 300. Diagnostic ping stays `$0.001` so Exact
-SKUs do not collide when Path B is armed.
+existing payTo, `maxTimeoutSeconds` 300. Staging keeps diagnostic ping at
+`$0.001` so Exact SKUs do not collide when Path B is armed; production wrangler
+pins `X402_PRICE` to `$0.005` with product settle fail-closed.
 
 ## Facilitator URL (CDP, not x402.org)
 

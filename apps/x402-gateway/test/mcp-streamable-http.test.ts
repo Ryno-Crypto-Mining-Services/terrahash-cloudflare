@@ -749,8 +749,8 @@ describe("production wrangler durable session ledger", () => {
     expect(production.vars.X402_PAID_MCP_SESSION_SETTLE_ENABLED).toBe("true");
     expect(production.vars.X402_MAINNET_OPT_IN).toBe("true");
     expect(production.vars.X402_ENTITLEMENT_REPORT_ENABLED).toBe("true");
-    expect(production.vars.X402_PRICE).toBe("$0.001");
-    expect(production.vars.X402_PRODUCT_PRICE).toBe("$0.01");
+    expect(production.vars.X402_PRICE).toBe("$0.005");
+    expect(production.vars.X402_PRODUCT_PRICE).toBe("$0.005");
     expect(production.vars.X402_PRODUCT_ENABLED).toBe("false");
     const raw = JSON.parse(
       readFileSync(join(here, "../wrangler.json"), "utf8"),

@@ -98,23 +98,23 @@
         }
       ],
       "vars": {
-        "MONETIZATION_GATEWAY_MODE": "stub",
-        "SERVICE_NAME": "x402-gateway",
-        "X402_SETTLE_MODE": "cdp",
-        "X402_NETWORK": "eip155:8453",
-        "X402_PRICE": "$0.001",
-        "X402_PRODUCT_PRICE": "$0.01",
-        "X402_MAINNET_OPT_IN": "true",
-        "X402_PRODUCT_ENABLED": "false",
-        "X402_PRODUCT_DELIVERY_READY": "false",
-        "X402_PAID_MCP_BTC_INSIGHTS_ENABLED": "true",
-        "X402_PAID_MCP_SESSION_SETTLE_ENABLED": "true",
-        "X402_ENTITLEMENT_REPORT_ENABLED": "true",
-        "X402_MCP_EVENT_STREAM_CHALLENGE_200": "false",
-        "X402_SESSION_STORE_BACKEND": "durable",
         "KEYCLOAK_ISSUER": "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway",
         "KEYCLOAK_TOKEN_URL": "https://mcp-gateway.rynocrypto.com/realms/mcp-gateway/protocol/openid-connect/token",
-        "REGISTRY_GATEWAY_BASE_URL": "https://mcp-gateway.rynocrypto.com"
+        "MONETIZATION_GATEWAY_MODE": "stub",
+        "REGISTRY_GATEWAY_BASE_URL": "https://mcp-gateway.rynocrypto.com",
+        "SERVICE_NAME": "x402-gateway",
+        "X402_ENTITLEMENT_REPORT_ENABLED": "true",
+        "X402_MAINNET_OPT_IN": "true",
+        "X402_MCP_EVENT_STREAM_CHALLENGE_200": "false",
+        "X402_NETWORK": "eip155:8453",
+        "X402_PAID_MCP_BTC_INSIGHTS_ENABLED": "true",
+        "X402_PAID_MCP_SESSION_SETTLE_ENABLED": "true",
+        "X402_PRICE": "$0.005",
+        "X402_PRODUCT_DELIVERY_READY": "false",
+        "X402_PRODUCT_ENABLED": "false",
+        "X402_PRODUCT_PRICE": "$0.005",
+        "X402_SESSION_STORE_BACKEND": "durable",
+        "X402_SETTLE_MODE": "cdp"
       },
       "services": [
         {

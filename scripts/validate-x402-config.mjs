@@ -207,7 +207,13 @@ function assertSharedEnvShape(environment, selected) {
       `x402 ${environment} must keep X402_MAINNET_OPT_IN=false until founder mainnet approval.`,
     );
   }
-  if (selected.vars?.X402_PRODUCT_PRICE !== "$0.01") {
+  if (environment === "production") {
+    if (selected.vars?.X402_PRODUCT_PRICE !== "$0.005") {
+      throw new Error(
+        "x402 production must pin X402_PRODUCT_PRICE=$0.005 (live production pin).",
+      );
+    }
+  } else if (selected.vars?.X402_PRODUCT_PRICE !== "$0.01") {
     throw new Error(`x402 ${environment} must keep X402_PRODUCT_PRICE=$0.01.`);
   }
   if (
@@ -301,9 +307,9 @@ if (production.vars?.X402_NETWORK !== "eip155:8453") {
     "x402 production must keep X402_NETWORK=eip155:8453 (Base mainnet; requires MAINNET_OPT_IN).",
   );
 }
-if (production.vars?.X402_PRICE !== "$0.001") {
+if (production.vars?.X402_PRICE !== "$0.005") {
   throw new Error(
-    "x402 production must pin X402_PRICE=$0.001 (ping Exact-distinct from $0.005 paid MCP).",
+    "x402 production must pin X402_PRICE=$0.005 (live production pin).",
   );
 }
 if (production.vars?.X402_MAINNET_OPT_IN !== "true") {
