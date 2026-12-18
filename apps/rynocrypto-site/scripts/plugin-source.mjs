@@ -10,7 +10,7 @@ export const PROMPT_HASH =
 export const PROMPT_BYTES = 764;
 export const SOURCE_HASHES = Object.freeze({
   "README.md":
-    "570a9304251eb567025076379098fef34036f388d4590197b56f1a4d3bf84d4a",
+    "ebcc669be1aee81bedddff1c4a3db188db32252f2c6c510aea8906a4c3c2731b",
   "docs/chatgpt.md":
     "46ca8d059f6f7cb8f8603f70144f7ae777e7532479f09d1db1383c182e9e872b",
   "docs/endpoints.md":
@@ -24,7 +24,7 @@ export const SOURCE_HASHES = Object.freeze({
   "docs/openclaw.md":
     "fd6ed485b0e42c3a94dfaaabefb385f083d08a97fe857a1a9da9efda4f34645c",
   "docs/production-endpoints.md":
-    "567f02a2ff23f51af4e6986bc56329ae757abd180871d3675144f21ef66d9bd4",
+    "151ae0423cab4d2f2a6deaabfb9d8a97d2482f42613f1cfd79e41f1993b2573e",
   "docs/protocol-pins.md":
     "3e74a114f10695d5e50b88c22109cc99bc5eb80cb8d1d6f75e0c12ab4da45576",
   "docs/security-and-provenance.md":
@@ -347,7 +347,7 @@ ${table(
     ["Free registry BTC Insights MCP", "No x402 charge on the registry path"],
     [
       "Paid MCP POST /v1/paid/mcp/btc-insights",
-      "Exact 5000 atomic USDC ($0.005) on eip155:8453 (Base mainnet) per tools/call, payTo 0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4; no session",
+      "Exact 5000 atomic USDC ($0.005) on eip155:8453 (Base mainnet) per tools/call, payTo 0x01c212d62800Dcf8aF19f5E8b5b62C59096b22C6; no session",
     ],
   ],
 )}

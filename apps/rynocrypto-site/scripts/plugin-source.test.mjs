@@ -285,7 +285,7 @@ test("content carries complete service and host evidence, prices and safety boun
     "send_calls",
     "5000 atomic USDC ($0.005)",
     "eip155:8453",
-    "CaC4",
+    "22C6",
     "5000",
     "$0.005",
     "8 public paid tools",

@@ -95,7 +95,7 @@ from that page (or loopback for local demos).
 | Autopilot MCP `network_market_brief` | Not published |
 | Autopilot A2A `message/send` and `tasks/get` | Not published |
 | Free registry BTC Insights MCP | No x402 charge on the registry path |
-| Paid MCP `POST /v1/paid/mcp/btc-insights` (production) | Exact **5000** atomic USDC (**$0.005**) on `eip155:8453` per `tools/call`; payTo ending `CaC4` |
+| Paid MCP `POST /v1/paid/mcp/btc-insights` (production) | Exact **5000** atomic USDC (**$0.005**) on `eip155:8453` per `tools/call`; payTo ending `22C6` |
 | Same path on the Agentic Market listing | Gateway price is **$0.005** per call; external listing can lag — see <https://agentic.market/services/x402-rynocrypto-com> |
 
 `initialize`, `tools/list`, and `ping` are free (gateway). Only `tools/call`
