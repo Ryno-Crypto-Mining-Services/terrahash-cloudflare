@@ -217,7 +217,7 @@ Colophon: company name, stage ("private beta"), refuse-switch stamp, request-acc
 
 ## Placement plan (terrahash-cloudflare)
 
-Convention found: npm workspaces under `apps/`, packages `@terrahash/<name>`, Wrangler files named `wrangler.json` (not jsonc), `compatibility_date` currently `2026-11-07` on existing Workers, `$schema` at `../../node_modules/wrangler/config-schema.json`, wrangler `4.168.0` at repo root, Node `22.23.4`, deploy workflow deploys **only** `@terrahash/edge-gateway`.
+Convention found: npm workspaces under `apps/`, packages `@terrahash/<name>`, Wrangler files named `wrangler.json` (not jsonc), `compatibility_date` currently `2026-11-07` on existing Workers, `$schema` at `../../node_modules/wrangler/config-schema.json`, wrangler `4.176.0` at repo root, Node `22.23.4`, deploy workflow deploys **only** `@terrahash/edge-gateway`.
 
 Proposed package: `apps/rynocrypto-site/` (this folder). Not `sites/`, which does not exist.
 
