@@ -66,6 +66,13 @@ import {
 import { withPaidRouteEnvOverrides } from "./paid-routes";
 import { PAID_ROUTE_ROWS } from "./paid-routes-data";
 import { jsonResponse, textResponse } from "./response";
+import {
+  OPENAPI_JSON_PATH,
+  WELL_KNOWN_X402_PATH,
+  buildOpenApiDocument,
+  buildWellKnownX402Document,
+  originFromRequestUrl,
+} from "./sealkeeper-publish";
 import { SessionLedgerDO } from "./session-ledger-do";
 import {
   createChallengeOnlyPaymentGate,
@@ -175,6 +182,26 @@ async function handleFetch(
       200,
       requestId,
     );
+  }
+
+  // SealKeeper unauthenticated discovery on the paid host (not workers.dev
+  // catalog risk — these paths are read-only price/ownership publish).
+  if (
+    url.pathname === WELL_KNOWN_X402_PATH ||
+    url.pathname === OPENAPI_JSON_PATH
+  ) {
+    if (request.method !== "GET") {
+      return textResponse("", 405, requestId, { Allow: "GET" });
+    }
+    const origin = originFromRequestUrl(request.url);
+    if (url.pathname === WELL_KNOWN_X402_PATH) {
+      return jsonResponse(
+        buildWellKnownX402Document(env, origin),
+        200,
+        requestId,
+      );
+    }
+    return jsonResponse(buildOpenApiDocument(env, origin), 200, requestId);
   }
 
   // workers.dev stays up for /healthz. Paid paths 404 there so a settle

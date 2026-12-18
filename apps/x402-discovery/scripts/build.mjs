@@ -746,12 +746,15 @@ function wellKnownX402(live, tools) {
     resources: [
       {
         url: live.endpointUrl,
+        // SealKeeper defaults omitted method to GET; MCP is POST.
+        method: "POST",
         description: live.summary,
         mimeType: "application/json",
         accepts: [
           {
             scheme: live.pricing.scheme,
             network: live.pricing.network,
+            amount: live.pricing.amountAtomic,
             maxAmountRequired: live.pricing.amountAtomic,
             asset: live.pricing.assetAddress,
             payTo: live.pricing.payTo,

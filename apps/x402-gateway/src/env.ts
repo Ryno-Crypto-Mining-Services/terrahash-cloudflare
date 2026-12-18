@@ -89,6 +89,13 @@ export type WorkerEnv = {
    * Checked-in Wrangler pins false in local, staging, and production.
    */
   X402_MCP_EVENT_STREAM_CHALLENGE_200?: string;
+  /**
+   * Optional non-secret SealKeeper wallet ownership proofs for
+   * `GET /.well-known/x402`. Comma-separated or JSON array of EIP-191
+   * `personal_sign` signatures (`0x` + 130 hex) over the paid host origin.
+   * Not a secret — the signature is published. Cap 10; invalid entries drop.
+   */
+  X402_OWNERSHIP_PROOFS?: string;
   /** Absolute Autopilot intake URL; required only when reporting is enabled. */
   X402_ENTITLEMENT_INTAKE_URL?: string;
   /**

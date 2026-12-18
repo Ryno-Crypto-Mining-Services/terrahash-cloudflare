@@ -117,6 +117,8 @@ test("live offer surfaces publish $0.005 / 5000 / eight tools / no session SKU",
   assert.doesNotMatch(pricing, /\$0\.001 per/);
 
   const x402 = JSON.parse(await (await fetchPath("/.well-known/x402")).text());
+  assert.equal(x402.resources[0].method, "POST");
+  assert.equal(x402.resources[0].accepts[0].amount, "5000");
   assert.equal(x402.resources[0].accepts[0].maxAmountRequired, "5000");
   assert.equal(x402.tools.length, 8);
   assert.equal(x402.resources[0].accepts[0].payTo.endsWith("CaC4"), true);

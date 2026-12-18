@@ -63,6 +63,7 @@ export default defineConfig({
             "test/paid-mcp-tool-catalog.test.ts",
             "test/decision6-hi-never-sellable.test.ts",
             "test/production-paid-mcp-wrangler.test.ts",
+            "test/sealkeeper-publish.test.ts",
           ],
           environment: "node",
         },
