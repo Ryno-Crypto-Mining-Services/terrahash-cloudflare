@@ -41,8 +41,11 @@ settings. No repository settings were changed.
 
 ## Deployment environments (must be created manually)
 
-Pre-create separate `staging` and `production` environments. Do not rely on the
-workflow to create them: a referenced missing environment may be created
+Pre-create separate `staging` and `production` environments for the edge
+gateway (`deploy.yml`). Also pre-create the dedicated path-filtered Worker
+environments below (preferred), or deliberately reuse `production` for those
+workflows after updating their `environment:` key. Do not rely on the workflow
+to create environments: a referenced missing environment may be created
 without protections. Before enabling the repository variable, configure and
 verify:
 
@@ -69,7 +72,7 @@ verify:
   deploy steps — that invalidates the workflow file.
 - Environment variable `CLOUDFLARE_WORKER_URL` exactly
   `https://api.rynocrypto.com` (smoke/preflight hostname pin)
-  used only for the post-deploy health smoke check.
+  used only for the post-deploy health smoke check on `deploy.yml`.
 - Production Wrangler env is already aligned to live Worker
   `terrahash-edge-gateway-public-staging` (account id matches the x402 Worker).
   Staging may still use `REPLACE_WITH_...` / `setup-required-...` until
@@ -77,6 +80,42 @@ verify:
 - Runtime Worker secrets and live `ORIGIN_BASE_URL` stay in Cloudflare
   Dashboard / BWS. Production omits `ORIGIN_BASE_URL` from wrangler vars and
   sets top-level `keep_vars: true` so deploy does not wipe Dashboard bindings.
+
+### Path-filtered Worker deploy environments (Elvis)
+
+Three additional workflows deploy on path-filtered pushes to `main` plus
+`workflow_dispatch`. Leave `.github/workflows/deploy.yml` (edge gateway)
+untouched. Each uses a distinct concurrency group and
+`check-worker-deployment-environment.mjs`.
+
+| Workflow                     | Live Worker                                                 | Preferred GitHub Environment | Public smoke                           |
+| ---------------------------- | ----------------------------------------------------------- | ---------------------------- | -------------------------------------- |
+| `deploy-x402-gateway.yml`    | `terrahash-x402-gateway-production` (`x402.rynocrypto.com`) | `production-x402-gateway`    | unpaid `/healthz` + `tools/call` → 402 |
+| `deploy-x402-discovery.yml`  | `terrahash-x402-discovery` (`discovery.rynocrypto.com`)     | `production-x402-discovery`  | `smoke:post-deploy discovery`          |
+| `deploy-rynocrypto-site.yml` | `rynocrypto-site`                                           | `production-rynocrypto-site` | apex, www, `/robots.txt` → 200         |
+
+**Split-environment option (recommended for x402):** create dedicated
+Environments so the payment gateway can use a Cloudflare API token scoped
+only to `terrahash-x402-gateway-production`, while public marketing /
+discovery sites use a separate token. Put `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` on each Environment (names only; never paste values
+into git or chat).
+
+**Reuse option:** the gate scripts also allow GitHub Environment `production`
+when listed in `ALLOWED_DEPLOY_ENVIRONMENTS`. To reuse the shared edge
+`production` Environment instead of a dedicated one, change that workflow's
+`environment:` / `DEPLOY_ENVIRONMENT` to `production` in a reviewed PR and
+keep the same repository kill-switch
+`CLOUDFLARE_DEPLOYMENTS_ENABLED=true`. Prefer dedicated Environments unless
+Elvis explicitly chooses reuse.
+
+x402 gateway deploy **must** pass `--env production` (omitting it targets
+`terrahash-x402-gateway-local`). All three path-filtered Worker deploy
+workflows **must** pass `--keep-vars` on `wrangler deploy` so existing
+Dashboard / runtime vars are not wiped. Do **not** add `routes` to
+`apps/rynocrypto-site/wrangler.json` (`rynocrypto.com/*` /
+`www.rynocrypto.com/*` stay API-managed; SEO paths stay on
+`seo-geo-optimizer`).
 
 The workflow checks the repository activation variable
 `CLOUDFLARE_DEPLOYMENTS_ENABLED` is exactly `true`, and reads the GitHub
@@ -118,15 +157,36 @@ Do not activate CD until Elvis/maintainers explicitly approve each item:
 7. Enable the repository variable `CLOUDFLARE_DEPLOYMENTS_ENABLED=true` only
    after the preceding gates and rollback owner are approved.
 
-Required variable: `CLOUDFLARE_DEPLOYMENTS_ENABLED` (repository variable).
-Required environment secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
-When Access/WAF blocks Actions smoke: also `CF_ACCESS_CLIENT_ID` and
-`CF_ACCESS_CLIENT_SECRET` (Access service token; both or neither).
-Required environment variable: `CLOUDFLARE_WORKER_URL`. Optional BWS verification
-uses repository/org secret `HCP_BWS_ACCESS_TOKEN` (see
+Required variable: `CLOUDFLARE_DEPLOYMENTS_ENABLED` (repository variable;
+shared kill-switch for edge `deploy.yml` and the three path-filtered Worker
+workflows).
+Required environment secrets (on each deploy Environment Elvis enables):
+`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`.
+When Access/WAF blocks Actions smoke on the edge workflow: also
+`CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` (Access service token;
+both or neither).
+Required environment variable for edge `deploy.yml` only:
+`CLOUDFLARE_WORKER_URL`. Optional BWS verification uses repository/org secret
+`HCP_BWS_ACCESS_TOKEN` (see
 [github-actions-bitwarden.md](github-actions-bitwarden.md)). No value is
 included here. First production ship steps (including `workflow_dispatch`) are
 in [runbooks/deployment.md](runbooks/deployment.md).
+
+Elvis checklist for the three path-filtered Workers:
+
+1. Pre-create `production-x402-gateway`, `production-x402-discovery`, and
+   `production-rynocrypto-site` (or choose the reuse-`production` option
+   above).
+2. On each Environment: Selected branches → exact `main` (or protected
+   branches only), plus secrets `CLOUDFLARE_API_TOKEN` and
+   `CLOUDFLARE_ACCOUNT_ID` (prefer a payment-gateway-scoped token on
+   `production-x402-gateway`).
+3. Leave `CLOUDFLARE_DEPLOYMENTS_ENABLED` unset/false until those Environments
+   and token scopes are verified; set it to exactly `true` only when Elvis
+   approves live deploys.
+4. First ship each Worker via Actions → the matching workflow →
+   `workflow_dispatch` on `main` (still gated). Do not run `wrangler deploy`
+   without `--dry-run` from agents.
 
 ## Copilot and operational controls
 
