@@ -374,4 +374,86 @@ describe("x402 gateway Worker (mainnet paid MCP armed, unpaid 402)", () => {
     );
     await expectPaymentToolResult(response, 402);
   });
+
+  it("GET /.well-known/x402 matches live 402 amount/network/asset/payTo", async () => {
+    const challenge = await postToolsCall(
+      "https://worker.test/v1/paid/mcp/btc-insights",
+    );
+    expect(challenge.status).toBe(402);
+    const paymentRequired =
+      challenge.headers.get("PAYMENT-REQUIRED") ||
+      challenge.headers.get("payment-required");
+    const decoded = decodePaymentRequired(paymentRequired);
+    const live = (decoded.accepts as Array<Record<string, unknown>>)[0]!;
+
+    const published = await SELF.fetch("https://worker.test/.well-known/x402");
+    expect(published.status).toBe(200);
+    expect(published.headers.get("Content-Type")).toBe(
+      "application/json; charset=utf-8",
+    );
+    expect(published.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    const body = (await published.json()) as {
+      resources: Array<{
+        url: string;
+        method: string;
+        accepts: Array<Record<string, unknown>>;
+      }>;
+      ownershipProofs?: string[];
+    };
+    expect(body).not.toHaveProperty("ownershipProofs");
+    const mcpResources = body.resources.filter(
+      (r) => r.url === "https://worker.test/v1/paid/mcp/btc-insights",
+    );
+    expect(mcpResources.map((r) => r.method).sort()).toEqual(["GET", "POST"]);
+    for (const mcp of mcpResources) {
+      const accepts = mcp.accepts[0];
+      expect(accepts?.scheme).toBe("exact");
+      expect(accepts?.network).toBe(live.network);
+      expect(accepts?.amount).toBe(live.amount);
+      expect(accepts?.maxAmountRequired).toBe(live.amount);
+      expect(String(accepts?.asset).toLowerCase()).toBe(
+        String(live.asset).toLowerCase(),
+      );
+      expect(String(accepts?.payTo).toLowerCase()).toBe(
+        String(live.payTo).toLowerCase(),
+      );
+    }
+  });
+
+  it("GET /openapi.json publishes fixed USD x-payment-info.price on GET and POST", async () => {
+    const response = await SELF.fetch("https://worker.test/openapi.json");
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      openapi: string;
+      servers: Array<{ url: string }>;
+      paths: Record<
+        string,
+        {
+          get?: {
+            "x-payment-info"?: {
+              price?: { mode?: string; amount?: string; currency?: string };
+            };
+          };
+          post?: {
+            "x-payment-info"?: {
+              price?: { mode?: string; amount?: string; currency?: string };
+            };
+          };
+        }
+      >;
+    };
+    expect(body.openapi).toBe("3.1.0");
+    expect(body.servers[0]?.url).toBe("https://worker.test");
+    const expectedPrice = {
+      mode: "fixed",
+      amount: "0.005",
+      currency: "USD",
+    };
+    expect(
+      body.paths["/v1/paid/mcp/btc-insights"]?.get?.["x-payment-info"]?.price,
+    ).toEqual(expectedPrice);
+    expect(
+      body.paths["/v1/paid/mcp/btc-insights"]?.post?.["x-payment-info"]?.price,
+    ).toEqual(expectedPrice);
+  });
 });

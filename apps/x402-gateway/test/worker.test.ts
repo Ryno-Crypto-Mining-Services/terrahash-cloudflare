@@ -47,6 +47,32 @@ describe("x402 gateway Worker (stub default)", () => {
     expect(response.headers.get("X-Request-ID")).toBeTruthy();
   });
 
+  it("serves SealKeeper discovery docs without paid resources in stub mode", async () => {
+    const wellKnown = await SELF.fetch("https://worker.test/.well-known/x402");
+    expect(wellKnown.status).toBe(200);
+    expect(wellKnown.headers.get("Content-Type")).toBe(
+      "application/json; charset=utf-8",
+    );
+    expect(wellKnown.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    const wellKnownBody = (await wellKnown.json()) as {
+      resources?: unknown;
+      ownershipProofs?: unknown;
+    };
+    expect(wellKnownBody.resources).toEqual([]);
+    expect(wellKnownBody).not.toHaveProperty("ownershipProofs");
+
+    const openapi = await SELF.fetch("https://worker.test/openapi.json");
+    expect(openapi.status).toBe(200);
+    const openapiBody = (await openapi.json()) as {
+      openapi?: string;
+      servers?: Array<{ url?: string }>;
+      paths?: Record<string, unknown>;
+    };
+    expect(openapiBody.openapi).toBe("3.1.0");
+    expect(openapiBody.servers?.[0]?.url).toBe("https://worker.test");
+    expect(openapiBody.paths).toEqual({});
+  });
+
   it.each([
     "/",
     "/payments",

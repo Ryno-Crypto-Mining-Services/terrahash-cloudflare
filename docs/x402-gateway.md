@@ -22,6 +22,18 @@ retail Coinbase MCP curated-catalog acceptance.
 | Autopilot paid invoke + origin auth                                                           | `apps/edge-gateway` → nexus origin                                                 |
 | Entitlement ledger                                                                            | Autopilot `packages/entitlement`                                                   |
 | Free health                                                                                   | `GET /healthz`                                                                     |
+| SealKeeper discovery (unauthenticated)                                                        | `GET /.well-known/x402`, `GET /openapi.json`                                       |
+
+**SealKeeper price publish:** `GET /.well-known/x402` lists enabled paid
+endpoints on this host with Exact `accepts` (`amount` + `maxAmountRequired`,
+CAIP-2 `network`, USDC `asset`, `payTo`) derived from the same env/price-table
+overlays as live 402 challenges. Paid MCP `btc-insights` is published under
+both `GET` and `POST` (SealKeeper probes both). Optional Wrangler var
+`X402_OWNERSHIP_PROOFS` (non-secret; comma-separated or JSON array of `0x` +
+130-hex EIP-191 `personal_sign` signatures over the origin) adds
+`ownershipProofs` when set; omit/empty keeps the field absent.
+`GET /openapi.json` is OpenAPI 3.1.0 with `x-payment-info.price`
+(`mode: fixed`, USD amount string, `currency: USD`) on both MCP operations.
 
 ## Modes
 
