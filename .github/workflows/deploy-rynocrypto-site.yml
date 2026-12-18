@@ -1,0 +1,105 @@
+name: Deploy rynocrypto site Worker
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/rynocrypto-site/**"
+      - "scripts/lib/x402-live-offer.mjs"
+      - "apps/x402-gateway/config/**"
+      - "package.json"
+      - "package-lock.json"
+      - "scripts/wrangler.mjs"
+      - ".node-version"
+      - ".github/workflows/deploy-rynocrypto-site.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: deploy-rynocrypto-site-production
+  cancel-in-progress: false
+
+env:
+  DEPLOY_ENVIRONMENT: production-rynocrypto-site
+  EXPECTED_WORKER_NAME: rynocrypto-site
+  WRANGLER_CONFIG: apps/rynocrypto-site/wrangler.json
+  ALLOWED_DEPLOY_ENVIRONMENTS: production-rynocrypto-site,production
+  FORBID_ROUTES: "true"
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  preflight:
+    name: verify rynocrypto site deploy gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_DEPLOYMENTS_ENABLED: ${{ vars.CLOUDFLARE_DEPLOYMENTS_ENABLED }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify activation and environment protection
+        run: node scripts/check-worker-deployment-environment.mjs
+
+  deploy:
+    name: deploy rynocrypto site
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production-rynocrypto-site
+    env:
+      CLOUDFLARE_DEPLOYMENTS_ENABLED: ${{ vars.CLOUDFLARE_DEPLOYMENTS_ENABLED }}
+      GITHUB_TOKEN: ${{ github.token }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Check out selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Re-verify activation and environment protection
+        run: node scripts/check-worker-deployment-environment.mjs
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Test rynocrypto site
+        run: npm run test -w @terrahash/rynocrypto-site
+      - name: Verify rynocrypto site build
+        run: npm run verify -w @terrahash/rynocrypto-site
+      - name: Dry-run deploy
+        # Do not add routes to wrangler.json — rynocrypto.com/* and
+        # www.rynocrypto.com/* are API-managed zone routes; SEO paths go to
+        # seo-geo-optimizer.
+        run: npm run deploy -w @terrahash/rynocrypto-site -- --dry-run
+      - name: Capture previous Worker version
+        run: node scripts/record-worker-versions.mjs before
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Deploy rynocrypto site
+        run: |
+          OUTPUT_FILE="$(mktemp)"
+          echo "WRANGLER_OUTPUT_FILE_PATH=${OUTPUT_FILE}" >> "$GITHUB_ENV"
+          export WRANGLER_OUTPUT_FILE_PATH="${OUTPUT_FILE}"
+          npm run deploy -w @terrahash/rynocrypto-site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Capture newly deployed Worker version
+        if: always()
+        run: node scripts/record-worker-versions.mjs after
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Read-only post-deploy smoke
+        run: node scripts/smoke-rynocrypto-site-deploy.mjs
+      - name: Record deployment result
+        if: always()
+        run: node scripts/record-worker-versions.mjs summary
+        env:
+          JOB_STATUS: ${{ job.status }}

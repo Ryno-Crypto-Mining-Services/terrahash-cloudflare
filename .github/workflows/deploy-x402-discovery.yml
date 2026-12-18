@@ -1,0 +1,102 @@
+name: Deploy x402 discovery Worker
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/x402-discovery/**"
+      - "scripts/lib/x402-live-offer.mjs"
+      - "scripts/lib/decision6-paid-tools.mjs"
+      - "apps/x402-gateway/config/**"
+      - "package.json"
+      - "package-lock.json"
+      - "scripts/wrangler.mjs"
+      - ".node-version"
+      - ".github/workflows/deploy-x402-discovery.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: deploy-x402-discovery-production
+  cancel-in-progress: false
+
+env:
+  DEPLOY_ENVIRONMENT: production-x402-discovery
+  EXPECTED_WORKER_NAME: terrahash-x402-discovery
+  WRANGLER_CONFIG: apps/x402-discovery/wrangler.jsonc
+  ALLOWED_DEPLOY_ENVIRONMENTS: production-x402-discovery,production
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  preflight:
+    name: verify x402 discovery deploy gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_DEPLOYMENTS_ENABLED: ${{ vars.CLOUDFLARE_DEPLOYMENTS_ENABLED }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify activation and environment protection
+        run: node scripts/check-worker-deployment-environment.mjs
+
+  deploy:
+    name: deploy x402 discovery
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production-x402-discovery
+    env:
+      CLOUDFLARE_DEPLOYMENTS_ENABLED: ${{ vars.CLOUDFLARE_DEPLOYMENTS_ENABLED }}
+      GITHUB_TOKEN: ${{ github.token }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Check out selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Re-verify activation and environment protection
+        run: node scripts/check-worker-deployment-environment.mjs
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Test discovery (includes assert:wrangler + build)
+        run: npm run test -w @terrahash/x402-discovery
+      - name: Build discovery
+        run: npm run build -w @terrahash/x402-discovery
+      - name: Dry-run deploy
+        run: npm run deploy -w @terrahash/x402-discovery -- --dry-run
+      - name: Capture previous Worker version
+        run: node scripts/record-worker-versions.mjs before
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Deploy x402 discovery
+        run: |
+          OUTPUT_FILE="$(mktemp)"
+          echo "WRANGLER_OUTPUT_FILE_PATH=${OUTPUT_FILE}" >> "$GITHUB_ENV"
+          export WRANGLER_OUTPUT_FILE_PATH="${OUTPUT_FILE}"
+          npm run deploy -w @terrahash/x402-discovery
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Capture newly deployed Worker version
+        if: always()
+        run: node scripts/record-worker-versions.mjs after
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Read-only post-deploy smoke
+        run: npm run smoke:post-deploy -w @terrahash/x402-discovery -- discovery
+      - name: Record deployment result
+        if: always()
+        run: node scripts/record-worker-versions.mjs summary
+        env:
+          JOB_STATUS: ${{ job.status }}

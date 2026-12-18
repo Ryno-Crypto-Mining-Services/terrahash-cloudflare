@@ -158,6 +158,164 @@ if (
   );
 }
 
+/**
+ * Shared fail-closed checks for path-filtered Worker deploy workflows.
+ *
+ * @param {string} file
+ * @param {{
+ *   concurrencyGroup: string,
+ *   githubEnvironment: string,
+ *   workerName: string,
+ *   pathIncludes: string[],
+ *   deployNeedle: string,
+ *   forbidKeepVars?: boolean,
+ *   requireEnvProduction?: boolean,
+ *   smokeNeedle: string,
+ * }} options
+ */
+function assertPathFilteredDeploy(file, options) {
+  const workflow = workflows.get(file);
+  if (!workflow) {
+    throw new Error(`Missing path-filtered deploy workflow: ${file}`);
+  }
+  const triggers = Object.keys(workflow.value.on ?? {});
+  const pushTrigger = workflow.value.on?.push;
+  const paths = pushTrigger?.paths ?? [];
+  const preflight = workflow.value.jobs?.preflight;
+  const deployJob = workflow.value.jobs?.deploy;
+  const tokenSteps =
+    deployJob?.steps?.filter(
+      (step) => step.env?.CLOUDFLARE_API_TOKEN !== undefined,
+    ) ?? [];
+  const stepNames = deployJob?.steps?.map((step) => step.name) ?? [];
+  const firstTokenIndex = Math.min(
+    ...tokenSteps.map((step) => stepNames.indexOf(step.name)),
+  );
+
+  if (
+    !triggers.includes("workflow_dispatch") ||
+    !triggers.includes("push") ||
+    triggers.some(
+      (event) => event !== "workflow_dispatch" && event !== "push",
+    ) ||
+    !Array.isArray(pushTrigger?.branches) ||
+    !pushTrigger.branches.includes("main") ||
+    !Array.isArray(paths) ||
+    !options.pathIncludes.every((path) => paths.includes(path)) ||
+    !workflow.source.includes("CLOUDFLARE_DEPLOYMENTS_ENABLED") ||
+    !workflow.source.includes("check-worker-deployment-environment.mjs") ||
+    !workflow.source.includes("record-worker-versions.mjs") ||
+    !workflow.source.includes(options.deployNeedle) ||
+    !workflow.source.includes(options.smokeNeedle) ||
+    !workflow.source.includes(options.workerName) ||
+    workflow.value.permissions?.contents !== "read" ||
+    workflow.value.permissions?.actions !== "read" ||
+    workflow.value.concurrency?.group !== options.concurrencyGroup ||
+    workflow.value.concurrency?.["cancel-in-progress"] !== false ||
+    options.concurrencyGroup === "deploy-production" ||
+    String(deployJob?.environment ?? "") !== options.githubEnvironment ||
+    !preflight?.steps?.some((step) =>
+      step.run?.includes("check-worker-deployment-environment.mjs"),
+    ) ||
+    preflight.steps.some(
+      (step) => step.env?.CLOUDFLARE_API_TOKEN !== undefined,
+    ) ||
+    !deployJob?.needs?.includes("preflight") ||
+    tokenSteps.length === 0 ||
+    stepNames.indexOf("Re-verify activation and environment protection") >=
+      firstTokenIndex ||
+    stepNames.indexOf("Install locked dependencies") >= firstTokenIndex ||
+    deployJob.steps.some((step) => step["continue-on-error"] === true) ||
+    /if:\s*\$\{\{\s*secrets\./.test(workflow.source) ||
+    /pull_request_target/.test(workflow.source) ||
+    /rollback/.test(workflow.source.toLowerCase()) ||
+    workflow.source.includes("echo ${{ secrets.") ||
+    (options.requireEnvProduction &&
+      !workflow.source.includes("--env production")) ||
+    (options.forbidKeepVars &&
+      /(?:^|\s)--keep-vars(?:\s|$)/m.test(workflow.source))
+  ) {
+    throw new Error(
+      `${file} must stay fail-closed: path-filtered main push + workflow_dispatch, dedicated concurrency, no secrets-in-if.`,
+    );
+  }
+}
+
+assertPathFilteredDeploy("deploy-x402-gateway.yml", {
+  concurrencyGroup: "deploy-x402-gateway-production",
+  githubEnvironment: "production-x402-gateway",
+  workerName: "terrahash-x402-gateway-production",
+  pathIncludes: [
+    "apps/x402-gateway/**",
+    "package.json",
+    "package-lock.json",
+    "scripts/wrangler.mjs",
+    ".node-version",
+    ".github/workflows/deploy-x402-gateway.yml",
+  ],
+  deployNeedle: "npm run deploy -w @terrahash/x402-gateway -- --env production",
+  forbidKeepVars: true,
+  requireEnvProduction: true,
+  smokeNeedle: "smoke-x402-gateway-deploy.mjs",
+});
+
+assertPathFilteredDeploy("deploy-x402-discovery.yml", {
+  concurrencyGroup: "deploy-x402-discovery-production",
+  githubEnvironment: "production-x402-discovery",
+  workerName: "terrahash-x402-discovery",
+  pathIncludes: [
+    "apps/x402-discovery/**",
+    "scripts/lib/x402-live-offer.mjs",
+    "scripts/lib/decision6-paid-tools.mjs",
+    "apps/x402-gateway/config/**",
+    "package.json",
+    "package-lock.json",
+    "scripts/wrangler.mjs",
+    ".node-version",
+    ".github/workflows/deploy-x402-discovery.yml",
+  ],
+  deployNeedle: "npm run deploy -w @terrahash/x402-discovery",
+  smokeNeedle: "smoke:post-deploy",
+});
+
+assertPathFilteredDeploy("deploy-rynocrypto-site.yml", {
+  concurrencyGroup: "deploy-rynocrypto-site-production",
+  githubEnvironment: "production-rynocrypto-site",
+  workerName: "rynocrypto-site",
+  pathIncludes: [
+    "apps/rynocrypto-site/**",
+    "scripts/lib/x402-live-offer.mjs",
+    "apps/x402-gateway/config/**",
+    "package.json",
+    "package-lock.json",
+    "scripts/wrangler.mjs",
+    ".node-version",
+    ".github/workflows/deploy-rynocrypto-site.yml",
+  ],
+  deployNeedle: "npm run deploy -w @terrahash/rynocrypto-site",
+  smokeNeedle: "smoke-rynocrypto-site-deploy.mjs",
+});
+
+const workerDeployGate = await readFile(
+  new URL(
+    "../scripts/check-worker-deployment-environment.mjs",
+    import.meta.url,
+  ),
+  "utf8",
+);
+if (
+  !workerDeployGate.includes('CLOUDFLARE_DEPLOYMENTS_ENABLED !== "true"') ||
+  !workerDeployGate.includes("assertEnvironmentProtection") ||
+  !workerDeployGate.includes("assertDeployRefIsDefaultBranch") ||
+  !workerDeployGate.includes("EXPECTED_WORKER_NAME") ||
+  !workerDeployGate.includes("ALLOWED_DEPLOY_ENVIRONMENTS") ||
+  !workerDeployGate.includes("FORBID_ROUTES")
+) {
+  throw new Error(
+    "Path-filtered Worker deploy gate must remain fail-closed and Worker-scoped.",
+  );
+}
+
 console.log(
   `Validated YAML and safety invariants for ${files.length} workflow(s).`,
 );
