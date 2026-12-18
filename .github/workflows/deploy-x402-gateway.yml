@@ -76,7 +76,7 @@ jobs:
       - name: Build x402 gateway
         run: npm run build -w @terrahash/x402-gateway
       - name: Dry-run production deploy
-        run: npm run deploy -w @terrahash/x402-gateway -- --env production --dry-run
+        run: npm run deploy -w @terrahash/x402-gateway -- --env production --keep-vars --dry-run
       - name: Capture previous Worker version
         run: node scripts/record-worker-versions.mjs before
         env:
@@ -84,12 +84,13 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy x402 gateway (--env production)
         # CRITICAL: --env production is required. Omitting it targets
-        # terrahash-x402-gateway-local. Do not pass the Wrangler keep-vars flag.
+        # terrahash-x402-gateway-local. Always pass --keep-vars so Dashboard
+        # / runtime vars are not wiped.
         run: |
           OUTPUT_FILE="$(mktemp)"
           echo "WRANGLER_OUTPUT_FILE_PATH=${OUTPUT_FILE}" >> "$GITHUB_ENV"
           export WRANGLER_OUTPUT_FILE_PATH="${OUTPUT_FILE}"
-          npm run deploy -w @terrahash/x402-gateway -- --env production
+          npm run deploy -w @terrahash/x402-gateway -- --env production --keep-vars
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

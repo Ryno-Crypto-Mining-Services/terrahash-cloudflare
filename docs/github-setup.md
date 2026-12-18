@@ -110,10 +110,12 @@ keep the same repository kill-switch
 Elvis explicitly chooses reuse.
 
 x402 gateway deploy **must** pass `--env production` (omitting it targets
-`terrahash-x402-gateway-local`). Never pass `--keep-vars` on that workflow.
-Do **not** add `routes` to `apps/rynocrypto-site/wrangler.json`
-(`rynocrypto.com/*` / `www.rynocrypto.com/*` stay API-managed; SEO paths stay
-on `seo-geo-optimizer`).
+`terrahash-x402-gateway-local`). All three path-filtered Worker deploy
+workflows **must** pass `--keep-vars` on `wrangler deploy` so existing
+Dashboard / runtime vars are not wiped. Do **not** add `routes` to
+`apps/rynocrypto-site/wrangler.json` (`rynocrypto.com/*` /
+`www.rynocrypto.com/*` stay API-managed; SEO paths stay on
+`seo-geo-optimizer`).
 
 The workflow checks the repository activation variable
 `CLOUDFLARE_DEPLOYMENTS_ENABLED` is exactly `true`, and reads the GitHub

@@ -74,8 +74,9 @@ jobs:
       - name: Dry-run deploy
         # Do not add routes to wrangler.json — rynocrypto.com/* and
         # www.rynocrypto.com/* are API-managed zone routes; SEO paths go to
-        # seo-geo-optimizer.
-        run: npm run deploy -w @terrahash/rynocrypto-site -- --dry-run
+        # seo-geo-optimizer. Always pass --keep-vars so Dashboard / runtime
+        # vars are not wiped.
+        run: npm run deploy -w @terrahash/rynocrypto-site -- --keep-vars --dry-run
       - name: Capture previous Worker version
         run: node scripts/record-worker-versions.mjs before
         env:
@@ -86,7 +87,7 @@ jobs:
           OUTPUT_FILE="$(mktemp)"
           echo "WRANGLER_OUTPUT_FILE_PATH=${OUTPUT_FILE}" >> "$GITHUB_ENV"
           export WRANGLER_OUTPUT_FILE_PATH="${OUTPUT_FILE}"
-          npm run deploy -w @terrahash/rynocrypto-site
+          npm run deploy -w @terrahash/rynocrypto-site -- --keep-vars
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

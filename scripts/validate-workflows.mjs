@@ -168,7 +168,7 @@ if (
  *   workerName: string,
  *   pathIncludes: string[],
  *   deployNeedle: string,
- *   forbidKeepVars?: boolean,
+ *   requireKeepVars?: boolean,
  *   requireEnvProduction?: boolean,
  *   smokeNeedle: string,
  * }} options
@@ -191,6 +191,11 @@ function assertPathFilteredDeploy(file, options) {
   const firstTokenIndex = Math.min(
     ...tokenSteps.map((step) => stepNames.indexOf(step.name)),
   );
+  const deployRuns =
+    deployJob?.steps
+      ?.map((step) => step.run)
+      .filter((run) => typeof run === "string" && /\bdeploy\b/.test(run))
+      .join("\n") ?? "";
 
   if (
     !triggers.includes("workflow_dispatch") ||
@@ -232,11 +237,11 @@ function assertPathFilteredDeploy(file, options) {
     workflow.source.includes("echo ${{ secrets.") ||
     (options.requireEnvProduction &&
       !workflow.source.includes("--env production")) ||
-    (options.forbidKeepVars &&
-      /(?:^|\s)--keep-vars(?:\s|$)/m.test(workflow.source))
+    (options.requireKeepVars !== false &&
+      !/(?:^|\s)--keep-vars(?:\s|$)/m.test(deployRuns))
   ) {
     throw new Error(
-      `${file} must stay fail-closed: path-filtered main push + workflow_dispatch, dedicated concurrency, no secrets-in-if.`,
+      `${file} must stay fail-closed: path-filtered main push + workflow_dispatch, dedicated concurrency, --keep-vars on deploy, no secrets-in-if.`,
     );
   }
 }
@@ -253,8 +258,9 @@ assertPathFilteredDeploy("deploy-x402-gateway.yml", {
     ".node-version",
     ".github/workflows/deploy-x402-gateway.yml",
   ],
-  deployNeedle: "npm run deploy -w @terrahash/x402-gateway -- --env production",
-  forbidKeepVars: true,
+  deployNeedle:
+    "npm run deploy -w @terrahash/x402-gateway -- --env production --keep-vars",
+  requireKeepVars: true,
   requireEnvProduction: true,
   smokeNeedle: "smoke-x402-gateway-deploy.mjs",
 });
@@ -274,7 +280,8 @@ assertPathFilteredDeploy("deploy-x402-discovery.yml", {
     ".node-version",
     ".github/workflows/deploy-x402-discovery.yml",
   ],
-  deployNeedle: "npm run deploy -w @terrahash/x402-discovery",
+  deployNeedle: "npm run deploy -w @terrahash/x402-discovery -- --keep-vars",
+  requireKeepVars: true,
   smokeNeedle: "smoke:post-deploy",
 });
 
@@ -292,7 +299,8 @@ assertPathFilteredDeploy("deploy-rynocrypto-site.yml", {
     ".node-version",
     ".github/workflows/deploy-rynocrypto-site.yml",
   ],
-  deployNeedle: "npm run deploy -w @terrahash/rynocrypto-site",
+  deployNeedle: "npm run deploy -w @terrahash/rynocrypto-site -- --keep-vars",
+  requireKeepVars: true,
   smokeNeedle: "smoke-rynocrypto-site-deploy.mjs",
 });
 
