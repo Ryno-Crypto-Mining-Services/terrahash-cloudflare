@@ -36,7 +36,7 @@
         "assetAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
         "amountAtomic": "5000",
         "amountUsd": "$0.005",
-        "payTo": "0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4",
+        "payTo": "0x01c212d62800Dcf8aF19f5E8b5b62C59096b22C6",
         "display": "per-call listing (current)",
         "sessionNote": "Verified 402 challenge: $0.005 Exact USDC per tools/call. Each call requires its own payment; no session token or call bundle.",
         "mayChange": true

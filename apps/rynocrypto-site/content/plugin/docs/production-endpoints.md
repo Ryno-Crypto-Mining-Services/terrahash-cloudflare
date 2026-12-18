@@ -34,7 +34,7 @@ admin diagnostics. They are not the customer front door.
 | Free methods | `initialize`, `tools/list`, `ping` (answered by the gateway) |
 | Paid methods | `tools/call` only |
 | Clients | Stock streamable-HTTP MCP (`Accept: application/json, text/event-stream`) |
-| payTo | `0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4` (ends `CaC4`) |
+| payTo | `0x01c212d62800Dcf8aF19f5E8b5b62C59096b22C6` (ends `22C6`) |
 
 ## Public paid tools (exactly 8)
 

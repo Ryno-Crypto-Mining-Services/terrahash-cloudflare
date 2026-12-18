@@ -111,7 +111,7 @@ test("discovery generated surfaces advertise $0.005 / 5000 / 8 tools, not stale 
   const routes = read("apps/x402-discovery/src/generated/routes.mjs");
   assert.match(routes, /\$0\.005/);
   assert.match(routes, /["']5000["']/);
-  assert.match(routes, /0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4/);
+  assert.match(routes, /0x01c212d62800Dcf8aF19f5E8b5b62C59096b22C6/);
   assert.doesNotMatch(routes, /\$0\.01 Exact USDC buys a 1-hour session/);
   assert.doesNotMatch(routes, /\$0\.001 per successful call/);
   assert.doesNotMatch(routes, /\b38 tools\b/);

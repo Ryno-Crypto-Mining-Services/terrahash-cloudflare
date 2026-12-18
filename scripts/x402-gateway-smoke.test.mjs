@@ -13,7 +13,7 @@ describe("x402 gateway deploy smoke helpers", () => {
           {
             amount: "5000",
             network: "eip155:8453",
-            payTo: "0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4",
+            payTo: "0x01c212d62800Dcf8aF19f5E8b5b62C59096b22C6",
           },
         ],
       }),

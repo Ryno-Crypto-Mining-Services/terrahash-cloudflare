@@ -16,7 +16,7 @@ Unknown or deliberately omitted values. Do not invent replacements.
 
 ## Pricing / per-call packaging
 
-- Per-call Exact terms (`5000` atomic USDC / `$0.005`, `eip155:8453`, payTo ending `CaC4`) are verified from gateway code + 402 accepts.
+- Per-call Exact terms (`5000` atomic USDC / `$0.005`, `eip155:8453`, payTo ending `22C6`) are verified from gateway code + 402 accepts.
 - Each `tools/call` requires its own payment; no session token or call bundle — do not invent new SKUs.
 
 ## Content TODOs
@@ -45,4 +45,4 @@ Unknown or deliberately omitted values. Do not invent replacements.
 
 - Shared registry: `scripts/lib/x402-live-offer.mjs`
 - Drift test: `scripts/x402-live-offer-drift.test.mjs`
-- Facts: `$0.005` / `5000` atomic, payTo ending `CaC4`, `eip155:8453`, exactly 8 Decision 6 tools, no session
+- Facts: `$0.005` / `5000` atomic, payTo ending `22C6`, `eip155:8453`, exactly 8 Decision 6 tools, no session

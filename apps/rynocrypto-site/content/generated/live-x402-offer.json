@@ -3,7 +3,7 @@
   "amountAtomic": "5000",
   "amountUsd": "$0.005",
   "network": "eip155:8453",
-  "payTo": "0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4",
+  "payTo": "0x01c212d62800Dcf8aF19f5E8b5b62C59096b22C6",
   "assetAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
   "toolNames": [
     "get_braiins_spot_orderbook",

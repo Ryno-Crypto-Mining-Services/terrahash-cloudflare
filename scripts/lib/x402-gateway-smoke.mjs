@@ -5,7 +5,7 @@
 export const DEFAULT_X402_GATEWAY_BASE = "https://x402.rynocrypto.com";
 export const EXPECTED_AMOUNT = "5000";
 export const EXPECTED_NETWORK = "eip155:8453";
-export const EXPECTED_PAYTO_SUFFIX = "cac4";
+export const EXPECTED_PAYTO_SUFFIX = "22c6";
 export const SMOKE_USER_AGENT =
   "Mozilla/5.0 (compatible; TerraHashGate2/1.0; +https://rynocrypto.com)";
 

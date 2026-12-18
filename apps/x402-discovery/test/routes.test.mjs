@@ -121,7 +121,7 @@ test("live offer surfaces publish $0.005 / 5000 / eight tools / no session SKU",
   for (const resource of x402.resources) {
     assert.equal(resource.accepts[0].amount, "5000");
     assert.equal(resource.accepts[0].maxAmountRequired, "5000");
-    assert.equal(resource.accepts[0].payTo.endsWith("CaC4"), true);
+    assert.equal(resource.accepts[0].payTo.endsWith("22C6"), true);
   }
   assert.equal(x402.tools.length, 8);
 

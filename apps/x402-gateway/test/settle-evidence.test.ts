@@ -30,7 +30,7 @@ import {
   type WorkerSettleEvidenceWire,
 } from "../src/settle-evidence";
 
-const PAY_TO = "0x52d046b281e630aA20f89E7e82d9B1F5cBc0CaC4";
+const PAY_TO = "0x01c212d62800Dcf8aF19f5E8b5b62C59096b22C6";
 const RESOURCE_URL =
   "https://terrahash-x402.example/v1/paid/insights/network-overview";
 const RESOURCE_ID = "btc.network_overview";
