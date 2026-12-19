@@ -141,6 +141,17 @@ test("build publishes security.txt and the Glama links", async () => {
       `rel="noopener noreferrer">Agent docs</a><a href="${GLAMA}" rel="noopener noreferrer">Glama listing</a>`,
     ),
   );
+  assert.match(
+    home,
+    /<script async src="https:\/\/www\.googletagmanager\.com\/gtm\.js\?id=GTM-KQ3Q5QKN"><\/script>/,
+  );
+  assert.match(home, /window\.dataLayer = window\.dataLayer \|\| \[\];/);
+  assert.ok(!home.includes("No analytics. No tracking."));
+  assert.match(headers, /https:\/\/www\.googletagmanager\.com/);
+  assert.match(
+    headers,
+    /'sha256-jYHg7tXSuuVUqjy\+JeRT8vyG97\+Spkw5IFHdQEBbmrw='/,
+  );
   const install = await readFile(
     new URL("dist/install/index.html", root),
     "utf8",
@@ -150,5 +161,9 @@ test("build publishes security.txt and the Glama links", async () => {
     new RegExp(
       `Also listed on Glama: <a href="${GLAMA}" rel="noopener noreferrer">TerraHash BTC Insights</a>`,
     ),
+  );
+  assert.match(
+    install,
+    /<script async src="https:\/\/www\.googletagmanager\.com\/gtm\.js\?id=GTM-KQ3Q5QKN"><\/script>/,
   );
 });

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { GTM_INLINE_SCRIPT_SHA256 } from "./tracking.mjs";
 import worker from "./worker.js";
 
 test("www host 301s to apex without changing the path", async () => {
@@ -93,7 +94,7 @@ test("beta API intercepted before assets and production stays disabled", async (
   assert.equal((await config.json()).enabled, false);
 });
 
-test("HTML CSP allows only self scripts plus the authorized Turnstile exception", async () => {
+test("HTML CSP allows Turnstile, GTM hosts, and the GTM inline script hash", async () => {
   const res = await worker.fetch(new Request("https://rynocrypto.com/beta"), {
     ASSETS: {
       fetch() {
@@ -102,7 +103,14 @@ test("HTML CSP allows only self scripts plus the authorized Turnstile exception"
     },
   });
   const csp = res.headers.get("content-security-policy");
-  assert.match(csp, /script-src 'self' https:\/\/challenges.cloudflare.com/);
+  assert.match(
+    csp,
+    /script-src 'self' https:\/\/challenges.cloudflare.com https:\/\/www.googletagmanager.com/,
+  );
+  assert.ok(csp.includes(GTM_INLINE_SCRIPT_SHA256));
+  assert.match(csp, /https:\/\/www\.google-analytics\.com/);
+  assert.match(csp, /https:\/\/\*\.google-analytics\.com/);
+  assert.match(csp, /https:\/\/\*\.analytics\.google\.com/);
   assert.ok(!csp.includes("unsafe-inline"));
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
 });

@@ -168,7 +168,11 @@ try {
     assert.equal(response.status(), 200);
     assert.match(
       response.headers()["content-security-policy"],
-      /script-src 'self' https:\/\/challenges.cloudflare.com/,
+      /script-src 'self' https:\/\/challenges.cloudflare.com https:\/\/www.googletagmanager.com/,
+    );
+    assert.match(
+      response.headers()["content-security-policy"],
+      /'sha256-jYHg7tXSuuVUqjy\+JeRT8vyG97\+Spkw5IFHdQEBbmrw='/,
     );
     assert.ok(
       !response.headers()["content-security-policy"].includes("unsafe-inline"),
