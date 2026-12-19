@@ -1,7 +1,7 @@
 import {
   GTM_CONNECT_HOSTS,
+  GTM_FRAME_HOSTS,
   GTM_IMG_HOSTS,
-  GTM_INLINE_SCRIPT_SHA256,
   GTM_SCRIPT_HOSTS,
 } from "./tracking.mjs";
 
@@ -11,12 +11,13 @@ import {
 export const MAX_BODY_BYTES = 8192;
 export const PAGE_CSP =
   "default-src 'self'; " +
-  `script-src 'self' https://challenges.cloudflare.com ${GTM_SCRIPT_HOSTS} ${GTM_INLINE_SCRIPT_SHA256}; ` +
+  `script-src 'self' https://challenges.cloudflare.com ${GTM_SCRIPT_HOSTS}; ` +
   "style-src 'self'; " +
   `img-src 'self' data: ${GTM_IMG_HOSTS}; ` +
   "media-src 'self' blob:; font-src 'self'; " +
   `connect-src 'self' ${GTM_CONNECT_HOSTS}; ` +
-  "frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  `frame-src https://challenges.cloudflare.com ${GTM_FRAME_HOSTS}; ` +
+  "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const limits = Object.freeze({
   email: 254,
   phone: 50,

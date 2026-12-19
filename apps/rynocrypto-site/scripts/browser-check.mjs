@@ -168,14 +168,17 @@ try {
     assert.equal(response.status(), 200);
     assert.match(
       response.headers()["content-security-policy"],
-      /script-src 'self' https:\/\/challenges.cloudflare.com https:\/\/www.googletagmanager.com/,
+      /script-src 'self' https:\/\/challenges.cloudflare.com https:\/\/www.googletagmanager.com https:\/\/\*\.googletagmanager.com/,
     );
     assert.match(
       response.headers()["content-security-policy"],
-      /'sha256-jYHg7tXSuuVUqjy\+JeRT8vyG97\+Spkw5IFHdQEBbmrw='/,
+      /frame-src https:\/\/challenges.cloudflare.com https:\/\/www.googletagmanager.com/,
     );
     assert.ok(
       !response.headers()["content-security-policy"].includes("unsafe-inline"),
+    );
+    assert.ok(
+      !response.headers()["content-security-policy"].includes("sha256-"),
     );
     for (const width of [1440, 768, 375]) {
       await page.setViewportSize({ width, height: width < 700 ? 844 : 900 });

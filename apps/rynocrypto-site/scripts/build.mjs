@@ -7,7 +7,11 @@ import {
   PROMPT_HASH as PINNED_PROMPT_HASH,
 } from "./plugin-source.mjs";
 import { loadLiveX402Offer } from "../../../scripts/lib/x402-live-offer.mjs";
-import { GTM_HEAD_SNIPPET } from "../tracking.mjs";
+import {
+  GTM_BOOTSTRAP_JS,
+  GTM_HEAD_SNIPPET,
+  GTM_NOSCRIPT_SNIPPET,
+} from "../tracking.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const src = resolve(root, "src");
@@ -64,8 +68,11 @@ function processHtml(html, route) {
       "</head>",
       '<link rel="icon" href="/assets/facility/autopilot-20261211.webp"></head>',
     );
-  if (!out.includes("googletagmanager.com/gtm.js?id=GTM-KQ3Q5QKN")) {
+  if (!out.includes('src="/gtm-bootstrap.js"')) {
     out = out.replace("</head>", `${GTM_HEAD_SNIPPET}</head>`);
+  }
+  if (!out.includes("googletagmanager.com/ns.html?id=GTM-KQ3Q5QKN")) {
+    out = out.replace(/<body([^>]*)>/, `<body$1>${GTM_NOSCRIPT_SNIPPET}`);
   }
   out = out.replaceAll(
     `href="${route}"`,
@@ -105,6 +112,13 @@ async function walk(directory) {
   }
 }
 await walk(dist);
+const bootstrapPath = join(dist, "gtm-bootstrap.js");
+const bootstrapOnDisk = await readFile(bootstrapPath, "utf8");
+if (bootstrapOnDisk !== GTM_BOOTSTRAP_JS) {
+  throw new Error(
+    "dist/gtm-bootstrap.js must match scripts/lib/gtm-tracking.mjs GTM_BOOTSTRAP_JS",
+  );
+}
 const installBody = loadInstallBody()
   .replaceAll("<pre>", '<pre tabindex="0">')
   .replaceAll(

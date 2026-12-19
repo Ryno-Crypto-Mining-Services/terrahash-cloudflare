@@ -1,24 +1,16 @@
-import { createHash } from "node:crypto";
-
-// Exact bytes between the second <script>…</script> tags of the requested
-// head snippet. Leading/trailing newlines must stay stable for the CSP hash.
-export const GTM_INLINE_SCRIPT = `
-  window.dataLayer = window.dataLayer || [];
-  function gtag(){dataLayer.push(arguments);}
-  gtag('js', new Date());
-`;
-
-export const GTM_INLINE_SCRIPT_SHA256 = `'sha256-${createHash("sha256")
-  .update(GTM_INLINE_SCRIPT)
-  .digest("base64")}'`;
-
-/** Verbatim head snippet requested for rynocrypto.com HTML pages. */
-export const GTM_HEAD_SNIPPET = `<script async src="https://www.googletagmanager.com/gtm.js?id=GTM-KQ3Q5QKN"></script>
-<script>${GTM_INLINE_SCRIPT}</script>`;
-
-/** Hosts required for GTM bootstrap + GA collection endpoints. */
-export const GTM_SCRIPT_HOSTS = "https://www.googletagmanager.com";
-export const GTM_CONNECT_HOSTS =
-  "https://www.googletagmanager.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com";
-export const GTM_IMG_HOSTS =
-  "https://www.googletagmanager.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com";
+/**
+ * rynocrypto-site GTM / GA4 wiring. Snippet + CSP hosts come from the shared
+ * bootstrap so discovery.rynocrypto.com stays byte-identical.
+ */
+export {
+  GTM_BOOTSTRAP_JS,
+  GTM_BOOTSTRAP_PATH,
+  GTM_CONNECT_HOSTS,
+  GTM_CONTAINER_ID,
+  GTM_FRAME_HOSTS,
+  GTM_GA4_MEASUREMENT_ID,
+  GTM_HEAD_SNIPPET,
+  GTM_IMG_HOSTS,
+  GTM_NOSCRIPT_SNIPPET,
+  GTM_SCRIPT_HOSTS,
+} from "../../scripts/lib/gtm-tracking.mjs";
