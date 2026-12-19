@@ -1,6 +1,7 @@
 import { cp, rm, readFile, writeFile, mkdir, readdir } from "node:fs/promises";
 import { resolve, relative, sep, join } from "node:path";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import {
   loadPluginSource,
   loadInstallBody,
@@ -93,7 +94,7 @@ await cp(src, dist, {
     if (
       parts[0] === "fonts" &&
       parts.length >= 2 &&
-      !/^(archivo|geist)-latin-20261211\.woff2$/.test(parts[1])
+      !parts[1].endsWith(".woff2")
     )
       return false;
     return true;
@@ -126,7 +127,7 @@ const installBody = loadInstallBody()
     '<div class="table-scroll" tabindex="0" role="region" aria-label="Installation reference table"><table>',
   )
   .replaceAll("</table>", "</table></div>");
-const install = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Install the read-only plugin | TerraHash Autopilot</title><meta name="description" content="Source-pinned installation instructions, host support, read-only tools, protocol pins and security guidance."><link rel="canonical" href="https://rynocrypto.com/install/"><link rel="stylesheet" href="/scrollcraft.css"><link rel="stylesheet" href="/site.css"><script src="/copy.js" defer></script></head><body><!--SITE_HEADER--><main id="main" class="page-main wrap"><div class="page-title"><div><h1>Install the<br>read-only plugin.</h1><p>Last verified against plugin SHA <code>${plugin.sha}</code> on ${plugin.verifiedDate}.</p></div><img src="/assets/facility/autopilot-20261211.webp" width="160" height="160" alt="TerraHash Autopilot product mark"></div><p class="source-note">Commands are provided for you to run. Building this site does not install the plugin or call its services.</p><p class="source-note">Agents get instructions, the agent skill, and paid MCP endpoint documentation at <a href="https://discovery.rynocrypto.com/" rel="noopener noreferrer">discovery.rynocrypto.com</a>. The agent skill is <a href="https://discovery.rynocrypto.com/skills/terrahash-btc-insights/SKILL.md" rel="noopener noreferrer">terrahash-btc-insights</a>. The BTC Insights MCP endpoint is <a href="https://x402.rynocrypto.com/v1/paid/mcp/btc-insights" rel="noopener noreferrer">https://x402.rynocrypto.com/v1/paid/mcp/btc-insights</a>. <a href="https://x402.rynocrypto.com/" rel="noopener noreferrer">https://x402.rynocrypto.com</a> redirects to discovery.rynocrypto.com.</p><p class="source-note">Also listed on Glama: <a href="https://glama.ai/mcp/connectors/com.rynocrypto.x402/terra-hash-btc-insights" rel="noopener noreferrer">TerraHash BTC Insights</a>.</p><p class="source-note">Bug reports and service issue reports belong on the <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/issues" rel="noopener noreferrer">plugin issue tracker</a>. Questions and general discussion go to <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/discussions" rel="noopener noreferrer">GitHub Discussions</a>.</p><div class="doc-body">${installBody}</div><p role="status" aria-live="polite" data-copy-status class="copy-status"></p></main><!--SITE_FOOTER--></body></html>`;
+const install = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Install the read-only plugin | TerraHash Autopilot</title><meta name="description" content="Source-pinned installation instructions, host support, read-only tools, protocol pins and security guidance."><link rel="canonical" href="https://rynocrypto.com/install/"><link rel="stylesheet" href="/scrollcraft.css"><link rel="stylesheet" href="/site.css"><script src="/copy.js" defer></script></head><body><!--SITE_HEADER--><main id="main" class="page-main wrap"><div class="page-title"><div><h1>Install the<br>read-only plugin.</h1><p>Last verified against plugin SHA <code>${plugin.sha}</code> on ${plugin.verifiedDate}.</p></div><img src="/assets/facility/autopilot-20261211.webp" width="160" height="160" alt="TerraHash Autopilot product mark"></div><p class="source-note">Commands are provided for you to run. Building this site does not install the plugin or call its services.</p><p class="source-note">Agents get instructions, the agent skill, and paid MCP endpoint documentation at <a href="https://discovery.rynocrypto.com/" rel="noopener noreferrer">discovery.rynocrypto.com</a>. The agent skill is <a href="https://discovery.rynocrypto.com/skills/terrahash-btc-insights/SKILL.md" rel="noopener noreferrer">terrahash-btc-insights</a>. The BTC Insights MCP endpoint is <a href="https://x402.rynocrypto.com/v1/paid/mcp/btc-insights" rel="noopener noreferrer">BTC Insights MCP endpoint</a>. <a href="https://x402.rynocrypto.com/" rel="noopener noreferrer">x402 gateway host</a> redirects to discovery.rynocrypto.com.</p><p class="source-note">Also listed on Glama: <a href="https://glama.ai/mcp/connectors/com.rynocrypto.x402/terra-hash-btc-insights" rel="noopener noreferrer">TerraHash BTC Insights</a>.</p><p class="source-note">Bug reports and service issue reports belong on the <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/issues" rel="noopener noreferrer">plugin issue tracker</a>. Questions and general discussion go to <a href="https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin/discussions" rel="noopener noreferrer">GitHub Discussions</a>.</p><div class="doc-body">${installBody}</div><p role="status" aria-live="polite" data-copy-status class="copy-status"></p></main><!--SITE_FOOTER--></body></html>`;
 await mkdir(join(dist, "install"), { recursive: true });
 await writeFile(
   join(dist, "install/index.html"),
@@ -140,6 +141,28 @@ await writeFile(
   join(dist, "site.css"),
   fonts + "\n" + (await readFile(join(src, "site.css"), "utf8")),
 );
+
+async function minifyStatic(file) {
+  const esbuild = resolve(root, "../../node_modules/esbuild/bin/esbuild");
+  const outfile = file.replace(/(\.[^.]+)$/, ".min$1");
+  const result = spawnSync(
+    esbuild,
+    ["--minify", `--outfile=${outfile}`, file],
+    {
+      encoding: "utf8",
+    },
+  );
+  if (result.status !== 0) {
+    throw new Error(
+      `esbuild minify failed for ${file}: ${result.stderr || result.stdout}`,
+    );
+  }
+  await writeFile(file, await readFile(outfile));
+  await rm(outfile);
+}
+await minifyStatic(join(dist, "scrollcraft.js"));
+await minifyStatic(join(dist, "scrollcraft.css"));
+await minifyStatic(join(dist, "site.css"));
 await mkdir(join(root, "lab"), { recursive: true });
 await writeFile(
   join(root, "lab/build-evidence.json"),

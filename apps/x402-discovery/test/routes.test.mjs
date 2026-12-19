@@ -18,6 +18,8 @@ const REQUIRED = [
   "/privacy",
   "/docs",
   "/gtm-bootstrap.js",
+  "/favicon.ico",
+  "/favicon.svg",
   "/skill.md",
   "/skills/index.json",
   "/skills/terrahash-btc-insights/SKILL.md",
@@ -192,5 +194,25 @@ test("HTML pages load GTM-KQ3Q5QKN bootstrap with gtm.start / event gtm.js", asy
       /googletagmanager\.com\/ns\.html\?id=GTM-KQ3Q5QKN/,
       path,
     );
+    assert.match(html, /<link rel="icon" href="\/favicon\.svg"/, path);
   }
+});
+
+test("favicon.ico is a 32x32 ICO and favicon.svg is SVG", async () => {
+  const ico = await fetchPath("/favicon.ico");
+  assert.equal(ico.status, 200);
+  assert.equal(ico.headers.get("content-type"), "image/x-icon");
+  const bytes = new Uint8Array(await ico.arrayBuffer());
+  assert.equal(bytes[0], 0);
+  assert.equal(bytes[1], 0);
+  assert.equal(bytes[2], 1);
+  assert.equal(bytes[3], 0);
+  assert.equal(bytes[4], 1);
+  assert.equal(bytes[6], 32);
+  assert.equal(bytes[7], 32);
+
+  const svg = await fetchPath("/favicon.svg");
+  assert.equal(svg.status, 200);
+  assert.match(svg.headers.get("content-type") || "", /image\/svg\+xml/);
+  assert.match(await svg.text(), /<svg[\s\S]*<\/svg>/);
 });

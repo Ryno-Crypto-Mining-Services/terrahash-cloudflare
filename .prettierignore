@@ -10,5 +10,7 @@ apps/rynocrypto-site/src/_redirects
 apps/rynocrypto-site/src/.assetsignore
 apps/rynocrypto-site/src/robots.txt
 apps/rynocrypto-site/src/sitemap.xml
+apps/rynocrypto-site/src/llms.txt
+apps/rynocrypto-site/src/llms-full.txt
 # Byte-pinned upstream snapshots and generated installation/font content
 apps/rynocrypto-site/content/**

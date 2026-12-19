@@ -124,6 +124,8 @@ function pageShell({ title, body, description, canonicalPath = "/" }) {
   <title>${esc(title)}</title>
   <meta name="description" content="${esc(description)}" />
   <link rel="canonical" href="${esc(abs(canonicalPath))}" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/favicon.ico" sizes="32x32" />
   <link rel="stylesheet" href="/site.css" />
   ${GTM_HEAD_SNIPPET}
 </head>
@@ -1169,10 +1171,12 @@ function sitemapXml(paths) {
   const urls = paths
     .filter(
       (p) =>
-        !p.includes(".well-known") ||
-        p.endsWith(".json") ||
-        p.endsWith("mcp") ||
-        p.endsWith("api-catalog"),
+        p !== "/favicon.ico" &&
+        p !== "/favicon.svg" &&
+        (!p.includes(".well-known") ||
+          p.endsWith(".json") ||
+          p.endsWith("mcp") ||
+          p.endsWith("api-catalog")),
     )
     .map((p) => `  <url><loc>${abs(p)}</loc></url>`)
     .join("\n");
@@ -1183,7 +1187,60 @@ ${urls}
 `;
 }
 
-function addRoute(routes, path, body, contentType) {
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="TerraHash">
+  <rect width="32" height="32" rx="6" fill="#0f1412"/>
+  <rect x="6" y="6" width="20" height="20" rx="3" fill="#c4a35a"/>
+  <rect x="11" y="11" width="10" height="10" rx="1.5" fill="#0f1412"/>
+</svg>
+`;
+
+function faviconIcoBase64() {
+  const size = 32;
+  const xorStride = size * 4;
+  const andStride = Math.ceil(size / 32) * 4;
+  const xorSize = xorStride * size;
+  const andSize = andStride * size;
+  const dibSize = 40 + xorSize + andSize;
+  const buf = Buffer.alloc(6 + 16 + dibSize);
+  buf.writeUInt16LE(0, 0);
+  buf.writeUInt16LE(1, 2);
+  buf.writeUInt16LE(1, 4);
+  buf.writeUInt8(size, 6);
+  buf.writeUInt8(size, 7);
+  buf.writeUInt8(0, 8);
+  buf.writeUInt8(0, 9);
+  buf.writeUInt16LE(1, 10);
+  buf.writeUInt16LE(32, 12);
+  buf.writeUInt32LE(dibSize, 14);
+  buf.writeUInt32LE(22, 18);
+  buf.writeUInt32LE(40, 22);
+  buf.writeInt32LE(size, 26);
+  buf.writeInt32LE(size * 2, 30);
+  buf.writeUInt16LE(1, 34);
+  buf.writeUInt16LE(32, 36);
+  buf.writeUInt32LE(0, 38);
+  buf.writeUInt32LE(xorSize, 42);
+  const pixel = (x, y) => {
+    const inset = x >= 6 && x < 26 && y >= 6 && y < 26;
+    const core = x >= 11 && x < 21 && y >= 11 && y < 21;
+    if (core) return [0x0f, 0x14, 0x12, 0xff];
+    if (inset) return [0xc4, 0xa3, 0x5a, 0xff];
+    return [0x0f, 0x14, 0x12, 0xff];
+  };
+  let offset = 62;
+  for (let y = size - 1; y >= 0; y--) {
+    for (let x = 0; x < size; x++) {
+      const [r, g, b, a] = pixel(x, y);
+      buf[offset++] = b;
+      buf[offset++] = g;
+      buf[offset++] = r;
+      buf[offset++] = a;
+    }
+  }
+  return buf.toString("base64");
+}
+
+function addRoute(routes, path, body, contentType, extra = {}) {
   if (routes[path]) throw new Error(`duplicate route ${path}`);
   const payload =
     typeof body === "string" ? body : JSON.stringify(body, null, 2) + "\n";
@@ -1194,6 +1251,7 @@ function addRoute(routes, path, body, contentType) {
       '"' +
       createHash("sha256").update(payload).digest("hex").slice(0, 16) +
       '"',
+    ...extra,
   };
 }
 
@@ -1254,6 +1312,10 @@ async function main() {
 
   const routes = {};
   addRoute(routes, "/site.css", SITE_CSS, "text/css; charset=utf-8");
+  addRoute(routes, "/favicon.svg", FAVICON_SVG, "image/svg+xml; charset=utf-8");
+  addRoute(routes, "/favicon.ico", faviconIcoBase64(), "image/x-icon", {
+    encoding: "base64",
+  });
   addRoute(
     routes,
     "/gtm-bootstrap.js",

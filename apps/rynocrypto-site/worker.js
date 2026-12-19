@@ -40,7 +40,12 @@ export default {
     const response = new Response(asset.body, asset);
     // Static .txt assets are text/plain; pin charset so the RFC 9116 file
     // stays text/plain; charset=utf-8 even if the asset response omits it.
-    if (url.pathname === "/.well-known/security.txt" && asset.status === 200) {
+    if (
+      asset.status === 200 &&
+      (url.pathname === "/.well-known/security.txt" ||
+        url.pathname === "/llms.txt" ||
+        url.pathname === "/llms-full.txt")
+    ) {
       response.headers.set("Content-Type", "text/plain; charset=utf-8");
     }
     response.headers.set("Content-Security-Policy", PAGE_CSP);
