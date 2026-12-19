@@ -12,10 +12,10 @@
   "dependencies": {
     "@cfworker/json-schema": "4.1.8",
     "@coinbase/x402": "2.1.0",
-    "@x402/core": "2.33.0",
-    "@x402/evm": "2.33.0",
-    "@x402/extensions": "2.33.0",
-    "@x402/hono": "2.33.0",
+    "@x402/core": "2.34.0",
+    "@x402/evm": "2.34.0",
+    "@x402/extensions": "2.34.0",
+    "@x402/hono": "2.34.0",
     "hono": "4.13.23"
   }
 }
