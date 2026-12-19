@@ -7,6 +7,7 @@ import {
   PROMPT_HASH as PINNED_PROMPT_HASH,
 } from "./plugin-source.mjs";
 import { loadLiveX402Offer } from "../../../scripts/lib/x402-live-offer.mjs";
+import { GTM_HEAD_SNIPPET } from "../tracking.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const src = resolve(root, "src");
@@ -51,7 +52,7 @@ const escape = (text) =>
 const header = `<a class="skip" href="#main">Skip to content</a><header class="site-header"><a class="company-mark" href="/" aria-label="Ryno Crypto Mining Services home"><img src="/assets/facility/ryno-20261211.webp" width="70" height="70" alt="Ryno Crypto Mining Services company logo"><span>Ryno Crypto<br>Mining Services</span></a><nav aria-label="Site"><a href="/">Autopilot</a><a href="/how-it-works/">How it works</a><a href="/install/">Install</a><a href="/beta/" class="nav-apply">Apply for private beta ↗</a></nav></header>`;
 const external = (href, label) =>
   `<a href="${href}" rel="noopener noreferrer">${label}</a>`;
-const footer = `<footer class="site-footer"><div class="footer-brand"><img src="/assets/facility/ryno-20261211.webp" width="88" height="88" alt="Ryno Crypto Mining Services"><span>Ryno Crypto Mining Services<br>Bitcoin mining, considered.</span></div><div class="footer-brand footer-product"><img src="/assets/facility/autopilot-20261211.webp" width="88" height="88" alt="TerraHash Autopilot product mark"><span>TerraHash Autopilot<br>Planning and operations.</span></div><div class="footer-brand"><img src="/assets/facility/stack-20261211.webp" width="88" height="88" alt="TerraHash Stack logo"><span>Part of the<br>TerraHash Stack.</span></div><div class="footer-links">${external("https://x.com/RynoMining", "X · @RynoMining")}${external("https://x.com/TerraHashIntel", "X feed (@TerraHashIntel)")}${external("https://www.moltbook.com/u/ryno_cryptoclaw", "Moltbook")}${external("https://discovery.rynocrypto.com/", "Agent docs")}${external("https://glama.ai/mcp/connectors/com.rynocrypto.x402/terra-hash-btc-insights", "Glama listing")}${external("https://www.facebook.com/people/Ryno-Crypto-Mining-Services/61583538154575/", "Facebook")}${external("https://www.youtube.com/channel/UCQxX-_FZ8NUIFK1MdSse2AQ", "YouTube")}${external("https://bsky.app/profile/rynocrypto.bsky.social", "Bluesky · @rynocrypto.bsky.social")}${external("https://www.linkedin.com/company/109889068/", "LinkedIn")}<a href="mailto:contact@rynocrypto.com">contact@rynocrypto.com</a><a href="/source/">Sources</a><a href="/company/">Company</a><a href="/contact/">Contact and privacy</a>${external("https://github.com/Ryno-Crypto-Mining-Services/", "GitHub")}${external("https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin", "Plugin repository")}<p>No analytics. No tracking.</p></div></footer>`;
+const footer = `<footer class="site-footer"><div class="footer-brand"><img src="/assets/facility/ryno-20261211.webp" width="88" height="88" alt="Ryno Crypto Mining Services"><span>Ryno Crypto Mining Services<br>Bitcoin mining, considered.</span></div><div class="footer-brand footer-product"><img src="/assets/facility/autopilot-20261211.webp" width="88" height="88" alt="TerraHash Autopilot product mark"><span>TerraHash Autopilot<br>Planning and operations.</span></div><div class="footer-brand"><img src="/assets/facility/stack-20261211.webp" width="88" height="88" alt="TerraHash Stack logo"><span>Part of the<br>TerraHash Stack.</span></div><div class="footer-links">${external("https://x.com/RynoMining", "X · @RynoMining")}${external("https://x.com/TerraHashIntel", "X feed (@TerraHashIntel)")}${external("https://www.moltbook.com/u/ryno_cryptoclaw", "Moltbook")}${external("https://discovery.rynocrypto.com/", "Agent docs")}${external("https://glama.ai/mcp/connectors/com.rynocrypto.x402/terra-hash-btc-insights", "Glama listing")}${external("https://www.facebook.com/people/Ryno-Crypto-Mining-Services/61583538154575/", "Facebook")}${external("https://www.youtube.com/channel/UCQxX-_FZ8NUIFK1MdSse2AQ", "YouTube")}${external("https://bsky.app/profile/rynocrypto.bsky.social", "Bluesky · @rynocrypto.bsky.social")}${external("https://www.linkedin.com/company/109889068/", "LinkedIn")}<a href="mailto:contact@rynocrypto.com">contact@rynocrypto.com</a><a href="/source/">Sources</a><a href="/company/">Company</a><a href="/contact/">Contact and privacy</a>${external("https://github.com/Ryno-Crypto-Mining-Services/", "GitHub")}${external("https://github.com/Ryno-Crypto-Mining-Services/terrahash-autopilot-plugin", "Plugin repository")}</div></footer>`;
 function processHtml(html, route) {
   let out = html
     .replace("<!--SITE_HEADER-->", header)
@@ -63,6 +64,9 @@ function processHtml(html, route) {
       "</head>",
       '<link rel="icon" href="/assets/facility/autopilot-20261211.webp"></head>',
     );
+  if (!out.includes("googletagmanager.com/gtm.js?id=GTM-KQ3Q5QKN")) {
+    out = out.replace("</head>", `${GTM_HEAD_SNIPPET}</head>`);
+  }
   out = out.replaceAll(
     `href="${route}"`,
     `href="${route}" aria-current="page"`,
