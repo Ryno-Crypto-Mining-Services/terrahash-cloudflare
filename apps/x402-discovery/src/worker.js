@@ -41,6 +41,21 @@ function methodNotAllowed() {
   });
 }
 
+function routeBytes(route) {
+  if (route.encoding === "base64") {
+    const binary = atob(route.body);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+  if (route.encoding) {
+    throw new Error(`unsupported route encoding ${route.encoding}`);
+  }
+  return route.body;
+}
+
 function serve(route, method) {
   const headers = new Headers({
     "Content-Type": route.contentType,
@@ -53,7 +68,7 @@ function serve(route, method) {
   if (method === "HEAD") {
     return new Response(null, { status: 200, headers });
   }
-  return new Response(route.body, { status: 200, headers });
+  return new Response(routeBytes(route), { status: 200, headers });
 }
 
 export default {

@@ -1,0 +1,18 @@
+# Ryno Crypto Mining Services
+
+> TerraHash Autopilot is a planning and operations platform for coordinated Bitcoin mining. Start with the read-only plugin, or apply for operator-governed operational control.
+
+## Pages
+
+- [Home](https://rynocrypto.com/): TerraHash Autopilot overview for coordinated Bitcoin mining operations.
+- [How it works](https://rynocrypto.com/how-it-works/): Planning, provenance, and the scope of operator-governed control.
+- [Install](https://rynocrypto.com/install/): Source-pinned installation instructions for the read-only plugin.
+- [Private beta](https://rynocrypto.com/beta/): Apply for operational-control private-beta access.
+- [Sources](https://rynocrypto.com/source/): Plugin source and documentation at the commit used by this site.
+- [Company](https://rynocrypto.com/company/): Ryno Crypto Mining Services and TerraHash Autopilot, part of the TerraHash Stack.
+- [Contact and privacy](https://rynocrypto.com/contact/): Product access, plugin support, and privacy contact information.
+
+## Related
+
+- [Agent discovery](https://discovery.rynocrypto.com/): Agent instructions, the agent skill, and paid MCP endpoint documentation.
+- [Security contact](https://rynocrypto.com/.well-known/security.txt): RFC 9116 security contact for rynocrypto.com, discovery.rynocrypto.com, and x402.rynocrypto.com.

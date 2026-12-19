@@ -13,6 +13,8 @@
     "/catalog.json",
     "/contact",
     "/docs",
+    "/favicon.ico",
+    "/favicon.svg",
     "/gtm-bootstrap.js",
     "/index.md",
     "/llms-full.txt",
@@ -32,6 +34,8 @@
   ],
   "contentTypes": {
     "/site.css": "text/css; charset=utf-8",
+    "/favicon.svg": "image/svg+xml; charset=utf-8",
+    "/favicon.ico": "image/x-icon",
     "/gtm-bootstrap.js": "application/javascript; charset=utf-8",
     "/": "text/html; charset=utf-8",
     "/pricing": "text/html; charset=utf-8",

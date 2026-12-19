@@ -171,4 +171,137 @@ test("build publishes security.txt and the Glama links", async () => {
   );
   assert.match(install, /<script src="\/gtm-bootstrap\.js"><\/script>/);
   assert.match(install, /googletagmanager\.com\/ns\.html\?id=GTM-KQ3Q5QKN/);
+  assert.match(install, />BTC Insights MCP endpoint<\/a/);
+  assert.match(install, />x402 gateway host<\/a/);
+  assert.ok(
+    !install.includes(
+      ">https://x402.rynocrypto.com/v1/paid/mcp/btc-insights</a",
+    ),
+  );
+});
+
+const LLMS_PAGES = [
+  "https://rynocrypto.com/",
+  "https://rynocrypto.com/how-it-works/",
+  "https://rynocrypto.com/install/",
+  "https://rynocrypto.com/beta/",
+  "https://rynocrypto.com/source/",
+  "https://rynocrypto.com/company/",
+  "https://rynocrypto.com/contact/",
+  "https://rynocrypto.com/.well-known/security.txt",
+];
+
+function builtPathForUrl(url) {
+  const parsed = new URL(url);
+  if (parsed.origin !== "https://rynocrypto.com") return null;
+  if (parsed.pathname === "/") return "dist/index.html";
+  if (parsed.pathname.endsWith("/")) {
+    return `dist${parsed.pathname}index.html`;
+  }
+  return `dist${parsed.pathname}`;
+}
+
+test("built llms.txt follows the llmstxt layout and internal URLs resolve", async () => {
+  await execFileAsync(process.execPath, ["scripts/build.mjs"], {
+    cwd: fileURLToPath(root),
+  });
+  for (const name of ["llms.txt", "llms-full.txt"]) {
+    const text = await readFile(new URL(`dist/${name}`, root), "utf8");
+    assert.match(text, /^# .+/m);
+    assert.match(text, /^> .+/m);
+    const links = [...text.matchAll(/\[([^\]]+)\]\((https:[^)]+)\)/g)];
+    assert.ok(links.length >= 1, `${name} needs at least one Markdown link`);
+    for (const [, , href] of links) {
+      if (href === "https://discovery.rynocrypto.com/") continue;
+      assert.ok(
+        LLMS_PAGES.includes(href),
+        `${name} links unexpected URL ${href}`,
+      );
+      const rel = builtPathForUrl(href);
+      assert.ok(rel, href);
+      await readFile(new URL(rel, root));
+    }
+    for (const href of LLMS_PAGES) {
+      assert.match(text, new RegExp(`\\]\\(${href.replaceAll("/", "\\/")}\\)`));
+    }
+  }
+  const headers = await readFile(new URL("dist/_headers", root), "utf8");
+  assert.match(
+    headers,
+    /\/llms\.txt\n {2}Content-Type: text\/plain; charset=utf-8/,
+  );
+  assert.match(
+    headers,
+    /\/llms-full\.txt\n {2}Content-Type: text\/plain; charset=utf-8/,
+  );
+});
+
+test("site.css font files exist in dist/fonts", async () => {
+  await execFileAsync(process.execPath, ["scripts/build.mjs"], {
+    cwd: fileURLToPath(root),
+  });
+  const css = await readFile(new URL("dist/site.css", root), "utf8");
+  const fonts = [...css.matchAll(/url\((\/fonts\/[^)]+)\)/g)].map(
+    (match) => match[1],
+  );
+  assert.ok(fonts.length >= 1, "site.css must reference at least one font");
+  for (const font of new Set(fonts)) {
+    await readFile(new URL(`dist${font}`, root));
+  }
+});
+
+test("home and contact use descriptive x402 link text and LCP hints", async () => {
+  await execFileAsync(process.execPath, ["scripts/build.mjs"], {
+    cwd: fileURLToPath(root),
+  });
+  const home = await readFile(new URL("dist/index.html", root), "utf8");
+  const contact = await readFile(
+    new URL("dist/contact/index.html", root),
+    "utf8",
+  );
+  for (const html of [home, contact]) {
+    assert.match(html, />BTC Insights MCP endpoint<\/a/);
+    assert.match(html, />x402 gateway host<\/a/);
+    assert.ok(
+      !html.includes(
+        ">https://x402.rynocrypto.com/v1/paid/mcp/btc-insights</a",
+      ),
+    );
+    assert.ok(!html.includes(">https://x402.rynocrypto.com</a"));
+  }
+  assert.match(
+    home,
+    /rel="preload"[\s\S]*as="image"[\s\S]*hero-blend-poster-20261211\.webp[\s\S]*fetchpriority="high"/,
+  );
+  assert.match(home, /preload="metadata"/);
+  assert.ok(!home.includes('preload="auto"'));
+  const sitemap = await readFile(new URL("dist/sitemap.xml", root), "utf8");
+  assert.match(sitemap, /https:\/\/rynocrypto.com\/how-it-works\//);
+  assert.match(sitemap, /https:\/\/rynocrypto.com\/install\//);
+  assert.doesNotMatch(
+    sitemap,
+    /https:\/\/rynocrypto.com\/(how-it-works|beta|source|company|contact)</,
+  );
+});
+
+test("GET /llms.txt is 200 text/plain utf-8", async () => {
+  const body = await readFile(new URL("src/llms.txt", root));
+  let assetPath;
+  const res = await worker.fetch(
+    new Request("https://rynocrypto.com/llms.txt"),
+    {
+      ASSETS: {
+        fetch(request) {
+          assetPath = new URL(request.url).pathname;
+          return new Response(body, {
+            status: 200,
+            headers: { "content-type": "text/plain" },
+          });
+        },
+      },
+    },
+  );
+  assert.equal(assetPath, "/llms.txt");
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "text/plain; charset=utf-8");
 });

@@ -11,28 +11,34 @@
   Cache-Control: public, max-age=31536000, immutable
 
 /scrollcraft.js
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=86400
 
 /mount.js
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=86400
 
 /form.js
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=86400
 
 /facility.js
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=86400
 
 /copy.js
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=86400
 
 /gtm-bootstrap.js
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=86400
 
 /scrollcraft.css
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=86400
 
 /site.css
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=86400
 
 /.well-known/security.txt
+  Content-Type: text/plain; charset=utf-8
+
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+
+/llms-full.txt
   Content-Type: text/plain; charset=utf-8
