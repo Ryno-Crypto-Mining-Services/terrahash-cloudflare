@@ -141,17 +141,24 @@ test("build publishes security.txt and the Glama links", async () => {
       `rel="noopener noreferrer">Agent docs</a><a href="${GLAMA}" rel="noopener noreferrer">Glama listing</a>`,
     ),
   );
+  assert.match(home, /<script src="\/gtm-bootstrap\.js"><\/script>/);
   assert.match(
     home,
-    /<script async src="https:\/\/www\.googletagmanager\.com\/gtm\.js\?id=GTM-KQ3Q5QKN"><\/script>/,
+    /<noscript><iframe src="https:\/\/www\.googletagmanager\.com\/ns\.html\?id=GTM-KQ3Q5QKN"/,
   );
-  assert.match(home, /window\.dataLayer = window\.dataLayer \|\| \[\];/);
   assert.ok(!home.includes("No analytics. No tracking."));
   assert.match(headers, /https:\/\/www\.googletagmanager\.com/);
-  assert.match(
-    headers,
-    /'sha256-jYHg7tXSuuVUqjy\+JeRT8vyG97\+Spkw5IFHdQEBbmrw='/,
+  assert.match(headers, /https:\/\/\*\.googletagmanager\.com/);
+  assert.match(headers, /https:\/\/\*\.analytics\.google\.com/);
+  assert.ok(!headers.includes("unsafe-inline"));
+  assert.ok(!headers.includes("sha256-"));
+  const bootstrap = await readFile(
+    new URL("dist/gtm-bootstrap.js", root),
+    "utf8",
   );
+  assert.match(bootstrap, /event:\s*"gtm\.js"/);
+  assert.match(bootstrap, /"gtm\.start"/);
+  assert.match(bootstrap, /GTM-KQ3Q5QKN/);
   const install = await readFile(
     new URL("dist/install/index.html", root),
     "utf8",
@@ -162,8 +169,6 @@ test("build publishes security.txt and the Glama links", async () => {
       `Also listed on Glama: <a href="${GLAMA}" rel="noopener noreferrer">TerraHash BTC Insights</a>`,
     ),
   );
-  assert.match(
-    install,
-    /<script async src="https:\/\/www\.googletagmanager\.com\/gtm\.js\?id=GTM-KQ3Q5QKN"><\/script>/,
-  );
+  assert.match(install, /<script src="\/gtm-bootstrap\.js"><\/script>/);
+  assert.match(install, /googletagmanager\.com\/ns\.html\?id=GTM-KQ3Q5QKN/);
 });

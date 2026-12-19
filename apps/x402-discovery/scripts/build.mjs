@@ -9,6 +9,11 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { DECISION_6_PAID_ALLOWED } from "../../../scripts/lib/decision6-paid-tools.mjs";
 import {
+  GTM_BOOTSTRAP_JS,
+  GTM_HEAD_SNIPPET,
+  GTM_NOSCRIPT_SNIPPET,
+} from "../../../scripts/lib/gtm-tracking.mjs";
+import {
   LIVE_FOOTER_LINKS,
   LIVE_PAID_MCP_URL,
   livePricingRecord,
@@ -120,8 +125,10 @@ function pageShell({ title, body, description, canonicalPath = "/" }) {
   <meta name="description" content="${esc(description)}" />
   <link rel="canonical" href="${esc(abs(canonicalPath))}" />
   <link rel="stylesheet" href="/site.css" />
+  ${GTM_HEAD_SNIPPET}
 </head>
 <body>
+  ${GTM_NOSCRIPT_SNIPPET}
   <a class="skip" href="#main">Skip to content</a>
   <header class="site-header">
     <a class="brand" href="/">TerraHash</a>
@@ -1247,6 +1254,12 @@ async function main() {
 
   const routes = {};
   addRoute(routes, "/site.css", SITE_CSS, "text/css; charset=utf-8");
+  addRoute(
+    routes,
+    "/gtm-bootstrap.js",
+    GTM_BOOTSTRAP_JS,
+    "application/javascript; charset=utf-8",
+  );
   addRoute(
     routes,
     "/",

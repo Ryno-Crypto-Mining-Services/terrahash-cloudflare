@@ -13,6 +13,7 @@
     "/catalog.json",
     "/contact",
     "/docs",
+    "/gtm-bootstrap.js",
     "/index.md",
     "/llms-full.txt",
     "/llms.txt",
@@ -31,6 +32,7 @@
   ],
   "contentTypes": {
     "/site.css": "text/css; charset=utf-8",
+    "/gtm-bootstrap.js": "application/javascript; charset=utf-8",
     "/": "text/html; charset=utf-8",
     "/pricing": "text/html; charset=utf-8",
     "/about": "text/html; charset=utf-8",

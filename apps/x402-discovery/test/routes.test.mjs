@@ -17,6 +17,7 @@ const REQUIRED = [
   "/contact",
   "/privacy",
   "/docs",
+  "/gtm-bootstrap.js",
   "/skill.md",
   "/skills/index.json",
   "/skills/terrahash-btc-insights/SKILL.md",
@@ -160,4 +161,36 @@ test("catalog marks Autopilot as planned with no endpoint/tools/pricing", async 
   assert.equal(planned.endpointUrl, null);
   assert.deepEqual(planned.tools, []);
   assert.equal(planned.pricing, null);
+});
+
+test("HTML pages load GTM-KQ3Q5QKN bootstrap with gtm.start / event gtm.js", async () => {
+  const bootstrap = await fetchPath("/gtm-bootstrap.js");
+  assert.equal(bootstrap.status, 200);
+  assert.match(
+    bootstrap.headers.get("content-type") || "",
+    /application\/javascript/,
+  );
+  const js = await bootstrap.text();
+  assert.match(js, /"gtm\.start"/);
+  assert.match(js, /event:\s*"gtm\.js"/);
+  assert.match(js, /GTM-KQ3Q5QKN/);
+  assert.match(js, /www\.googletagmanager\.com\/gtm\.js\?id=/);
+
+  for (const path of [
+    "/",
+    "/pricing",
+    "/docs",
+    "/about",
+    "/contact",
+    "/privacy",
+  ]) {
+    const res = await fetchPath(path);
+    const html = await res.text();
+    assert.match(html, /<script src="\/gtm-bootstrap\.js"><\/script>/, path);
+    assert.match(
+      html,
+      /googletagmanager\.com\/ns\.html\?id=GTM-KQ3Q5QKN/,
+      path,
+    );
+  }
 });

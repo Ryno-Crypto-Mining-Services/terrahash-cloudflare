@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GTM_INLINE_SCRIPT_SHA256 } from "./tracking.mjs";
+import { GTM_FRAME_HOSTS, GTM_SCRIPT_HOSTS } from "./tracking.mjs";
 import worker from "./worker.js";
 
 test("www host 301s to apex without changing the path", async () => {
@@ -94,7 +94,7 @@ test("beta API intercepted before assets and production stays disabled", async (
   assert.equal((await config.json()).enabled, false);
 });
 
-test("HTML CSP allows Turnstile, GTM hosts, and the GTM inline script hash", async () => {
+test("HTML CSP allows Turnstile and GTM/GA4 hosts without unsafe-inline", async () => {
   const res = await worker.fetch(new Request("https://rynocrypto.com/beta"), {
     ASSETS: {
       fetch() {
@@ -105,13 +105,24 @@ test("HTML CSP allows Turnstile, GTM hosts, and the GTM inline script hash", asy
   const csp = res.headers.get("content-security-policy");
   assert.match(
     csp,
-    /script-src 'self' https:\/\/challenges.cloudflare.com https:\/\/www.googletagmanager.com/,
+    new RegExp(
+      `script-src 'self' https://challenges\\.cloudflare\\.com ${GTM_SCRIPT_HOSTS.replaceAll(
+        ".",
+        "\\.",
+      ).replaceAll("*", "\\*")}`,
+    ),
   );
-  assert.ok(csp.includes(GTM_INLINE_SCRIPT_SHA256));
+  assert.match(csp, /https:\/\/\*\.googletagmanager\.com/);
   assert.match(csp, /https:\/\/www\.google-analytics\.com/);
   assert.match(csp, /https:\/\/\*\.google-analytics\.com/);
   assert.match(csp, /https:\/\/\*\.analytics\.google\.com/);
+  assert.ok(
+    csp.includes(
+      `frame-src https://challenges.cloudflare.com ${GTM_FRAME_HOSTS}`,
+    ),
+  );
   assert.ok(!csp.includes("unsafe-inline"));
+  assert.ok(!csp.includes("sha256-"));
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
 });
 
